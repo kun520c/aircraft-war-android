@@ -1,0 +1,100 @@
+@startuml
+'https://plantuml.com/class-diagram
+'DAO模式 —— 飞机大战排行榜数据访问层
+
+class ScoreRecord <<Value Object>> {
+    - rank: int
+    - playerName: String
+    - score: int
+    - time: String
+    - {static} FORMATTER: DateTimeFormatter
+    --
+    + ScoreRecord(int rank, String playerName, int score, LocalDateTime time)
+    + ScoreRecord(String playerName, int score)
+    + getRank(): int
+    + setRank(int rank): void
+    + getPlayerName(): String
+    + setPlayerName(String playerName): void
+    + getScore(): int
+    + setScore(int score): void
+    + getTime(): String
+    + setTime(String time): void
+    + toString(): String
+    + toFileString(): String
+    + {static} fromFileString(String line): ScoreRecord
+}
+
+interface ScoreDao <<Interface>> {
+    + getAllRecords(): List<ScoreRecord>
+    + doAdd(ScoreRecord record): void
+    + doDelete(int rank): void
+    + doDeleteByName(String playerName): void
+    + printLeaderboard(): void
+}
+
+class ScoreDaoImpl {
+    - filePath: String
+    - records: List<ScoreRecord>
+    --
+    + ScoreDaoImpl(String difficulty)
+    ~ ScoreDaoImpl(Path dataDirectory, String difficulty)
+    - ensureDataDir(Path): void
+    - loadFromFile(): void
+    - saveToFile(): void
+    - refreshRanks(): void
+    + getAllRecords(): List<ScoreRecord>
+    + doAdd(ScoreRecord record): void
+    + doDelete(int rank): void
+    + doDeleteByName(String playerName): void
+    + printLeaderboard(): void
+}
+
+class Game {
+    - score: int
+    - checkResultAction(): void
+}
+
+class LeaderboardPanel <<Client>> {
+    - scoreDao: ScoreDao
+    + LeaderboardPanel(String difficulty)
+    + refreshTableData(): void
+    + addNewRecordAndRefresh(String, int): void
+}
+
+' 接口实现关系
+ScoreDao <|.. ScoreDaoImpl
+
+' 关联关系
+ScoreDaoImpl --> ScoreRecord : manages
+ScoreDao --> ScoreRecord : returns
+
+Game ..> LeaderboardPanel : 创建结算榜单
+LeaderboardPanel --> ScoreDao : 查询、保存、删除
+LeaderboardPanel ..> ScoreDaoImpl : 构造文本实现
+LeaderboardPanel ..> ScoreRecord : 创建记录
+
+note top of ScoreRecord
+    <b>VO (Value Object)</b>
+    封装单条排行榜记录，
+    提供文件序列化/反序列化方法
+end note
+
+note top of ScoreDao
+    <b>DAO 接口</b>
+    定义排行榜数据访问规范，
+    隔离业务逻辑与数据存储
+end note
+
+note bottom of ScoreDaoImpl
+    <b>DAO 实现类</b>
+    基于文件的数据访问实现，
+    按分数降序自动分配排名，
+    各难度对应独立文件
+end note
+
+note bottom of LeaderboardPanel
+    榜单面板构造对应难度的 DAO，
+    通过接口执行成绩操作。
+end note
+
+@enduml

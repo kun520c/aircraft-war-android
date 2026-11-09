@@ -1,0 +1,61 @@
+@startuml TemplatePattern
+title 飞机大战难度模板方法
+
+abstract class Game <<AbstractClass>> {
+    + action(): void {final}
+    ~ step(): void
+    - spawnBoss(): void
+    - spawnEnemy(): void
+    - shootAction(): void
+    - crashCheckAction(): void
+    - postProcessAction(): void
+    - checkResultAction(): void
+    --
+    + {abstract} getDifficulty(): String
+    # {abstract} getEnemySpawnCycle(): double
+    # {abstract} getShootCycle(): double
+    # getEnemyShootCycle(): double
+    # {abstract} hasBoss(): boolean
+    # {abstract} getBossScoreInterval(): int
+    # getDifficultyStep(): int
+    # getEnemyMaxNumber(): int
+    # getAceThreshold(): double
+    # getElitePlusThreshold(): double
+    # getEliteThreshold(): double
+    # getEnemyHpMultiplier(): double
+    # getEnemySpeedMultiplier(): double
+    # getBossHpMultiplier(): double
+}
+class EasyGame <<ConcreteClass>>
+class MediumGame <<ConcreteClass>>
+class HardGame <<ConcreteClass>>
+class StartMenu {
+    - startGame(String): void
+}
+
+Game <|-- EasyGame
+Game <|-- MediumGame
+Game <|-- HardGame
+StartMenu ..> EasyGame
+StartMenu ..> MediumGame
+StartMenu ..> HardGame
+
+note left of Game
+    action() 启动 Swing 定时器，定时调用固定的 step() 流程。
+    子类仅通过钩子定义初始参数与递进规则。
+    玩家和敌机的射击各自计时，默认共用参数值。
+end note
+note right of EasyGame
+    上限 4，无 Boss，参数固定。
+end note
+note right of MediumGame
+    上限 5，Boss 固定 180 HP。
+    每 30 秒调整常规敌机生成周期、速度、血量。
+end note
+note right of HardGame
+    上限 7，Boss 基础 250 HP，
+    血量乘以 (1 + 已召唤次数 × 0.30)。
+    每 30 秒额外缩短双方射击周期。
+end note
+
+@enduml

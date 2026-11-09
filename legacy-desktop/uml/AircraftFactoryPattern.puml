@@ -1,0 +1,118 @@
+@startuml AircraftFactoryPattern
+' 抽象工厂模式 —— 敌机工厂体系
+
+interface AircraftFactory <<AbstractFactory>> {
+    + createAircraft(locationX: int, locationY: int): AbstractAircraft
+}
+
+class MobEnemyFactory <<ConcreteFactory>> {
+    - hp: int
+    + createAircraft(locationX: int, locationY: int): AbstractAircraft
+}
+
+class EliteEnemyFactory <<ConcreteFactory>> {
+    - hp: int
+    + createAircraft(locationX: int, locationY: int): AbstractAircraft
+}
+
+class EliteEnemyPLUSFactory <<ConcreteFactory>> {
+    - hp: int
+    + createAircraft(locationX: int, locationY: int): AbstractAircraft
+}
+
+class SuperEliteEnemyFactory <<ConcreteFactory>> {
+    - hp: int
+    + createAircraft(locationX: int, locationY: int): AbstractAircraft
+}
+
+class BossEnemyFactory <<ConcreteFactory>> {
+    - hp: int
+    + createAircraft(locationX: int, locationY: int): AbstractAircraft
+}
+
+abstract class AbstractAircraft <<AbstractProduct>> {
+    # maxHp: int
+    # hp: int
+    # shootStrategy: ShootStrategy
+    # direction: int
+    # power: int
+    + decreaseHp(int): void
+    + scaleHp(double): void
+    + getHp(): int
+    + getMaxHp(): int
+    + setShootStrategy(ShootStrategy): void
+    + shoot(): List<BaseBullet>
+    + forward(): void
+}
+
+class MobEnemy <<ConcreteProduct>> {
+    + forward(): void
+    + shoot(): List<BaseBullet>
+}
+
+class EliteEnemy <<ConcreteProduct>> {
+    + forward(): void
+    + shoot(): List<BaseBullet>
+}
+
+class EliteEnemyPLUS <<ConcreteProduct>> {
+    - moveDirection: int
+    + forward(): void
+    + shoot(): List<BaseBullet>
+}
+
+class SuperEliteEnemy <<ConcreteProduct>> {
+    - moveDirection: int
+    + forward(): void
+    + shoot(): List<BaseBullet>
+}
+
+class BossEnemy <<ConcreteProduct>> {
+    - propDropCount: int
+    + forward(): void
+    + shoot(): List<BaseBullet>
+    + getPropDropCount(): int
+}
+
+class Game <<Client>> {
+    - mobEnemyFactory: AircraftFactory
+    - eliteEnemyFactory: AircraftFactory
+    - eliteEnemyPLUSFactory: AircraftFactory
+    - superEliteEnemyFactory: AircraftFactory
+    - bossEnemyFactory: AircraftFactory
+    ..
+    .. 通过工厂接口创建敌机，与具体类型解耦 ..
+}
+
+' 实现关系
+AircraftFactory <|.. MobEnemyFactory
+AircraftFactory <|.. EliteEnemyFactory
+AircraftFactory <|.. EliteEnemyPLUSFactory
+AircraftFactory <|.. SuperEliteEnemyFactory
+AircraftFactory <|.. BossEnemyFactory
+
+' 创建关系
+MobEnemyFactory ..> MobEnemy : creates
+EliteEnemyFactory ..> EliteEnemy : creates
+EliteEnemyPLUSFactory ..> EliteEnemyPLUS : creates
+SuperEliteEnemyFactory ..> SuperEliteEnemy : creates
+BossEnemyFactory ..> BossEnemy : creates
+
+' 继承关系
+AbstractAircraft <|-- MobEnemy
+AbstractAircraft <|-- EliteEnemy
+AbstractAircraft <|-- EliteEnemyPLUS
+AbstractAircraft <|-- SuperEliteEnemy
+AbstractAircraft <|-- BossEnemy
+
+' 客户端依赖
+Game ..> AircraftFactory : uses
+
+note right of AircraftFactory
+  <b>抽象工厂模式</b>
+  每个具体工厂负责创建一种敌机，
+  客户端通过工厂接口编程，
+  与具体敌机类型解耦。
+end note
+
+@enduml

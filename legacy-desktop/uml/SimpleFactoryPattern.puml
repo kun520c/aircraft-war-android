@@ -1,0 +1,38 @@
+@startuml SimpleFactoryPattern
+title 道具简单工厂
+
+class Game <<Client>> {
+    - handleShotDefeat(AbstractAircraft): void
+    - generateProp(int, int, Type[]): void
+}
+
+class PropSimpleFactory <<SimpleFactory>> {
+    + {static} createProp(Type, int, int): AbstractProp
+}
+
+enum "PropSimpleFactory.Type" as SupplyType {
+    BLOOD
+    FIRE
+    SUPER_FIRE
+    BOMB
+    FROZEN
+    - factory: PropFactory
+}
+
+interface PropFactory {
+    + createProp(int, int): AbstractProp
+}
+
+abstract class AbstractProp
+
+Game ..> PropSimpleFactory : 传入掉落类型和位置
+PropSimpleFactory ..> SupplyType : 按类型选择构造器
+SupplyType --> PropFactory : 委托现有构造实现
+PropFactory ..> AbstractProp : 创建
+
+note bottom of Game
+    精英池 3 种，精锐池 4 种，王牌与 Boss 池 5 种。
+    Boss 正常击毁时从池中随机创建恰好 3 个道具。
+end note
+
+@enduml

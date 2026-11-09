@@ -1,0 +1,168 @@
+@startuml
+
+abstract class AbstractFlyingObject {
+    # locationX: int
+    # locationY: int
+    # speedX: int
+    # speedY: int
+    # image: BufferedImage
+    # width: int
+    # height: int
+    # isValid: boolean
+    - freezeTicks: int
+    - slowTicks: int
+    - speedScale: double
+
+    + forward(): void
+    # move(int): boolean
+    + crash(AbstractFlyingObject): boolean
+    + freeze(int ticks): void
+    + slow(int ticks, double factor): void
+    + scaleSpeed(double factor): void
+    + isFrozen(): boolean
+    + isSlowed(): boolean
+    + setLocation(double, double): void
+    + getLocationX(): int
+    + getLocationY(): int
+    + getSpeedY(): int
+    + getImage(): BufferedImage
+    + getWidth(): int
+    + getHeight(): int
+    + notValid(): boolean
+    + vanish(): void
+}
+
+abstract class AbstractAircraft {
+    # maxHp: int
+    # hp: int
+    # shootStrategy: ShootStrategy
+    # direction: int
+    # power: int
+
+    + decreaseHp(int): void
+    + scaleHp(double): void
+    + getHp(): int
+    + getMaxHp(): int
+    + setShootStrategy(ShootStrategy): void
+    + getDirection(): int
+    + getPower(): int
+    + shoot(): List<BaseBullet>
+}
+
+class HeroAircraft <<Singleton>> {
+    - singleton: HeroAircraft {static}
+    - power: int
+    - direction: int
+    - level: int
+    - experience: int
+    - isDashing: boolean
+    - dashTicks: int
+    - invincibleTicks: int
+    - cooldownTicks: int
+    - cooldownDuration: int
+
+    - HeroAircraft(...) {private}
+    + getInstance(): HeroAircraft {static}
+    + startDash(): void
+    + isDashing(): boolean
+    + isInvincible(): boolean
+    + getCooldownTicks(): int
+    + getCooldownDuration(): int
+    + addExperience(int): int
+    + getLevel(): int
+    + getExperience(): int
+    + getExperienceToNextLevel(): int
+    + getPower(): int
+    + increaseHp(int): void
+    + resetForGame(int): void
+    + forward(): void
+    + shoot(): List<BaseBullet>
+}
+
+class MobEnemy {
+    + forward(): void
+    + shoot(): List<BaseBullet>
+}
+
+class EliteEnemy {
+    + forward(): void
+}
+
+class EliteEnemyPLUS {
+    - moveDirection: int
+    - directionChangeCounter: int
+    + forward(): void
+}
+
+class SuperEliteEnemy {
+    - moveDirection: int
+    - directionChangeCounter: int
+    + forward(): void
+}
+
+class BossEnemy {
+    - moveDirection: int
+    - directionChangeCounter: int
+    + forward(): void
+    + getPropDropCount(): int
+}
+
+abstract class BaseBullet {
+    - power: int
+    + forward(): void
+    + getPower(): int
+}
+
+class HeroBullet {
+}
+
+class EnemyBullet {
+}
+
+abstract class AbstractProp {
+    + forward(): void
+    + activate(): void
+}
+
+class BloodSupply {
+    + activate(): void
+}
+
+class BombSupply {
+    + activate(): void
+}
+
+class FireSupply {
+    + activate(): void
+}
+
+class SuperFireSupply {
+    + activate(): void
+}
+
+class FrozenSupply {
+    + activate(): void
+}
+
+' 继承关系
+AbstractFlyingObject <|-- AbstractAircraft
+AbstractFlyingObject <|-- BaseBullet
+AbstractFlyingObject <|-- AbstractProp
+
+AbstractAircraft <|-- HeroAircraft
+AbstractAircraft <|-- MobEnemy
+AbstractAircraft <|-- EliteEnemy
+AbstractAircraft <|-- EliteEnemyPLUS
+AbstractAircraft <|-- SuperEliteEnemy
+AbstractAircraft <|-- BossEnemy
+
+BaseBullet <|-- HeroBullet
+BaseBullet <|-- EnemyBullet
+
+AbstractProp <|-- BloodSupply
+AbstractProp <|-- BombSupply
+AbstractProp <|-- FireSupply
+AbstractProp <|-- SuperFireSupply
+AbstractProp <|-- FrozenSupply
+
+@enduml

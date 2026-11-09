@@ -1,0 +1,94 @@
+@startuml PropFactoryPattern
+' 道具简单工厂委托的构造实现
+
+interface PropFactory <<Creator>> {
+    + createProp(locationX: int, locationY: int): AbstractProp
+}
+
+class BloodSupplyFactory <<ConcreteFactory>> {
+    + createProp(locationX: int, locationY: int): AbstractProp
+}
+
+class BombSupplyFactory <<ConcreteFactory>> {
+    + createProp(locationX: int, locationY: int): AbstractProp
+}
+
+class FireSupplyFactory <<ConcreteFactory>> {
+    + createProp(locationX: int, locationY: int): AbstractProp
+}
+
+class SuperFireSupplyFactory <<ConcreteFactory>> {
+    + createProp(locationX: int, locationY: int): AbstractProp
+}
+
+class FrozenSupplyFactory <<ConcreteFactory>> {
+    + createProp(locationX: int, locationY: int): AbstractProp
+}
+
+abstract class AbstractProp <<AbstractProduct>> {
+    # locationX: int
+    # locationY: int
+    # speedX: int
+    # speedY: int
+    + forward(): void
+    + activate(): void
+    + notValid(): boolean
+    + vanish(): void
+}
+
+class BloodSupply <<ConcreteProduct>> {
+    + activate(): void
+    + getHealAmount(): int
+}
+
+class BombSupply <<ConcreteProduct>> {
+    + activate(): void  // 清屏（王牌扣血，Boss免疫）
+}
+
+class FireSupply <<ConcreteProduct>> {
+    + activate(): void  // 散射弹道 8s
+}
+
+class SuperFireSupply <<ConcreteProduct>> {
+    + activate(): void  // 环形弹道 8s
+}
+
+class FrozenSupply <<ConcreteProduct>> {
+    + activate(): void  // 冰冻/减速敌机与子弹
+}
+
+class Game <<Client>>
+class PropSimpleFactory <<SimpleFactory>>
+enum "PropSimpleFactory.Type" as SupplyType
+
+' 实现关系
+PropFactory <|.. BloodSupplyFactory
+PropFactory <|.. BombSupplyFactory
+PropFactory <|.. FireSupplyFactory
+PropFactory <|.. SuperFireSupplyFactory
+PropFactory <|.. FrozenSupplyFactory
+
+' 创建关系
+BloodSupplyFactory ..> BloodSupply : creates
+BombSupplyFactory ..> BombSupply : creates
+FireSupplyFactory ..> FireSupply : creates
+SuperFireSupplyFactory ..> SuperFireSupply : creates
+FrozenSupplyFactory ..> FrozenSupply : creates
+
+' 继承关系
+AbstractProp <|-- BloodSupply
+AbstractProp <|-- BombSupply
+AbstractProp <|-- FireSupply
+AbstractProp <|-- SuperFireSupply
+AbstractProp <|-- FrozenSupply
+
+Game ..> PropSimpleFactory : 按类型请求道具
+PropSimpleFactory ..> SupplyType : 读取构造映射
+SupplyType --> PropFactory : 持有具体工厂
+
+note right of PropFactory
+  每个具体工厂仍负责一种道具的构造参数。
+  掉落流程统一从 PropSimpleFactory 进入。
+end note
+
+@enduml

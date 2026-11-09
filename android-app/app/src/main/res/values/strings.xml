@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">飞机大战</string>
+    <string name="bootstrap_message">飞机大战 · 工程初始化\n共享核心已定义 %1$d 档难度</string>
+</resources>

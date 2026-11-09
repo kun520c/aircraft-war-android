@@ -1,0 +1,34 @@
+import groovy.json.JsonOutput
+
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+android {
+    namespace 'edu.hitsz.aircraftwar.android'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'edu.hitsz.aircraftwar.android'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+
+        def serverBaseUrl = providers.gradleProperty('aircraftServerBaseUrl').orElse('')
+        buildConfigField 'String', 'SERVER_BASE_URL', JsonOutput.toJson(serverBaseUrl.get())
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+    implementation 'edu.hitsz.aircraftwar:game-core:0.1.0-SNAPSHOT'
+}

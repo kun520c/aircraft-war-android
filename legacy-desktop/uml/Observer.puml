@@ -1,0 +1,65 @@
+@startuml AircraftObserver
+title 道具效果与声音事件的观察者
+
+abstract class AbstractProp <<Subject>> {
+    - observers: List<PropObserver>
+    + addObserver(PropObserver): void
+    # notifyObservers(Consumer<PropObserver>): void
+    + {abstract} activate(): void
+}
+class BombSupply {
+    + activate(): void
+}
+class FrozenSupply {
+    + activate(): void
+}
+interface PropObserver <<Observer>> {
+    + notValid(): boolean
+    + onBomb(): void
+    + onFreeze(): void
+}
+
+class MobEnemy
+class EliteEnemy
+class EliteEnemyPLUS
+class SuperEliteEnemy
+class BossEnemy
+class EnemyBullet
+class Game <<Subject>> {
+    - applyPropEffect(AbstractProp): void
+    + addObserver(GameObserver): void
+    + removeObserver(GameObserver): void
+}
+interface GameObserver <<Observer>> {
+    + onBulletHit(): void
+    + onBombExplosion(): void
+    + onGameOver(): void
+    + onBossSpawn(): void
+    + onBossDefeated(): void
+    + onPropCollected(): void
+}
+class SoundEffectObserver
+class AudioManager
+
+AbstractProp <|-- BombSupply
+AbstractProp <|-- FrozenSupply
+AbstractProp o--> PropObserver : 一次性订阅
+Game ..> AbstractProp : 拾取时注册有效目标并触发
+PropObserver <|.. MobEnemy
+PropObserver <|.. EliteEnemy
+PropObserver <|.. EliteEnemyPLUS
+PropObserver <|.. SuperEliteEnemy
+PropObserver <|.. BossEnemy
+PropObserver <|.. EnemyBullet
+
+Game o--> GameObserver : 音效事件
+GameObserver <|.. SoundEffectObserver
+SoundEffectObserver ..> AudioManager : 播放或停止
+
+note bottom of AbstractProp
+    炸弹通知 onBomb()，冰冻通知 onFreeze()。
+    无效实体不接收通知，通知后清空订阅。
+    Game 仅为此次通知新击毁的敌机计分。
+end note
+
+@enduml

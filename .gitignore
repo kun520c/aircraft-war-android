@@ -1,0 +1,39 @@
+# IDE and local SDK configuration
+.idea/
+*.iml
+.vscode/
+.DS_Store
+local.properties
+
+# Build output and caches
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+build/
+out/
+target/
+*.class
+*.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+*.apk
+*.aab
+*.log
+
+# Local configuration, credentials and generated scores
+.env
+.env.*
+gradle-local.properties
+application-local.properties
+application-local.yml
+application-local.yaml
+*.jks
+*.keystore
+keystore.properties
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite*
+*.db
+/legacy-desktop/data/

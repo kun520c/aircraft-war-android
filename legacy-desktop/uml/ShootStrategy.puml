@@ -1,0 +1,129 @@
+@startuml ShootStrategy
+' 策略模式 —— 射击弹道系统
+
+interface ShootStrategy <<Strategy>> {
+    + shoot(locationX: int, locationY: int, speedY: int,
+            direction: int, power: int): List<BaseBullet>
+}
+
+class StraightShootStrategy <<ConcreteStrategy>> {
+    - isHero: boolean
+    - offset: int
+    + StraightShootStrategy(boolean)
+    + StraightShootStrategy(boolean, int)
+    + shoot(...): List<BaseBullet>
+    ..
+    <u>弹道：</u>单发，或按左右偏移发出 2 颗直射子弹
+}
+
+class ScatterShootStrategy <<ConcreteStrategy>> {
+    - isHero: boolean
+    - shootNum: int = 3
+    + shoot(...): List<BaseBullet>
+    ..
+    <u>弹道：</u>3 颗子弹扇形散射
+    （横向速度分量为 -2、0、2）
+}
+
+class CircleShootStrategy <<ConcreteStrategy>> {
+    - isHero: boolean
+    - shootNum: int = 20
+    + shoot(...): List<BaseBullet>
+    ..
+    <u>弹道：</u>20 颗子弹 360 度环形发射
+}
+
+abstract class AbstractAircraft <<Context>> {
+    # shootStrategy: ShootStrategy
+    # direction: int
+    # power: int
+    + setShootStrategy(ShootStrategy): void
+    + shoot(): List<BaseBullet>
+    ..
+    委托给 shootStrategy.shoot()
+}
+
+class HeroAircraft <<Context>> {
+    - singleton: HeroAircraft
+    + getInstance(): HeroAircraft
+    + increaseHp(int): void
+    + startDash(): void
+    + addExperience(int): int
+    ..
+    <u>默认策略：</u>StraightShootStrategy(true)
+    <u>火力道具：</u>切换 ScatterShootStrategy(true)，8s 后恢复
+    <u>超级火力：</u>切换 CircleShootStrategy(true)，8s 后恢复
+}
+
+class EliteEnemy {
+    ..
+    <u>策略：</u>StraightShootStrategy(false)
+}
+
+class EliteEnemyPLUS {
+    ..
+    <u>策略：</u>StraightShootStrategy(false, 10)
+}
+
+class SuperEliteEnemy {
+    ..
+    <u>策略：</u>ScatterShootStrategy(false)
+}
+
+class BossEnemy {
+    ..
+    <u>策略：</u>CircleShootStrategy(false)
+}
+
+class FireSupply {
+    + activate(): void
+    ..
+    触发 heroAircraft.setShootStrategy(
+        new ScatterShootStrategy(true))
+}
+
+class SuperFireSupply {
+    + activate(): void
+    ..
+    触发 heroAircraft.setShootStrategy(
+        new CircleShootStrategy(true))
+}
+
+class Game {
+    - propScheduler: ScheduledExecutorService
+    - cancelFireReset(): void
+    - scheduleFireReset(): void
+    ~ setPaused(boolean): void
+    ..
+    最新一次拾取获得 8 秒有效时间。
+    暂停时保留剩余时间，到期在 EDT 恢复。
+}
+
+' 策略接口实现
+StraightShootStrategy ..|> ShootStrategy
+ScatterShootStrategy ..|> ShootStrategy
+CircleShootStrategy ..|> ShootStrategy
+
+' Context 持有策略引用
+AbstractAircraft o--> ShootStrategy
+
+' 继承关系
+HeroAircraft --|> AbstractAircraft
+EliteEnemy --|> AbstractAircraft
+EliteEnemyPLUS --|> AbstractAircraft
+SuperEliteEnemy --|> AbstractAircraft
+BossEnemy --|> AbstractAircraft
+
+' 道具触发策略切换
+FireSupply ..> HeroAircraft : setShootStrategy()
+SuperFireSupply ..> HeroAircraft : setShootStrategy()
+Game ..> HeroAircraft : 8s 后恢复默认策略
+
+note right of ShootStrategy
+  <b>策略模式</b>
+  将射击算法封装为独立策略类，
+  运行时动态切换弹道类型，
+  Context 与具体策略解耦。
+end note
+
+@enduml

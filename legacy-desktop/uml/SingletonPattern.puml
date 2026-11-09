@@ -1,0 +1,92 @@
+@startuml SingletonPattern
+' 单例模式 —— 英雄机与音频管理器
+
+class HeroAircraft <<Singleton>> {
+    - singleton: HeroAircraft {static}
+    - power: int
+    - direction: int
+    - level: int
+    - experience: int
+    - isDashing: boolean
+    - dashTicks: int
+    - invincibleTicks: int
+    - cooldownTicks: int
+    - cooldownDuration: int
+    - preDashX: int
+    - preDashY: int
+
+    - HeroAircraft(locationX, locationY, speedX, speedY, hp) {private}
+    + getInstance(): HeroAircraft {static}
+    + shoot(): List<BaseBullet>
+    + forward(): void
+    + setShootStrategy(ShootStrategy): void
+    + increaseHp(int): void
+    + decreaseHp(int): void
+    + getHp(): int
+    + getMaxHp(): int
+    + resetForGame(int): void
+    + startDash(): void
+    + isDashing(): boolean
+    + isInvincible(): boolean
+    + isPreRestoreInvincible(): boolean
+    + getCooldownTicks(): int
+    + getCooldownDuration(): int
+    + addExperience(int): int
+    + getLevel(): int
+    + getExperience(): int
+    + getExperienceToNextLevel(): int
+    + getPower(): int
+}
+
+class AudioManager <<Singleton>> {
+    - instance: AudioManager {static}
+    - bgmThread: MusicThread
+    - bossBgmThread: MusicThread
+    - effects: Set<MusicThread>
+
+    - AudioManager() {private}
+    + getInstance(): AudioManager {static}
+    + playBGM(String): void
+    + playBossBGM(String): void
+    + setPaused(boolean): void
+    + playSoundEffect(String): void
+    + stopAll(): void
+}
+
+class Game {
+    - heroAircraft: HeroAircraft
+    ..
+    .. 通过 HeroAircraft.getInstance() 获取实例 ..
+}
+
+class HeroController {
+    - heroAircraft: HeroAircraft
+    ..
+    .. 通过构造器接收当前英雄机 ..
+}
+
+class SoundEffectObserver {
+    ..
+    .. 通过 AudioManager.getInstance() 获取实例 ..
+}
+
+Game ..> HeroAircraft : getInstance()
+HeroController --> HeroAircraft : 构造注入
+SoundEffectObserver ..> AudioManager : getInstance()
+
+note right of HeroAircraft
+  <b>单例模式角色：Singleton</b>
+  - 私有构造函数防止外部实例化
+  - 静态成员持有唯一实例
+  - 静态方法 getInstance() 提供全局访问点
+  - 每局调用 resetForGame() 清理上局状态
+end note
+
+note right of AudioManager
+  <b>单例模式角色：Singleton</b>
+  - 同样采用单例模式
+  - 全局唯一音频管理器
+  - 管理循环音乐和音效线程的生命周期
+end note
+
+@enduml
