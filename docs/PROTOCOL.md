@@ -1,13 +1,13 @@
 # 联机与排行榜协议草案
 
-状态为待双方评审，草案协议版本为 `1`。文档用于接口设计和模拟客户端；初始化服务只提供 `GET /actuator/health`。
+协议版本为 `1`，尚待双方评审。按会话与房间、战场与恢复、成绩三批确认后再实现对应部分。初始化服务只提供 `GET /actuator/health`。
 
-## 连接与身份
+## 连接与房间
 
-1. 客户端通过 `POST /api/v1/sessions` 提交 `nickname`，服务端返回 `playerId`、短期 `accessToken` 和 `expiresAt`。两名玩家必须分别建立会话。
-2. 客户端连接 `/ws/v1/battle`，握手带 `Authorization: Bearer <accessToken>`。服务端从会话确定玩家身份及房间资格。共享环境使用 HTTPS/WSS，令牌放请求头并从日志脱敏。
-3. 房间码为服务端生成的不透明字符串，容量为 2。创建者是房主。房间状态为 `WAITING`、`RUNNING`、`FINISHED`、`CLOSED`。双方准备且在线时仅房主可开始。
-4. 重连用原会话建立新连接，再发送 `RESUME`。服务端验证保留期内的成员资格，接管连接并使旧连接失效，返回房间状态和当前全量快照。重连保留期、心跳间隔和掉线判定由 `ROOM_STATE` 下发，值由双方确认。
+1. 客户端通过 `POST /api/v1/sessions` 提交 `nickname`，服务端返回 `playerId`、短期 `accessToken` 和 `expiresAt`。两名玩家分别建立会话，服务端以 `playerId` 识别玩家。在线成绩接入前，双方须确认同一安装跨重启恢复原身份的凭据保存、续签及过期策略，保障个人历史和补传仍属于原玩家。
+2. 客户端连接 `/ws/v1/battle`，握手带 `Authorization: Bearer <accessToken>`。服务端从会话确定身份，再校验房间成员资格。共享环境使用 HTTPS/WSS，令牌放请求头并从日志脱敏。
+3. 房间码 `roomId` 是服务端生成的不透明字符串，容量为 2。创建者是房主。房间按 `WAITING → RUNNING → FINISHED → CLOSED` 推进，等待阶段可直接关闭。仅 `WAITING` 接收新成员，双方在线且准备后仅房主可开始。等待时房主离开则关闭，另一人离开则释放名额并重置房主的准备状态。掉线超过保留期按离开处理。
+4. 每次开局生成唯一 `matchId`，一房一局。主动离开或掉线超时由房间执行者结束正在进行的对局；`FINISHED` 在结果保留期后关闭并回收。心跳间隔、超时、重连与结果保留期由双方在实现前确定，前三项通过 `ROOM_STATE` 下发。
 
 ## WebSocket 消息信封
 
@@ -18,24 +18,36 @@
 - `roomId` 是房间码。创建、房间外心跳和未知房间的错误返回 `null`；加入或重连填入目标房间码。
 - `playerId` 是服务端分配的字符串。上行固定为 `null`；下行仅在事件指向某个玩家时填写，房间广播为 `null`。
 - `seq` 是每条连接按方向分别递增的正整数，从 1 开始。新连接重新计数，重复或过期的上行消息拒绝。单个操作的错误回包可用 `payload.requestSeq` 关联原请求。
-- `tick` 是非负整数，仅随服务端对局快照或战斗事件下发，从 0 开始，上行和房间管理消息为 `null`。序号、步数和毫秒时间戳均限于 JSON 安全整数范围。
+- `tick` 是非负整数，从初始战场状态 0 开始，随服务端快照、战斗事件与结束结果下发。上行和房间管理消息为 `null`。序号、步数和毫秒时间戳均限于 JSON 安全整数范围。
 
 ## 上行消息
 
 - `CREATE_ROOM` 的 `difficulty` 取 `EASY`、`MEDIUM`、`HARD`。初始难度随房间建立，协作 Boss 联调用 `MEDIUM` 或 `HARD`。
-- `JOIN_ROOM` 使用信封中的目标房间码，`READY` 的 `ready` 为布尔值，`START_GAME` 和 `LEAVE_ROOM` 无业务字段。
-- `MOVE_INPUT` 携带有限数值 `targetX`、`targetY`，表示目标逻辑坐标。服务端限制坐标、移动速度和消息频率，在逻辑步应用目标。射击默认随规则自动推进。
-- `ACTION_INPUT` 携带 `action` 字符串。初版 `DASH`，扩展动作待双方确认。服务端按玩家当前状态和冷却决定是否执行。
-- `PING` 无业务字段，服务端以 `PONG` 回传 `requestSeq` 和 `serverTimeMs`。 `RESUME` 携带信封房间码，无业务字段。
+- `JOIN_ROOM` 使用信封中的房间码，`READY` 的 `ready` 为布尔值，`START_GAME` 和 `LEAVE_ROOM` 无业务字段。
+- `MOVE_INPUT` 携带当前 `matchId` 与有限数值 `targetX`、`targetY`，表示目标逻辑坐标。服务端校验范围、移动速度及消息频率，按逻辑步应用输入。射击随共享规则自动推进。
+- `ACTION_INPUT` 携带当前 `matchId` 与 `action` 字符串。初版为 `DASH`，服务端按玩家当前状态与冷却决定是否执行。
+- `PING` 无业务字段，服务端以 `PONG` 回传 `requestSeq` 和 `serverTimeMs`。`RESUME` 携带信封房间码，无业务字段。
 
 ## 下行消息
 
-- `ROOM_STATE` 携带 `state`、`difficulty`、`hostPlayerId`、`members` 和 `heartbeatIntervalMs`、`heartbeatTimeoutMs`、`reconnectGraceMs`。成员项包含 `playerId`、`nickname`、`ready` 和 `connected`。在创建、加入、准备、连接变更和重连后发送。
-- `PLAYER_JOINED` / `PLAYER_LEFT` 携带 `nickname`，信封标记成员身份；`GAME_STARTED` 携带 `matchId`、`worldWidth`、`worldHeight` 和 `tickMs`。
-- `SNAPSHOT` 是完整战场状态。携带 `matchId`，`players`（含 `playerId`、坐标、`hp`、`maxHp`、`score`），`enemies`、`bullets`、`props` 和 `boss`。后四类战斗实体使用稳定的 `entityId`、`kind` 和坐标；敌机、Boss 有生命值，子弹有 `ownerEntityId`，玩家子弹额外标记 `ownerPlayerId`。Boss 单独携带状态，不在 `enemies` 重复列出，无 Boss 时为 `null`。客户端用 `matchId` 和 `tick` 丢弃过期快照。
-- `GAME_EVENT` 携带 `eventId`、`eventType`、`entityId`，用于命中、Boss 出场或击毁、道具等音画效果。事件可按 `eventId` 去重；血量、得分和 Boss 状态以快照为准。
-- `GAME_ENDED` 携带 `matchId`、`reason`、`results`（每项为 `playerId`、`score`）和 `endedAtMs`。退出或掉线超时也由服务端确定结束原因。
-- `ERROR` 携带稳定的 `code`、可读的 `message`、`requestSeq`（无关联时为 `null`）。初稿错误码包括 `UNSUPPORTED_VERSION`、`UNAUTHENTICATED`、`NOT_IN_ROOM`、`ROOM_FULL`、`INVALID_STATE`、`INVALID_INPUT`、`STALE_SEQ` 和 `RESUME_EXPIRED`。未知消息或畸形 JSON 走 `INVALID_INPUT`，版本不兼容时终止连接。
+- `ROOM_STATE` 携带 `state`、`difficulty`、`hostPlayerId`、`matchId`（开局前为 `null`）、`members`、`heartbeatIntervalMs`、`heartbeatTimeoutMs` 和 `reconnectGraceMs`。成员项包含 `playerId`、`nickname`、`ready` 和 `connected`。房间状态或成员状态变化时发送。
+- `PLAYER_JOINED` / `PLAYER_LEFT` 携带 `nickname`，信封标记成员身份。`GAME_STARTED` 携带 `matchId`、`worldWidth`、`worldHeight` 和 `tickMs`，重连时可作为当前对局的元数据再次发送。
+- `SNAPSHOT` 是完整战场状态，携带 `matchId`、`players`、`enemies`、`bullets`、`props` 和 `boss`。每个实体有稳定的 `entityId` 与中心坐标 `x`、`y`，ID 在同一对局内唯一且不复用。玩家项另含 `playerId`、`hp`、`maxHp`、`score`；同一玩家可用 `playerId` 跨连接识别。其余实体含 `kind`，敌机与 Boss 含 `hp`、`maxHp`。子弹携带创建它的 `ownerEntityId`，即使发射者已销毁也保留归属，`ownerPlayerId` 在敌弹上为 `null`。Boss 单独列出，无 Boss 时为 `null`。客户端按当前 `matchId` 及递增的 `tick` 应用快照。
+- `GAME_EVENT` 携带 `matchId`、`eventId`、`eventType`、`entityId`，用于命中、Boss 出场或击毁、道具等音画效果。客户端按 `matchId + eventId` 去重；血量、得分与 Boss 状态以快照为准。
+- `GAME_ENDED` 携带 `matchId`、`reason`、`ranked`、`results`（每项含 `playerId`、`score`）和 `endedAtMs`。客户端按 `matchId` 幂等展示。结果表示权威结算完成，榜单以数据库提交后的查询结果为准。
+- `ERROR` 携带稳定的 `code`、可读的 `message`、`requestSeq`（无关联时为 `null`）。初稿错误码包括 `UNSUPPORTED_VERSION`、`UNAUTHENTICATED`、`NOT_IN_ROOM`、`ROOM_FULL`、`INVALID_STATE`、`INVALID_INPUT`、`STALE_SEQ` 和 `RESUME_EXPIRED`。对局不匹配返回 `INVALID_STATE`，未知消息或畸形 JSON 返回 `INVALID_INPUT`，版本不兼容时终止连接。
+
+## 战场与结算提案
+
+- 逻辑坐标原点在左上，x 向右、y 向下；以桌面 `512 × 768` 和 `40 ms` 固定步作为评审起点。房间每步按确定顺序消费输入、推进共享规则并生成不可变状态。双方按 `matchId + tick` 对照战场。快照频率可低于逻辑步频率，限流和广播节奏在 C04/C05 确认。
+- 服务端按造成最后一次有效伤害的玩家归属击毁分数。同一步两人命中按核心定义的稳定处理顺序结算，敌机和 Boss 的死亡仅触发一次；同一玩家的击毁分数、升级分数等按对应规则累加。拟以两人累计分数触发协作 Boss，Android 可实时展示各自的分数与最终结果。团队成败和个人贡献由同一权威对局产生。
+- 联机结束条件拟为普通/困难击毁首个 Boss（`BOSS_DEFEATED`）、两人均失去战斗能力（`ALL_PLAYERS_DOWN`）、简单模式达到约定时限（`TIME_LIMIT`）、主动离开（`PLAYER_LEFT`）或掉线超期（`RECONNECT_TIMEOUT`）。前两类与正常时限结束可进入榜单，退出/超期保留历史但不计排名。条件、分数归属、时限及异常场次资格须在 B07 前评审，单机沿用原结算规则。
+
+## 重连和去重
+
+- 保留期内使用同一玩家身份建立新连接并发送 `RESUME`。C05 须明确令牌在保留期内过期时的同身份续签路径。服务端在房间循环中核验身份、接管成员连接并使旧连接及其待处理输入失效。掉线期间战场继续推进，离线玩家保留飞机与分数，停止采纳其输入及自动射击。
+- 恢复方依次收到 `ROOM_STATE`，若在 `RUNNING` 再收到该局的 `GAME_STARTED` 和当前全量 `SNAPSHOT`，若已 `FINISHED` 则收到保留的 `GAME_ENDED`。过期或房间回收返回 `RESUME_EXPIRED`。客户端接管新连接后清除旧快照及插值缓存，以全量快照重建渲染，随后发送新的操作意图；旧连接的输入和音画事件无需重放。
+- 房间执行者在应用输入时复核连接归属、当前 `matchId` 和可操作状态。连接 `seq` 只用于同一连接的去重，比分和成绩由对局标识关联。
 
 ## JSON 示例
 
@@ -45,10 +57,42 @@
 {"version":1,"type":"CREATE_ROOM","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"difficulty":"MEDIUM"}}
 ```
 
+双方准备后服务端广播房间状态，以下为其中一条连接的消息。示例中的时间值用于联调。
+
+```json
+{
+  "version": 1,
+  "type": "ROOM_STATE",
+  "roomId": "K7P2XZ",
+  "playerId": null,
+  "seq": 5,
+  "tick": null,
+  "payload": {
+    "state": "WAITING",
+    "difficulty": "MEDIUM",
+    "hostPlayerId": "player-1",
+    "matchId": null,
+    "members": [
+      {"playerId":"player-1","nickname":"Pilot A","ready":true,"connected":true},
+      {"playerId":"player-2","nickname":"Pilot B","ready":true,"connected":true}
+    ],
+    "heartbeatIntervalMs": 5000,
+    "heartbeatTimeoutMs": 15000,
+    "reconnectGraceMs": 30000
+  }
+}
+```
+
+房主开局后服务端广播对局元数据。
+
+```json
+{"version":1,"type":"GAME_STARTED","roomId":"K7P2XZ","playerId":null,"seq":7,"tick":null,"payload":{"matchId":"match-42","worldWidth":512,"worldHeight":768,"tickMs":40}}
+```
+
 开局后发送移动意图，服务端决定实际位置。
 
 ```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ","playerId":null,"seq":4,"tick":null,"payload":{"targetX":280.5,"targetY":620}}
+{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"match-42","targetX":280.5,"targetY":620}}
 ```
 
 服务端广播逻辑步 184 的状态，两名玩家共享同一 Boss。
@@ -64,23 +108,59 @@
   "payload": {
     "matchId": "match-42",
     "players": [
-      {"playerId":"player-1","x":280,"y":620,"hp":920,"maxHp":1000,"score":40},
-      {"playerId":"player-2","x":360,"y":640,"hp":850,"maxHp":1000,"score":60}
+      {"playerId":"player-1","entityId":"e-1","x":280,"y":620,"hp":920,"maxHp":1000,"score":40},
+      {"playerId":"player-2","entityId":"e-2","x":360,"y":640,"hp":850,"maxHp":1000,"score":60}
     ],
     "enemies": [],
-    "bullets": [],
+    "bullets": [
+      {"entityId":"e-22","kind":"HERO_BULLET","x":280,"y":600,"ownerEntityId":"e-1","ownerPlayerId":"player-1"}
+    ],
     "props": [],
     "boss": {"entityId":"e-21","kind":"BOSS","x":240,"y":125,"hp":150,"maxHp":180}
   }
 }
 ```
 
+重连后用新连接的序号请求恢复。联机操作仍以服务端返回的当前对局为准。
+
+```json
+{"version":1,"type":"RESUME","roomId":"K7P2XZ","playerId":null,"seq":1,"tick":null,"payload":{}}
+```
+
+两端收到同一份结算，以下为其中一条连接的消息。
+
+```json
+{
+  "version": 1,
+  "type": "GAME_ENDED",
+  "roomId": "K7P2XZ",
+  "playerId": null,
+  "seq": 122,
+  "tick": 230,
+  "payload": {
+    "matchId": "match-42",
+    "reason": "BOSS_DEFEATED",
+    "ranked": true,
+    "results": [{"playerId":"player-1","score":140},{"playerId":"player-2","score":60}],
+    "endedAtMs": 1794224000000
+  }
+}
+```
+
 ## 在线成绩 REST 边界
 
-- `GET /api/v1/leaderboards?mode=COOP&difficulty=MEDIUM&page=0&size=20` 查询榜单。模式取 `SOLO` 或 `COOP`，按得分降序、完成时间升序和记录 ID 稳定排序。
-- `GET /api/v1/me/matches?page=0&size=20` 查询已鉴权玩家的历史战绩。记录含对局 ID、难度、模式、得分和完成时间。
-- `POST /api/v1/scores/solo` 接收单机 `clientMatchId`、`difficulty`、`score` 和 `finishedAtMs`。按 `playerId + clientMatchId` 幂等写入，拒绝同键不同内容，标识成绩来源。 `COOP` 成绩在服务端内部按 `matchId + playerId` 写入，客户端上传字段无法修改联机结果。
+- `GET /api/v1/leaderboards?mode=COOP&difficulty=MEDIUM&page=0&size=20` 查询榜单。模式取 `SOLO` 或 `COOP`，按得分降序、完成时间升序和记录 ID 稳定排序，仅包含可排名记录。
+- `GET /api/v1/me/matches?page=0&size=20` 查询已鉴权玩家的历史战绩。记录含对局 ID、难度、模式、得分、完成时间及成绩来源。跨设备比较通过共同榜单完成。
+- `POST /api/v1/scores/solo` 接收单机 `clientMatchId`、`difficulty`、`score` 和 `finishedAtMs`。Android 首次保存时生成对局标识，断网或提交失败重试仍使用相同标识和内容。服务端按 `playerId + clientMatchId` 幂等写入，校验字段范围并拒绝同键异内容。补传前须恢复原提交身份。
+- `COOP` 成绩由服务端内部按 `matchId + playerId` 写入，两名成员的记录在同一数据库事务提交。战场循环外用同一份不可变结算重试；单机上报接口只接受 `SOLO` 来源。对局结束、榜单记录及本地成绩的重试互相独立。
+
+单机补传请求体示例。同一玩家重试时复用这份请求体。
+
+```json
+{"clientMatchId":"solo-local-42","difficulty":"MEDIUM","score":240,"finishedAtMs":1794224000000}
+```
 
 ## 版本记录
 
-- `v1` 草案定义身份、房间、输入、快照、事件、重连和榜单边界。开始实现前双方确认坐标、节奏、长度限制和错误语义。协议变更与 JSON 样例同 PR 审核；不兼容变更递增协议版本。
+- `v1` 初始草案定义身份、房间、输入、快照、事件、重连和榜单边界。开始实现前双方确认坐标、节奏、长度限制和错误语义。协议变更与 JSON 样例同 PR 审核；冻结后的不兼容变更递增协议版本。
+- `v1` 任务书同步草案（2026-11-09）拟新增输入 `matchId`、玩家实体 `entityId`、房间 `matchId`、事件对局标识和结算 `ranked`，并明确重连接管及成绩归属。变更会影响旧草案的模拟客户端。双方须评审字段、示例和结算规则后再冻结首版。
