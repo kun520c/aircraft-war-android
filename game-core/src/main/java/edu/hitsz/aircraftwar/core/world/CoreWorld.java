@@ -6,10 +6,13 @@ import edu.hitsz.aircraftwar.core.difficulty.AbstractDifficultyRules;
 import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.entity.BossEnemy;
 import edu.hitsz.aircraftwar.core.entity.Bullet;
+import edu.hitsz.aircraftwar.core.entity.EliteEnemy;
+import edu.hitsz.aircraftwar.core.entity.EliteEnemyPLUS;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.FlyingObject;
 import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
 import edu.hitsz.aircraftwar.core.entity.MobEnemy;
+import edu.hitsz.aircraftwar.core.entity.SuperEliteEnemy;
 import edu.hitsz.aircraftwar.core.factory.AircraftFactory;
 import edu.hitsz.aircraftwar.core.factory.BossEnemyFactory;
 import edu.hitsz.aircraftwar.core.factory.EliteEnemyFactory;
@@ -335,10 +338,18 @@ public final class CoreWorld {
      * 写入是同步的，发生在 {@link #step()} 之外，和旧鼠标事件位于两次 Timer 回调之间一致。
      */
     public void moveHero(double x, double y) {
-        if (paused || !acceptsPointer(x, y)) {
+        if (paused || hero.isDashing() || !acceptsPointer(x, y)) {
             return;
         }
         hero.setLocation(x, y);
+    }
+
+    /** 暂停和结束后不能冲刺。冷却、冲刺中和无敌中由英雄自己拒绝。 */
+    public void startDash() {
+        if (paused || gameOver) {
+            return;
+        }
+        hero.startDash();
     }
 
     /**
@@ -509,7 +520,7 @@ public final class CoreWorld {
             }
             if (!resolveEnemyBulletHits()) {
                 resolveHeroBulletHits(events);
-                if (!resolveAircraftCollisions()) {
+                if (!resolveAircraftCollisions(events)) {
                     collectProps(events);
                 }
             }
@@ -637,7 +648,9 @@ public final class CoreWorld {
             if (bullet.notValid() || !hero.crash(bullet)) {
                 continue;
             }
-            hero.decreaseHp(bullet.getPower());
+            if (!hero.isInvincible()) {
+                hero.decreaseHp(bullet.getPower());
+            }
             bullet.vanish();
             if (hero.notValid()) {
                 return true;
@@ -663,21 +676,80 @@ public final class CoreWorld {
                 bullet.vanish();
                 events.add(event(WorldEventType.BULLET_HIT));
                 if (enemy.notValid()) {
-                    awardShot(enemy, events);
+                    awardKill(enemy, events, true);
                 }
                 break;
             }
         }
     }
 
-    /** 子弹击毁才记分。机身相撞不走这里，Boss 被撞毁也不掉道具、不发击败事件。 */
-    private void awardShot(AbstractAircraft enemy, List<WorldEvent> events) {
+    /**
+     * 单机击毁结算。Boss 100 分，其他敌机 10 分，并加上升级奖励。
+     * 只有英雄弹击毁才按类别掷掉落。冲刺和炸弹不掉落。
+     * Boss 的三件道具由 {@link #defeatBoss} 生成，不走概率。
+     */
+    private void awardKill(AbstractAircraft enemy, List<WorldEvent> events, boolean drop) {
+        score += enemy instanceof BossEnemy ? 100 : 10;
+        int levelsGained = hero.addExperience(experienceOf(enemy));
+        if (levelsGained > 0) {
+            score += levelsGained * 200;
+        }
         if (enemy instanceof BossEnemy) {
-            score += 100;
             defeatBoss((BossEnemy) enemy, events);
             return;
         }
-        score += 10;
+        if (!drop) {
+            return;
+        }
+        PropSimpleFactory.Type[] pool = dropPool(enemy);
+        if (pool == null || random.nextDouble() >= propDropProbability) {
+            return;
+        }
+        props.add(PropSimpleFactory.createProp(
+                pool[random.nextInt(pool.length)],
+                enemy.getLocationX(),
+                enemy.getLocationY()));
+    }
+
+    private static int experienceOf(AbstractAircraft enemy) {
+        if (enemy instanceof BossEnemy) {
+            return 20;
+        }
+        if (enemy instanceof SuperEliteEnemy) {
+            return 5;
+        }
+        if (enemy instanceof EliteEnemyPLUS) {
+            return 4;
+        }
+        if (enemy instanceof EliteEnemy) {
+            return 3;
+        }
+        if (enemy instanceof MobEnemy) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private static PropSimpleFactory.Type[] dropPool(AbstractAircraft enemy) {
+        if (enemy instanceof SuperEliteEnemy) {
+            return PropSimpleFactory.Type.values();
+        }
+        if (enemy instanceof EliteEnemyPLUS) {
+            return new PropSimpleFactory.Type[] {
+                    PropSimpleFactory.Type.BLOOD,
+                    PropSimpleFactory.Type.FIRE,
+                    PropSimpleFactory.Type.SUPER_FIRE,
+                    PropSimpleFactory.Type.BOMB
+            };
+        }
+        if (enemy instanceof EliteEnemy) {
+            return new PropSimpleFactory.Type[] {
+                    PropSimpleFactory.Type.BLOOD,
+                    PropSimpleFactory.Type.FIRE,
+                    PropSimpleFactory.Type.SUPER_FIRE
+            };
+        }
+        return null;
     }
 
     /**
@@ -744,7 +816,7 @@ public final class CoreWorld {
                 for (int i = 0; i < armed.length; i++) {
                     AbstractAircraft enemy = enemyAircrafts.get(i);
                     if (armed[i] && enemy.notValid() && !(enemy instanceof BossEnemy)) {
-                        score += 10;
+                        awardKill(enemy, events, false);
                     }
                 }
                 events.add(event(WorldEventType.BOMB));
@@ -781,14 +853,24 @@ public final class CoreWorld {
      * 对应 {@code Game.resolveAircraftCollisions} 在没有冲刺和无敌时的结果。
      * 第一架重叠的有效普通敌机失效，英雄受到致命伤害，本步机身判断到此结束。
      */
-    private boolean resolveAircraftCollisions() {
+    private boolean resolveAircraftCollisions(List<WorldEvent> events) {
         for (AbstractAircraft enemy : enemyAircrafts) {
             if (enemy.notValid() || !hero.crash(enemy)) {
                 continue;
             }
-            enemy.vanish();
-            hero.decreaseHp(Integer.MAX_VALUE);
-            return true;
+            boolean boss = enemy instanceof BossEnemy;
+            if (!boss && (hero.isDashing() || hero.isPreRestoreInvincible())) {
+                enemy.vanish();
+                awardKill(enemy, events, false);
+                continue;
+            }
+            if (boss || !hero.isInvincible()) {
+                if (!hero.isInvincible()) {
+                    enemy.vanish();
+                }
+                hero.decreaseHp(Integer.MAX_VALUE);
+                return true;
+            }
         }
         return false;
     }

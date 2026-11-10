@@ -63,7 +63,8 @@ class BossLifecycleTest {
         int bossY = wounded.getBoss().getLocationY();
         world.addHeroBullet(bossX, bossY, 0, 0, 200);
         WorldView defeated = world.step();
-        assertEquals(100, defeated.getScore());
+        // 100 分击毁奖励，外加 20 点经验升 1 级的 200 分。旧结算在记下次 Boss 分差之前加上升级分。
+        assertEquals(300, defeated.getScore());
         assertNull(defeated.getBoss());
         assertTrue(defeated.getEnemies().isEmpty());
         assertEquals(3, defeated.getProps().size());
@@ -88,14 +89,14 @@ class BossLifecycleTest {
 
         WorldView quiet = world.step();
         assertTrue(quiet.getEvents().isEmpty());
-        assertEquals(100, quiet.getScore());
+        assertEquals(300, quiet.getScore());
         assertEquals(103, quiet.getProps().get(0).getLocationY());
         assertNull(quiet.getBoss());
 
         world.addMobEnemy(20, 20, 0, 0, 10);
         world.addHeroBullet(20, 20, 0, 0, 10);
         WorldView anotherKill = world.step();
-        assertEquals(110, anotherKill.getScore());
+        assertEquals(310, anotherKill.getScore());
         assertNull(anotherKill.getBoss());
         WorldView secondBoss = world.step();
         assertEquals(EntityKind.BOSS_ENEMY, secondBoss.getBoss().getKind());
