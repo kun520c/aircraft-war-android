@@ -17,7 +17,10 @@ import edu.hitsz.aircraftwar.core.factory.EliteEnemyPLUSFactory;
 import edu.hitsz.aircraftwar.core.factory.MobEnemyFactory;
 import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import edu.hitsz.aircraftwar.core.factory.SuperEliteEnemyFactory;
+import edu.hitsz.aircraftwar.core.observer.PropObserver;
 import edu.hitsz.aircraftwar.core.prop.AbstractProp;
+import edu.hitsz.aircraftwar.core.prop.BombSupply;
+import edu.hitsz.aircraftwar.core.prop.FrozenSupply;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -167,6 +170,11 @@ public final class CoreWorld {
      * 用 Boss 工厂放入一架敌机。速度 {@code (2, 0)}，方向读取本局随机数。
      * 这里只是按给定中心创建，不判断分数，也不宣告胜利。
      */
+    /** 放入一件由简单工厂创建的道具。调用方不传入道具对象。 */
+    public void placeProp(PropSimpleFactory.Type type, int locationX, int locationY) {
+        props.add(PropSimpleFactory.createProp(type, locationX, locationY));
+    }
+
     public void placeBossEnemy(int locationX, int locationY, int hp) {
         BossEnemy boss = (BossEnemy) new BossEnemyFactory(hp, random).createAircraft(locationX, locationY);
         enemyAircrafts.add(boss);
@@ -431,7 +439,7 @@ public final class CoreWorld {
      * 命中使用移动之后的中心，并调用已经验收的 {@code FlyingObject.crash}。
      * 当前没有冲刺和无敌，机身碰撞只走旧代码里英雄没有无敌时的那一支：敌机失效，
      * 英雄受到 {@code Integer.MAX_VALUE} 伤害。这里不增加恒为 false 的无敌判断。
-     * 子弹击毁才记分；Boss 被撞毁不记分、不掉道具。道具拾取和经验升级还不在这一步里。
+     * 子弹击毁才记分；Boss 被撞毁不记分、不掉道具。炸弹击毁只加分。经验升级还不在这一步里。
      * 绑定了难度模板时，活跃步加一后先刷新该档的周期和倍率，再生成 Boss 和敌机。
      * 模板不会套用尚未批准的射击周期公式。
      * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
@@ -463,7 +471,9 @@ public final class CoreWorld {
             }
             if (!resolveEnemyBulletHits()) {
                 resolveHeroBulletHits(events);
-                resolveAircraftCollisions();
+                if (!resolveAircraftCollisions()) {
+                    collectProps(events);
+                }
             }
             enemyBullets.removeIf(FlyingObject::notValid);
             heroBullets.removeIf(FlyingObject::notValid);
@@ -659,7 +669,55 @@ public final class CoreWorld {
     }
 
     /**
-     * 对应 {@code Game.resolveAircraftCollisions} 在没有 Boss、冲刺和无敌时的结果。
+     * 拾取和英雄重叠的道具。炸弹、冰冻先订阅本步仍有效的敌机和敌弹，再由道具自己通知。
+     * 通知是同步的，结束后订阅被清空。炸弹击毁只加单机分数，不掉落。
+     * 致命机身碰撞不会进入这里，因此不能在死亡的同一步回血。
+     */
+    private void collectProps(List<WorldEvent> events) {
+        for (AbstractProp prop : props) {
+            if (prop.notValid() || !hero.crash(prop)) {
+                continue;
+            }
+            applyProp(prop, events);
+            events.add(event(WorldEventType.PROP_COLLECTED));
+            prop.vanish();
+        }
+    }
+
+    private void applyProp(AbstractProp prop, List<WorldEvent> events) {
+        boolean bomb = prop instanceof BombSupply;
+        if (bomb || prop instanceof FrozenSupply) {
+            boolean[] armed = new boolean[enemyAircrafts.size()];
+            for (int i = 0; i < enemyAircrafts.size(); i++) {
+                AbstractAircraft enemy = enemyAircrafts.get(i);
+                if (enemy.notValid() || !(enemy instanceof PropObserver)) {
+                    continue;
+                }
+                prop.addObserver((PropObserver) enemy);
+                armed[i] = bomb;
+            }
+            for (Bullet bullet : enemyBullets) {
+                if (!bullet.notValid() && bullet.getKind() == EntityKind.ENEMY_BULLET) {
+                    prop.addObserver(bullet);
+                }
+            }
+            prop.activate(hero);
+            if (bomb) {
+                for (int i = 0; i < armed.length; i++) {
+                    AbstractAircraft enemy = enemyAircrafts.get(i);
+                    if (armed[i] && enemy.notValid() && !(enemy instanceof BossEnemy)) {
+                        score += 10;
+                    }
+                }
+                events.add(event(WorldEventType.BOMB));
+            }
+            return;
+        }
+        prop.activate(hero);
+    }
+
+    /**
+     * 对应 {@code Game.resolveAircraftCollisions} 在没有冲刺和无敌时的结果。
      * 第一架重叠的有效普通敌机失效，英雄受到致命伤害，本步机身判断到此结束。
      */
     private boolean resolveAircraftCollisions() {

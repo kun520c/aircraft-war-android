@@ -1,10 +1,17 @@
 package edu.hitsz.aircraftwar.core.prop;
 
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
+import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
+import edu.hitsz.aircraftwar.core.strategy.ScatterShootStrategy;
 
-/** 普通火力道具。切换散射的持续时间在火力阶段接入。 */
+/** 普通火力。拾取后把这架英雄的弹道换成散射。8 秒恢复仍不在这里计时。 */
 public final class FireSupply extends AbstractProp {
     public FireSupply(int locationX, int locationY) {
         super(EntityKind.FIRE_SUPPLY, locationX, locationY);
+    }
+
+    @Override
+    public void activate(HeroAircraft hero) {
+        hero.setShootStrategy(new ScatterShootStrategy(true));
     }
 }

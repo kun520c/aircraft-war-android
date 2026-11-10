@@ -32,6 +32,39 @@ public final class HeroAircraft extends AbstractAircraft {
         super(EntityKind.HERO_AIRCRAFT, locationX, locationY, 0, 0, hp);
         this.power = 30;
         this.direction = -1;
+        this.bloodCap = hp;
         setShootStrategy(new StraightShootStrategy(true));
     }
+
+    /**
+     * 血包允许补到的上限。来自开局生命，不是升级后的最大生命。
+     * {@link #setHitPoints(int)} 会把它改成新的开局值；{@link #increaseHp(int)} 不会。
+     */
+    public int getBloodCap() {
+        return bloodCap;
+    }
+
+    /**
+     * 增加当前生命，不超过最大生命。
+     * 已失效的英雄不会因此复活，最大生命和血包上限都不变。
+     * 负数不是治疗，直接拒绝。
+     */
+    public void increaseHp(int amount) {
+        if (amount < 0) {
+            throw new IllegalArgumentException("heal must not be negative: " + amount);
+        }
+        if (notValid() || amount == 0) {
+            return;
+        }
+        hp = Math.min(hp + amount, maxHp);
+    }
+
+    @Override
+    public void setHitPoints(int hp) {
+        super.setHitPoints(hp);
+        this.bloodCap = hp;
+    }
+
+    /** 血包上限。升级可以抬高最大生命，但不能把这个开局上限一起抬高。 */
+    private int bloodCap;
 }

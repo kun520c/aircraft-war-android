@@ -1,10 +1,17 @@
 package edu.hitsz.aircraftwar.core.prop;
 
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
+import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
+import edu.hitsz.aircraftwar.core.strategy.CircleShootStrategy;
 
-/** 超级火力道具。切换环射的持续时间在火力阶段接入。 */
+/** 超级火力。拾取后把这架英雄的弹道换成环射。8 秒恢复仍不在这里计时。 */
 public final class SuperFireSupply extends AbstractProp {
     public SuperFireSupply(int locationX, int locationY) {
         super(EntityKind.SUPER_FIRE_SUPPLY, locationX, locationY);
+    }
+
+    @Override
+    public void activate(HeroAircraft hero) {
+        hero.setShootStrategy(new CircleShootStrategy(true));
     }
 }
