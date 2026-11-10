@@ -3,6 +3,7 @@ package edu.hitsz.aircraftwar.core.world;
 import edu.hitsz.aircraftwar.core.LogicField;
 import edu.hitsz.aircraftwar.core.geometry.Geometry;
 import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
+import edu.hitsz.aircraftwar.core.entity.BossEnemy;
 import edu.hitsz.aircraftwar.core.entity.Bullet;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.FlyingObject;
@@ -13,7 +14,9 @@ import edu.hitsz.aircraftwar.core.factory.BossEnemyFactory;
 import edu.hitsz.aircraftwar.core.factory.EliteEnemyFactory;
 import edu.hitsz.aircraftwar.core.factory.EliteEnemyPLUSFactory;
 import edu.hitsz.aircraftwar.core.factory.MobEnemyFactory;
+import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import edu.hitsz.aircraftwar.core.factory.SuperEliteEnemyFactory;
+import edu.hitsz.aircraftwar.core.prop.AbstractProp;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +67,20 @@ public final class CoreWorld {
     private AircraftFactory superEliteFactory;
     private double enemyHpMultiplier = 1.0;
     private double enemySpeedMultiplier = 1.0;
+    private boolean bossEnabled;
+    private int bossScoreInterval = 100;
+    private int bossHp = 180;
+    private double bossHpMultiplier = 1.0;
+    /** 旧 {@code Game.getEnemyMaxNumber} 的默认值。手动放入不受它限制。 */
+    private int maxAircraft = 5;
+    private int lastBossScore;
+    private int bossSpawnCount;
+    private boolean bossActive;
+    private BossEnemy activeBoss;
+    private int score;
+    private int elapsedTicks;
+    private int nextEventId = 1;
+    private final List<AbstractProp> props = new ArrayList<>();
 
     /**
      * 单机方便入口。内部创建不带种子的 {@link Random}，不使用 {@code Math.random()}。
@@ -147,7 +164,36 @@ public final class CoreWorld {
      * 这里只是按给定中心创建，不判断分数，也不宣告胜利。
      */
     public void placeBossEnemy(int locationX, int locationY, int hp) {
-        enemyAircrafts.add(new BossEnemyFactory(hp, random).createAircraft(locationX, locationY));
+        BossEnemy boss = (BossEnemy) new BossEnemyFactory(hp, random).createAircraft(locationX, locationY);
+        enemyAircrafts.add(boss);
+        if (activeBoss == null) {
+            activeBoss = boss;
+            bossActive = true;
+        }
+    }
+
+    /**
+     * 配置单机 Boss 规则。关闭时不会因为分数出场。
+     * 血量倍率默认 1，困难模式以后再按召唤次数替换，不在这里写 30%。
+     * 击败 Boss 只结算分数和掉落，不把对局标成多人胜利。
+     */
+    public void setBossRules(boolean enabled, int scoreInterval, int hp) {
+        if (scoreInterval <= 0) {
+            throw new IllegalArgumentException("boss score interval must be positive: " + scoreInterval);
+        }
+        if (hp <= 0) {
+            throw new IllegalArgumentException("boss hit points must be positive: " + hp);
+        }
+        this.bossEnabled = enabled;
+        this.bossScoreInterval = scoreInterval;
+        this.bossHp = hp;
+    }
+
+    public void setBossHpMultiplier(double multiplier) {
+        if (!isPositiveFinite(multiplier)) {
+            throw new IllegalArgumentException("boss hp multiplier must be positive and finite");
+        }
+        this.bossHpMultiplier = multiplier;
     }
 
     private void adoptMob(MobEnemy enemy) {
@@ -252,6 +298,7 @@ public final class CoreWorld {
             throw new IllegalArgumentException("profile");
         }
         this.spawnProfile = profile;
+        this.maxAircraft = profile.getMaxAlive();
         this.mobFactory = new MobEnemyFactory(profile.getMobHp());
         this.eliteFactory = new EliteEnemyFactory(profile.getEliteHp());
         this.elitePlusFactory = new EliteEnemyPLUSFactory(profile.getElitePlusHp(), random);
@@ -311,12 +358,16 @@ public final class CoreWorld {
      * 命中使用移动之后的中心，并调用已经验收的 {@code FlyingObject.crash}。
      * 当前没有冲刺和无敌，机身碰撞只走旧代码里英雄没有无敌时的那一支：敌机失效，
      * 英雄受到 {@code Integer.MAX_VALUE} 伤害。这里不增加恒为 false 的无敌判断。
-     * 按分数召唤 Boss、道具、计分和经验仍不在这一步里。敌机射击周期不会在这里自动变短。
+     * 子弹击毁才记分；Boss 被撞毁不记分、不掉道具。道具拾取、经验升级和难度递进还不在这一步里。
+     * 敌机射击周期不会在这里自动变短。
      * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
      * 英雄对象不会因为出界或死亡被移出世界。
      */
     public WorldView step() {
+        List<WorldEvent> events = new ArrayList<>();
         if (!paused && !gameOver) {
+            elapsedTicks++;
+            spawnBoss(events);
             spawnEnemies();
             shootHero();
             shootEnemies();
@@ -330,19 +381,47 @@ public final class CoreWorld {
             for (AbstractAircraft enemy : enemyAircrafts) {
                 enemy.forward();
             }
+            for (AbstractProp prop : props) {
+                prop.forward();
+            }
             if (!resolveEnemyBulletHits()) {
-                resolveHeroBulletHits();
+                resolveHeroBulletHits(events);
                 resolveAircraftCollisions();
             }
             enemyBullets.removeIf(FlyingObject::notValid);
             heroBullets.removeIf(FlyingObject::notValid);
             enemyAircrafts.removeIf(FlyingObject::notValid);
             mobEnemies.removeIf(FlyingObject::notValid);
+            props.removeIf(FlyingObject::notValid);
+            if (activeBoss != null && activeBoss.notValid()) {
+                activeBoss = null;
+                bossActive = false;
+            }
             if (hero.getHp() <= 0) {
                 gameOver = true;
+                events.add(event(WorldEventType.GAME_OVER));
             }
         }
-        return view();
+        return snapshot(events);
+    }
+
+    private void spawnBoss(List<WorldEvent> events) {
+        if (!bossEnabled || bossActive || score - lastBossScore < bossScoreInterval
+                || enemyAircrafts.size() >= maxAircraft) {
+            return;
+        }
+        BossEnemy boss = (BossEnemy) new BossEnemyFactory(bossHp, random).createAircraft(
+                LogicField.WIDTH / 2, 100);
+        boss.scaleHp(bossHpMultiplier);
+        enemyAircrafts.add(boss);
+        activeBoss = boss;
+        bossActive = true;
+        bossSpawnCount++;
+        events.add(event(WorldEventType.BOSS_SPAWN));
+    }
+
+    private WorldEvent event(WorldEventType type) {
+        return new WorldEvent(nextEventId++, elapsedTicks, type);
     }
 
     /**
@@ -446,7 +525,7 @@ public final class CoreWorld {
      * 对应 {@code Game.resolveHeroBulletHits} 里普通敌机的那一层。
      * 一发有效英雄弹只结算列表中第一架仍有效且重叠的敌机，然后自己失效。
      */
-    private void resolveHeroBulletHits() {
+    private void resolveHeroBulletHits(List<WorldEvent> events) {
         for (Bullet bullet : heroBullets) {
             if (bullet.notValid()) {
                 continue;
@@ -457,8 +536,48 @@ public final class CoreWorld {
                 }
                 enemy.decreaseHp(bullet.getPower());
                 bullet.vanish();
+                events.add(event(WorldEventType.BULLET_HIT));
+                if (enemy.notValid()) {
+                    awardShot(enemy, events);
+                }
                 break;
             }
+        }
+    }
+
+    /** 子弹击毁才记分。机身相撞不走这里，Boss 被撞毁也不掉道具、不发击败事件。 */
+    private void awardShot(AbstractAircraft enemy, List<WorldEvent> events) {
+        if (enemy instanceof BossEnemy) {
+            score += 100;
+            defeatBoss((BossEnemy) enemy, events);
+            return;
+        }
+        score += 10;
+    }
+
+    /**
+     * 对应 {@code Game.handleBossDefeat}。分数已经加上击毁奖励。
+     * 先发炸弹爆炸事件，再发 Boss 击败事件。不把单机击败写成对局胜利。
+     */
+    private void defeatBoss(BossEnemy boss, List<WorldEvent> events) {
+        if (boss != activeBoss) {
+            return;
+        }
+        bossActive = false;
+        activeBoss = null;
+        lastBossScore = score;
+        events.add(event(WorldEventType.BOMB));
+        events.add(event(WorldEventType.BOSS_DEFEATED));
+        int dropSpacing = 20;
+        int sideMargin = 2 * dropSpacing;
+        int dropCenter = Math.max(sideMargin, Math.min(LogicField.WIDTH - sideMargin, boss.getLocationX()));
+        PropSimpleFactory.Type[] pool = PropSimpleFactory.Type.values();
+        for (int i = 0; i < boss.getPropDropCount(); i++) {
+            PropSimpleFactory.Type type = pool[random.nextInt(pool.length)];
+            props.add(PropSimpleFactory.createProp(
+                    type,
+                    dropCenter + i * dropSpacing - dropSpacing,
+                    boss.getLocationY()));
         }
     }
 
@@ -483,6 +602,10 @@ public final class CoreWorld {
      * 失效对象若还留在列表里会带着无效标记出现；{@link #step()} 会先把已经失效的敌机和子弹移除。
      */
     public WorldView view() {
+        return snapshot(new ArrayList<WorldEvent>());
+    }
+
+    private WorldView snapshot(List<WorldEvent> events) {
         List<EntityView> mobViews = new ArrayList<>();
         for (MobEnemy enemy : mobEnemies) {
             mobViews.add(EntityView.of(enemy));
@@ -499,13 +622,23 @@ public final class CoreWorld {
         for (AbstractAircraft enemy : enemyAircrafts) {
             enemyViews.add(EntityView.of(enemy));
         }
+        List<EntityView> propViews = new ArrayList<>();
+        for (AbstractProp prop : props) {
+            propViews.add(EntityView.of(prop));
+        }
+        EntityView bossView = activeBoss == null ? null : EntityView.of(activeBoss);
         return new WorldView(
                 EntityView.of(hero),
                 mobViews,
                 heroBulletViews,
                 enemyBulletViews,
                 gameOver,
-                enemyViews);
+                enemyViews,
+                score,
+                elapsedTicks,
+                events,
+                bossView,
+                propViews);
     }
 
     private static boolean acceptsPointer(double x, double y) {

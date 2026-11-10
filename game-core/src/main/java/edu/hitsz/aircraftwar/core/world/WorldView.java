@@ -20,6 +20,11 @@ public final class WorldView {
     private final List<EntityView> heroBullets;
     private final List<EntityView> enemyBullets;
     private final List<EntityView> enemies;
+    private final List<EntityView> props;
+    private final List<WorldEvent> events;
+    private final EntityView boss;
+    private final int score;
+    private final int tick;
     private final boolean gameOver;
 
     public WorldView(
@@ -46,15 +51,46 @@ public final class WorldView {
             List<EntityView> enemyBullets,
             boolean gameOver,
             List<EntityView> enemies) {
+        this(hero, mobEnemies, heroBullets, enemyBullets, gameOver, enemies,
+                0, 0, new ArrayList<WorldEvent>(), null, new ArrayList<EntityView>());
+    }
+
+    public WorldView(
+            EntityView hero,
+            List<EntityView> mobEnemies,
+            List<EntityView> heroBullets,
+            List<EntityView> enemyBullets,
+            boolean gameOver,
+            List<EntityView> enemies,
+            int score,
+            int tick,
+            List<WorldEvent> events,
+            EntityView boss,
+            List<EntityView> props) {
         if (hero == null) {
             throw new IllegalArgumentException("hero");
+        }
+        if (score < 0 || tick < 0) {
+            throw new IllegalArgumentException("score or tick");
         }
         this.hero = hero;
         this.mobEnemies = copy(mobEnemies);
         this.heroBullets = copy(heroBullets);
         this.enemyBullets = copy(enemyBullets);
         this.enemies = copy(enemies);
+        this.props = copy(props);
+        this.events = copyEvents(events);
+        this.boss = boss;
+        this.score = score;
+        this.tick = tick;
         this.gameOver = gameOver;
+    }
+
+    private static List<WorldEvent> copyEvents(List<WorldEvent> events) {
+        if (events == null || events.contains(null)) {
+            throw new IllegalArgumentException("events");
+        }
+        return Collections.unmodifiableList(new ArrayList<>(events));
     }
 
     private static List<EntityView> copy(List<EntityView> views) {
@@ -86,6 +122,27 @@ public final class WorldView {
      */
     public List<EntityView> getEnemies() {
         return enemies;
+    }
+
+    public List<EntityView> getProps() {
+        return props;
+    }
+
+    /** 当前仍存活的 Boss。没有 Boss 时是 {@code null}。它同时也在 {@link #getEnemies()} 里。 */
+    public EntityView getBoss() {
+        return boss;
+    }
+
+    public List<WorldEvent> getEvents() {
+        return events;
+    }
+
+    public int getScore() {
+        return score;
+    }
+
+    public int getTick() {
+        return tick;
     }
 
     public boolean isGameOver() {
