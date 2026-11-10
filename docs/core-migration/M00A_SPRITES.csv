@@ -1,0 +1,14 @@
+legacy_class,image_path,width,height
+edu.hitsz.aircraft.HeroAircraft,src/images/hero.png,100,83
+edu.hitsz.aircraft.MobEnemy,src/images/mob.png,75,50
+edu.hitsz.aircraft.EliteEnemy,src/images/elite.png,105,68
+edu.hitsz.aircraft.EliteEnemyPLUS,src/images/elitePlus.png,105,68
+edu.hitsz.aircraft.SuperEliteEnemy,src/images/elitePro.png,100,83
+edu.hitsz.aircraft.BossEnemy,src/images/boss.png,300,200
+edu.hitsz.bullet.HeroBullet,src/images/bullet_hero.png,10,25
+edu.hitsz.bullet.EnemyBullet,src/images/bullet_enemy.png,10,18
+edu.hitsz.prop.BloodSupply,src/images/prop_blood.png,33,30
+edu.hitsz.prop.FireSupply,src/images/prop_bullet.png,35,33
+edu.hitsz.prop.SuperFireSupply,src/images/prop_bulletPlus.png,34,34
+edu.hitsz.prop.BombSupply,src/images/prop_bomb.png,34,34
+edu.hitsz.prop.FrozenSupply,src/images/prop_freeze.png,35,35
