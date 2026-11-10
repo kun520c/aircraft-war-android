@@ -1,6 +1,6 @@
 # M00B｜最小公共契约
 
-状态：待双方评审。本文只约定 C01、C03、C04 的最小设计，供 M01 使用。它不是已批准的实现，也不修改 `docs/PROTOCOL.md`。
+状态：几何、单例范围、课程模式的可追踪实现、8 秒火力和困难模式英雄射击周期的方向已经确认。其余输入、补步、双人结算和未定数值公式仍待确认。本文只约定 C01、C03、C04 的最小设计，供 M01 使用。它不修改 `docs/PROTOCOL.md`，本轮也不创建实现类。
 
 基线是 `origin/main` 的 `95ab5846d45ebc17f1d29594de0ad3caad023f45`（PR #2，M00A）。撰写时 PR #1 仍未合并，head 为 `docs/taskbook-sync-20261109` 的 `eafd9a0c1664648a80ca3664c4f5cad1900c0a4f`。PR #1 里的 `matchId`、玩家 `entityId`、最后一击得分、协作 Boss 结束和 `ranked` 只作差异参考。
 
@@ -9,7 +9,7 @@
 ## 目标与不变量
 
 - 桌面已固定的几何继续成立：512×768、中心点、向零截断、整数碰撞顺序、相切不命中。M00A 的 30 条碰撞期望和运动用例不改。
-- 一局一份可变状态，一名玩家一份状态。不再使用 `HeroAircraft` 静态单例。
+- 一局一份可变状态，一名玩家一份英雄实例。新核心不再提供进程内静态英雄。`legacy-desktop` 里的饿汉式单例保持原样，作为桌面单局设计的历史证据。
 - 核心只提供纯 Java 11 的步进和值对象。Swing `Timer`、Android `Handler`、WebSocket、鉴权和 JSON 留在调用方。
 - Android 单机由本地调度者调用；服务端每个房间由一个执行者串行调用。房间之间不共享英雄、实体列表或 `Random`。
 - 客户端拿到的是复制出来的不可变快照。血量、坐标和分数以快照为准；音效事件不能反向修改规则。
@@ -105,7 +105,13 @@ Android 的等比缩放、留边和触摸反算属于客户端。进入核心的
 
 `entityId` 使用本局从 1 递增的十进制字符串，按创建顺序分配。英雄在对局构造时按玩家加入顺序分配。展示层若要写成草案里的 `e-21`，放在 JSON 适配器，不写进规则。
 
-旧代码没有第二名英雄，因此不存在英雄相撞、友军子弹或击毁归属的实现。这些规则本轮不发明。M01 只验证一名玩家和两个独立对局。
+### 单例迁移
+
+实验一第 15 页的场景是桌面游戏每局只有一架英雄机，并用单例提供全局访问点。第 16–17 页的饿汉式、懒汉式和双重检查锁是参考写法。当前桌面代码采用饿汉式：类加载时创建唯一对象，`Game` 和两种火力道具都通过 `getInstance()` 修改它。
+
+这是需求变化带来的设计适配，不是删除英雄机规则。本学期任务书要求一个服务端进程同时容纳多个房间，每个房间两名玩家。新核心不能让这些玩家共用同一个静态字段。每个对局创建自己的英雄实例，单机仍是一架，联机是每个 `playerId` 一架。旧桌面源码继续保留原来的单例，供对照，不在本轮修改。
+
+旧代码没有第二名英雄，因此不存在英雄相撞、友军子弹或击毁归属的实现。这些多人规则尚未批准，本轮不定义。M01 只验证一名玩家和两个独立对局。
 
 ## C. 输入契约
 
@@ -167,7 +173,23 @@ public final class StepCommit {
 
 随机回放的条件是：同一个种子、同一玩家加入顺序、同一串输入批次，以及相同的调用次数。当前桌面做不到这一点。精锐、王牌和 Boss 的初始方向与转向直接调用 `Math.random()`，不走 `Game` 注入的 `Random`。迁移这些类之前，不能把“记录 Game 的种子”说成整局可回放。
 
-火力道具现在使用真实单调时钟，常量是 8 秒的纳秒数。暂停时用 `deadline - now` 保存剩余时间，恢复后再调度；到期回调回到 EDT，并用代际编号丢掉过期回调。8 秒除以 40 ms 正好是 200 步，但只有理想节拍下才成立。卡顿时墙钟继续走，逻辑步不一定继续走。本轮只保留迁移方向：继续把时钟做成对局可注入的时间源，暂停仍冻结剩余量。是否改成活跃逻辑步，至少先确认三件事：拾取当步是否已经改变下一次射击、到期当步先射击还是先恢复直射、一次补多步时扣一次还是每步都扣。确认前不能把 200 步写成规则。
+火力道具保留真实经过时间 8 秒。这个数字来自 `FIRE_DURATION_NANOS`，实验五只写“持续指定时长”，指导书和课件都没有指定 8 秒或 200 步。已确认的语义是：用可注入的单调时间源计满 8 秒后恢复直射；暂停时保存剩余时间，恢复后继续计时。到期检查由对局执行者在步边界应用。异步任务不得直接修改共享战场的实体、分数或列表。因此不把 8 秒改写成 200 个活跃逻辑步。
+
+### 模板方法
+
+实验六第 13 页要求用模板方法实现简单、普通、困难，并把游戏主流程做成算法骨架。银行示例只是参考，不必照搬类名。当前 `action()` 虽是 `final`，但只启动音乐和 `Timer`；固定顺序实际在 `step()`，三档差异在子类钩子里。
+
+新核心保留可识别的模板方法结构：抽象规则基类用一个 `final` 方法固定本节 D 的阶段顺序，`Easy`、`Medium`、`Hard` 子类只覆盖指定钩子，例如生成周期、射击周期、Boss 资格、Boss 血量倍率和敌机倍率。不能把难度只做成一组可替换的策略对象，然后把这种组合称为模板方法。本轮只写这个约束，不创建类，也不替换现有的 `Difficulty` 枚举。
+
+### 射击周期差异
+
+已确认：新核心的困难模式里，英雄机射击周期随难度递进而延长，不沿用 `HardGame.getShootCycle()` 的 `Math.max(8, 14 - step)`。实验一第 6 页“游戏难度设定”写明要延长英雄机射击周期。此前把这句话记成第 4 页，与 PDF 不符；第 4 页是敌机角色表。该句同时提到普通模式，但本次只确认困难模式的英雄机方向。
+
+必须同时保留这些差异，且不得在 M01 里实现或改写公式：
+
+- 实验六第 8–9 页要求困难模式改变英雄机和敌机的射击周期，但没有写延长或缩短。
+- 实验一第 6 页把普通模式也写入同一句射击周期描述。实验六第 8 页的普通模式随时间只列敌机产生周期、速度和血量，没有再列射击周期。二者不能混成同一条已定规则。
+- 敌机射击周期的增减方向，以及英雄机、敌机的最终数值公式，都还没有批准。当前 `HardGame` 让双方共用逐渐变短的周期，这只说明旧代码做了什么。
 
 ## E. 快照与事件
 
@@ -184,11 +206,13 @@ public final class StepCommit {
 
 快照是深不可变的值：
 
-- 字段为 `private final`，没有修改方法。
-- 构造时复制每个玩家和实体的基本值，再用 `List.copyOf` 包装。
+- 字段为 `private final`，没有修改方法。视图元素自身也不可变，只保存基本值和字符串。
+- 先把每个玩家和实体复制成独立视图，再用 `Collections.unmodifiableList(new ArrayList<>(views))` 包装。不把 `List.copyOf` 当作默认实现。
 - 公开集合中没有可变实体、数组或仍然连接模拟循环的对象。
 - 缺失用 `null` 或空列表表示，不使用 `Optional`，以免和协议草案里的 `null` 出现两套空值。
 - 调用方修改模拟对象后，已经返回的快照不变。对返回列表调用 `add` 会失败。
+
+`game-core` 用 `--release 11` 编译，只说明字节码和 JDK API 的编译范围。Android 运行时还要能在项目自己选择的 `minSdk 26` 上调用这些方法。老师的实验环境写的是 IDEA 与 OpenJDK 25，没有指定 Android API。当前 `compileSdk 36`、`targetSdk 36`、`minSdk 26` 是工程配置，保持不变，不提高最低版本。`List.copyOf` 属于 Java 10，API 26 的设备运行时不一定提供。将来若要改用它，必须先写明 Core Library Desugaring 的配置，并在该最低 API 上实际验证。验证通过前，快照列表使用上面的 `Collections` 写法。
 
 速度余量、`Random`、射击计数和冻结计数留在对局内部。它们是继续模拟所必需的，但不是渲染合同。服务端重连时继续使用原来的对局对象，并调用 `snapshot()` 导出当前视图；只把上一张渲染快照拿到另一台机器，恢复不了余量和随机状态。
 
@@ -196,9 +220,11 @@ public final class StepCommit {
 
 血量、分数、位置和结束标记以同一步快照为准。事件只告诉消费端播放哪一个效果。核心把事件放进 `StepCommit` 返回，不在规则内部调用 Android 音效或 Spring 广播。
 
+`PropObserver` 和 `WorldEvent` 是两套机制。道具在逻辑步内部同步调用 `PropObserver.onBomb` 或 `onFreeze`，由普通敌机、精英、精锐、王牌、Boss 和敌弹各自改变血量、冻结或减速，随后才结算本次新坠毁的分数。`WorldEvent` 是这次结算之后交给 Android 或服务端的数据，对应现有没有参数的 `GameObserver`。不能用事件列表代替道具观察者，也不能只用硬编码的 `instanceof` 分发全部道具效果，同时声称保留了实验六要求的观察者模式。实验六第 4 页的效果表仍是正式要求：普通敌机永久静止，精英静止 4 秒，精锐静止 3 秒，王牌掉血并减速 5 秒，Boss 不受影响，敌弹静止 5 秒，坠毁敌机不计掉落。王牌炸弹当前代码是 `min(60, hp - 1)`，这是项目数值，不是 PDF 指定的数字，尚未批准为新规则，M01 不实现也不修改它。
+
 ## 建议的最小类型
 
-M01 可以按这个形状创建 Java 11 类。这里没有 `record`、`sealed`、模式匹配 `instanceof`、`switch` 表达式或 `Stream.toList()`。
+M01 可以按这个形状创建 Java 11 类，并且所调用的运行时 API 需要能在 Android API 26 上使用。这里没有 `record`、`sealed`、模式匹配 `instanceof`、`switch` 表达式或 `Stream.toList()`。快照列表不使用 `List.copyOf`。
 
 ```java
 public final class LogicField {
@@ -244,8 +270,9 @@ public interface PlayerIntent {
 | `AbstractFlyingObject.setLocation`、`crash`、`move` | `Geometry` 与每实体运动状态 |
 | `HeroAircraft.getInstance`、两个火力道具里的 `getInstance` | 每局、每玩家独立状态。火力道具以后接收目标玩家，不访问静态英雄 |
 | `HeroController` | Android 或服务端适配器。核心只接收 `PlayerIntent` |
-| `Game.step` 的规则顺序 | 以后 `MatchState.step` 的阶段顺序。绘制和 `Timer` 留在调度者 |
-| `GameObserver` | `StepCommit` 中的有序事件。音效实现留在 Android |
+| `Game.step` 的规则顺序，以及三档难度钩子 | 抽象规则基类的 `final` 骨架和子类钩子。绘制和 `Timer` 留在调度者 |
+| `PropObserver` | 逻辑步内部的同步领域效果。不能换成 `WorldEvent` 或整段 `instanceof` |
+| `GameObserver` | `StepCommit` 中的有序 `WorldEvent`。音效实现留在 Android |
 | 协议草案中的 JSON 信封 | 服务端或 Android 的适配器。核心不依赖 JSON 库 |
 
 ## M01 最小实现范围
@@ -259,7 +286,7 @@ M01 从这些旧方法开始，并新增纯 Java 测试：
 
 M01 的测试直接读取两份 M00A CSV，不复制期望值，也不调用 ImageIO 或桌面 `HeroAircraft`。加载该类会执行 `ImageManager` 的静态初始化；图片读取失败时，`ImageManager` 调用 `System.exit`。
 
-M01 不实现完整生成、射击策略、道具、Boss、冲刺位移、排行榜、WebSocket 和 `MatchState` 的完整阶段循环。这些阶段的顺序以本文为准，留到后续核心提交。
+M01 不实现完整生成、射击策略、道具、Boss、冲刺位移、排行榜、WebSocket 和 `MatchState` 的完整阶段循环。也不实现尚未批准的困难模式数值公式、敌机射击周期方向、普通模式射击周期公式、王牌炸弹 60 点伤害和双人结算。这些阶段的顺序和已确认方向以本文为准，留到后续核心提交。
 
 ## 测试与风险
 
@@ -274,7 +301,8 @@ M01 不实现完整生成、射击策略、道具、Boss、冲刺位移、排行
 - 用 `instanceof` 或图片真实像素代替显式的飞机纵向除数，奇数尺寸会偏离 CSV。
 - 把 Boss、冲刺和普通 `move()` 合成一个“统一位移”，会改变已经固定的边缘位置。
 - 为了方便引用 `legacy-desktop`，把 AWT 和静态英雄带进 `game-core`。
-- 在火力时长的评审完成前，用 200 个逻辑步替换 8 秒墙钟。
+- 用 200 个活跃逻辑步替换已经确认的 8 秒单调时间，或让异步回调直接改战场。
+- 把 `HardGame` 逐渐缩短的射击周期抄进新核心。困难模式英雄周期的方向已经定为延长，公式仍未批准。
 - 把 PR #1 的最后一击得分、首个 Boss 结束和 `ranked` 写进 M01。它们还没有旧实现，也还没有合并。
 
 ## 源码定位
@@ -290,7 +318,10 @@ M01 不实现完整生成、射击策略、道具、Boss、冲刺位移、排行
 - 道具底部失效：[AbstractProp.java](../../legacy-desktop/src/edu/hitsz/prop/AbstractProp.java#L45)
 - 精锐、王牌、Boss 的独立移动和 `Math.random()`：[EliteEnemyPLUS.java](../../legacy-desktop/src/edu/hitsz/aircraft/EliteEnemyPLUS.java#L20)、[SuperEliteEnemy.java](../../legacy-desktop/src/edu/hitsz/aircraft/SuperEliteEnemy.java#L20)、[BossEnemy.java](../../legacy-desktop/src/edu/hitsz/aircraft/BossEnemy.java#L26)
 - 火力道具写回单例：[FireSupply.java](../../legacy-desktop/src/edu/hitsz/prop/FireSupply.java#L18)、[SuperFireSupply.java](../../legacy-desktop/src/edu/hitsz/prop/SuperFireSupply.java#L17)
-- 六个无参事件：[GameObserver.java](../../legacy-desktop/src/edu/hitsz/observer/GameObserver.java#L3)
+- 道具领域观察者：[PropObserver.java](../../legacy-desktop/src/edu/hitsz/observer/PropObserver.java)、[AbstractProp.java](../../legacy-desktop/src/edu/hitsz/prop/AbstractProp.java#L26)
+- 六个无参音效事件：[GameObserver.java](../../legacy-desktop/src/edu/hitsz/observer/GameObserver.java#L3)
+- 当前困难模式缩短双方射击周期：[HardGame.java](../../legacy-desktop/src/edu/hitsz/application/HardGame.java#L24)
+- 项目自选的 Android API：[app/build.gradle](../../android-app/app/build.gradle#L13)
 - 现有核心生产代码和 Java 11 编译：[Difficulty.java](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/Difficulty.java)、[game-core/build.gradle](../../game-core/build.gradle)
 - 已固定期望：[M00A_SPRITES.csv](M00A_SPRITES.csv)、[M00A_COLLISIONS.csv](M00A_COLLISIONS.csv)、[LegacyGeometryTest.java](../../tools/migration-baseline/src/edu/hitsz/migration/LegacyGeometryTest.java)
 - 未合并的身份和结算差异：PR #1 的 `docs/PROTOCOL.md`。已合并草案仍是 [PROTOCOL.md](../PROTOCOL.md)。
