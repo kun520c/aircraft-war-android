@@ -5,12 +5,14 @@ import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.FlyingObject;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,8 +109,33 @@ class CoreWorldOwnershipTest {
 
     @Test
     void publicMethodsDoNotAcceptOrReturnCallerOwnedEntities() {
-        assertEquals(1, CoreWorld.class.getDeclaredConstructors().length);
-        assertEquals(0, CoreWorld.class.getDeclaredConstructors()[0].getParameterCount());
+        // 决策 B 要求保留无参入口，并增加 long 种子构造。
+        // 旧断言只有一个无参构造，锁的是“不能把实体注入世界”；种子不是实体。
+        // 私有构造只接收本类自己创建的 Random，调用方不能传入。
+        int noArg = 0;
+        int seeded = 0;
+        int privateRandom = 0;
+        for (Constructor<?> constructor : CoreWorld.class.getDeclaredConstructors()) {
+            Class<?>[] parameters = constructor.getParameterTypes();
+            for (Class<?> parameter : parameters) {
+                assertFalse(FlyingObject.class.isAssignableFrom(parameter), constructor.toString());
+                assertFalse(Collection.class.isAssignableFrom(parameter), constructor.toString());
+            }
+            if (parameters.length == 0) {
+                noArg++;
+            } else if (parameters.length == 1 && parameters[0] == long.class) {
+                seeded++;
+            } else if (parameters.length == 1
+                    && parameters[0] == Random.class
+                    && Modifier.isPrivate(constructor.getModifiers())) {
+                privateRandom++;
+            } else {
+                throw new AssertionError(constructor.toString());
+            }
+        }
+        assertEquals(1, noArg);
+        assertEquals(1, seeded);
+        assertEquals(1, privateRandom);
 
         Map<String, Set<Integer>> addParameters = new HashMap<String, Set<Integer>>();
         for (Method method : CoreWorld.class.getDeclaredMethods()) {

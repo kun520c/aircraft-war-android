@@ -8,10 +8,15 @@ import edu.hitsz.aircraftwar.core.entity.FlyingObject;
 import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
 import edu.hitsz.aircraftwar.core.entity.MobEnemy;
 import edu.hitsz.aircraftwar.core.factory.AircraftFactory;
+import edu.hitsz.aircraftwar.core.factory.BossEnemyFactory;
+import edu.hitsz.aircraftwar.core.factory.EliteEnemyFactory;
+import edu.hitsz.aircraftwar.core.factory.EliteEnemyPLUSFactory;
 import edu.hitsz.aircraftwar.core.factory.MobEnemyFactory;
+import edu.hitsz.aircraftwar.core.factory.SuperEliteEnemyFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 /**
  * 一局自己的英雄、普通敌机和两类子弹。
@@ -26,13 +31,17 @@ import java.util.List;
  * 这些入口不负责随机刷怪，也不返回内部实体。
  *
  * <p>{@link #step()} 在配置了英雄射击周期后先自动射击，再推进移动、基础碰撞、清理和对局结束。
- * 未配置周期时不生成子弹。没有玩家手动射击指令、道具、Boss、难度公式、计分或经验，
- * 也不启动线程和计时器。读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，
- * 不是内部实体。
+ * 未配置周期时不生成子弹。精英、精锐、王牌和 Boss 可以通过本局工厂放入战场，
+ * 它们和普通敌机使用同一条移动与碰撞循环。随机方向只读取本对象持有的 {@link Random}。
+ * 还没有按分数召唤 Boss、道具、难度公式、计分或经验，也不启动线程和计时器。
+ * 读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，不是内部实体。
  */
 public final class CoreWorld {
+    private final Random random;
     private final HeroAircraft hero;
     private final List<MobEnemy> mobEnemies = new ArrayList<>();
+    /** 按加入顺序保存全部敌机，包含普通敌机。碰撞和移动只走这一条列表。 */
+    private final List<AbstractAircraft> enemyAircrafts = new ArrayList<>();
     private final List<Bullet> heroBullets = new ArrayList<>();
     private final List<Bullet> enemyBullets = new ArrayList<>();
     private boolean paused;
@@ -43,11 +52,26 @@ public final class CoreWorld {
     private int heroShootCounter;
 
     /**
-     * 创建本局英雄。出生中心沿用 {@code HeroAircraft.resetForGame}：
-     * 横坐标是逻辑场宽度的一半，纵坐标是逻辑场高度减去英雄整图高度 83，得到 {@code (256, 685)}。
-     * 83 不是半高，视觉底部因此离逻辑底边还有空隙。
+     * 单机方便入口。内部创建不带种子的 {@link Random}，不使用 {@code Math.random()}。
+     * 英雄出生中心仍是 {@code (256, 685)}。
      */
     public CoreWorld() {
+        this(new Random());
+    }
+
+    /**
+     * 用同一个种子复现本局的随机方向和以后的随机生成。
+     * 两个世界各自持有自己的 {@link Random}，抽数不会互相消耗。
+     */
+    public CoreWorld(long seed) {
+        this(new Random(seed));
+    }
+
+    private CoreWorld(Random random) {
+        if (random == null) {
+            throw new IllegalArgumentException("random");
+        }
+        this.random = random;
         hero = new HeroAircraft(
                 LogicField.WIDTH / 2,
                 LogicField.HEIGHT - EntityKind.HERO_AIRCRAFT.height());
@@ -59,7 +83,7 @@ public final class CoreWorld {
      * 血量使用敌机四参数构造的兼容初值，不代表某一档难度。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY) {
-        mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY));
+        adoptMob(new MobEnemy(locationX, locationY, speedX, speedY));
     }
 
     /**
@@ -68,7 +92,7 @@ public final class CoreWorld {
      * 0 或负数在对象进入列表前被拒绝。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
-        mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY, hp));
+        adoptMob(new MobEnemy(locationX, locationY, speedX, speedY, hp));
     }
 
     /**
@@ -83,7 +107,38 @@ public final class CoreWorld {
     public void addMobEnemyFromFactory(int locationX, int locationY, int hp) {
         AircraftFactory factory = new MobEnemyFactory(hp);
         AbstractAircraft enemy = factory.createAircraft(locationX, locationY);
-        mobEnemies.add((MobEnemy) enemy);
+        adoptMob((MobEnemy) enemy);
+    }
+
+    /**
+     * 用精英工厂放入一架敌机。速度固定为 {@code (0, 10)}。
+     * 生命不合法时工厂拒绝，列表保持原样，也不消耗本局随机数。
+     */
+    public void placeEliteEnemy(int locationX, int locationY, int hp) {
+        enemyAircrafts.add(new EliteEnemyFactory(hp).createAircraft(locationX, locationY));
+    }
+
+    /** 用精锐工厂放入一架敌机。初始方向读取本局 {@link Random}。 */
+    public void placeElitePlusEnemy(int locationX, int locationY, int hp) {
+        enemyAircrafts.add(new EliteEnemyPLUSFactory(hp, random).createAircraft(locationX, locationY));
+    }
+
+    /** 用王牌工厂放入一架敌机。初始方向读取本局 {@link Random}。 */
+    public void placeSuperEliteEnemy(int locationX, int locationY, int hp) {
+        enemyAircrafts.add(new SuperEliteEnemyFactory(hp, random).createAircraft(locationX, locationY));
+    }
+
+    /**
+     * 用 Boss 工厂放入一架敌机。速度 {@code (2, 0)}，方向读取本局随机数。
+     * 这里只是按给定中心创建，不判断分数，也不宣告胜利。
+     */
+    public void placeBossEnemy(int locationX, int locationY, int hp) {
+        enemyAircrafts.add(new BossEnemyFactory(hp, random).createAircraft(locationX, locationY));
+    }
+
+    private void adoptMob(MobEnemy enemy) {
+        mobEnemies.add(enemy);
+        enemyAircrafts.add(enemy);
     }
 
     /** 在本世界内创建一发威力为 0 的英雄弹。尺寸来自 {@link EntityKind#HERO_BULLET}。 */
@@ -202,7 +257,7 @@ public final class CoreWorld {
                 bullet.forward();
             }
             hero.forward();
-            for (MobEnemy enemy : mobEnemies) {
+            for (AbstractAircraft enemy : enemyAircrafts) {
                 enemy.forward();
             }
             if (!resolveEnemyBulletHits()) {
@@ -211,6 +266,7 @@ public final class CoreWorld {
             }
             enemyBullets.removeIf(FlyingObject::notValid);
             heroBullets.removeIf(FlyingObject::notValid);
+            enemyAircrafts.removeIf(FlyingObject::notValid);
             mobEnemies.removeIf(FlyingObject::notValid);
             if (hero.getHp() <= 0) {
                 gameOver = true;
@@ -260,7 +316,7 @@ public final class CoreWorld {
             if (bullet.notValid()) {
                 continue;
             }
-            for (MobEnemy enemy : mobEnemies) {
+            for (AbstractAircraft enemy : enemyAircrafts) {
                 if (enemy.notValid() || !enemy.crash(bullet)) {
                     continue;
                 }
@@ -276,7 +332,7 @@ public final class CoreWorld {
      * 第一架重叠的有效普通敌机失效，英雄受到致命伤害，本步机身判断到此结束。
      */
     private boolean resolveAircraftCollisions() {
-        for (MobEnemy enemy : mobEnemies) {
+        for (AbstractAircraft enemy : enemyAircrafts) {
             if (enemy.notValid() || !hero.crash(enemy)) {
                 continue;
             }
@@ -304,7 +360,17 @@ public final class CoreWorld {
         for (Bullet bullet : enemyBullets) {
             enemyBulletViews.add(EntityView.of(bullet));
         }
-        return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews, gameOver);
+        List<EntityView> enemyViews = new ArrayList<>();
+        for (AbstractAircraft enemy : enemyAircrafts) {
+            enemyViews.add(EntityView.of(enemy));
+        }
+        return new WorldView(
+                EntityView.of(hero),
+                mobViews,
+                heroBulletViews,
+                enemyBulletViews,
+                gameOver,
+                enemyViews);
     }
 
     private static boolean acceptsPointer(double x, double y) {

@@ -82,6 +82,19 @@ public class FlyingObject {
         return locationY;
     }
 
+    /**
+     * 构造时写入的横向整数速度。
+     * 冻结和减速不改变它；{@link #getSpeedY()} 才会把纵向速度截成当前有效值。
+     */
+    public int getSpeedX() {
+        return speedX;
+    }
+
+    /** 只改横向中心。精锐、王牌和 Boss 的边界钳制使用它，不走反弹。 */
+    protected final void setCenterX(int locationX) {
+        this.locationX = locationX;
+    }
+
     public int getWidth() {
         return width;
     }

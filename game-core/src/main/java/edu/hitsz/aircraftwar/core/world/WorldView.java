@@ -19,6 +19,7 @@ public final class WorldView {
     private final List<EntityView> mobEnemies;
     private final List<EntityView> heroBullets;
     private final List<EntityView> enemyBullets;
+    private final List<EntityView> enemies;
     private final boolean gameOver;
 
     public WorldView(
@@ -26,7 +27,7 @@ public final class WorldView {
             List<EntityView> mobEnemies,
             List<EntityView> heroBullets,
             List<EntityView> enemyBullets) {
-        this(hero, mobEnemies, heroBullets, enemyBullets, false);
+        this(hero, mobEnemies, heroBullets, enemyBullets, false, new ArrayList<EntityView>());
     }
 
     public WorldView(
@@ -35,6 +36,16 @@ public final class WorldView {
             List<EntityView> heroBullets,
             List<EntityView> enemyBullets,
             boolean gameOver) {
+        this(hero, mobEnemies, heroBullets, enemyBullets, gameOver, new ArrayList<EntityView>());
+    }
+
+    public WorldView(
+            EntityView hero,
+            List<EntityView> mobEnemies,
+            List<EntityView> heroBullets,
+            List<EntityView> enemyBullets,
+            boolean gameOver,
+            List<EntityView> enemies) {
         if (hero == null) {
             throw new IllegalArgumentException("hero");
         }
@@ -42,6 +53,7 @@ public final class WorldView {
         this.mobEnemies = copy(mobEnemies);
         this.heroBullets = copy(heroBullets);
         this.enemyBullets = copy(enemyBullets);
+        this.enemies = copy(enemies);
         this.gameOver = gameOver;
     }
 
@@ -66,6 +78,14 @@ public final class WorldView {
 
     public List<EntityView> getEnemyBullets() {
         return enemyBullets;
+    }
+
+    /**
+     * 全部敌机的模拟顺序，包含普通敌机。
+     * {@link #getMobEnemies()} 仍然只返回普通敌机，供原来的视图测试使用。
+     */
+    public List<EntityView> getEnemies() {
+        return enemies;
     }
 
     public boolean isGameOver() {
