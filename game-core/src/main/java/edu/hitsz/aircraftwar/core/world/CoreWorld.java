@@ -245,7 +245,7 @@ public final class CoreWorld {
         for (Bullet bullet : enemyBullets) {
             enemyBulletViews.add(EntityView.of(bullet));
         }
-        return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews);
+        return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews, gameOver);
     }
 
     private static boolean acceptsPointer(double x, double y) {
