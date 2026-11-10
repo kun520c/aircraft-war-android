@@ -20,11 +20,15 @@ import edu.hitsz.aircraftwar.core.factory.SuperEliteEnemyFactory;
 import edu.hitsz.aircraftwar.core.observer.PropObserver;
 import edu.hitsz.aircraftwar.core.prop.AbstractProp;
 import edu.hitsz.aircraftwar.core.prop.BombSupply;
+import edu.hitsz.aircraftwar.core.prop.FireSupply;
 import edu.hitsz.aircraftwar.core.prop.FrozenSupply;
+import edu.hitsz.aircraftwar.core.prop.SuperFireSupply;
+import edu.hitsz.aircraftwar.core.strategy.StraightShootStrategy;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.function.LongSupplier;
 
 /**
  * 一局自己的英雄、普通敌机和两类子弹。
@@ -88,6 +92,12 @@ public final class CoreWorld {
     private AbstractDifficultyRules difficulty;
     /** 旧 {@code Game.getPropProbability} 的默认值。难度模板可以覆盖。掉落逻辑尚未使用它。 */
     private double propDropProbability = 0.9;
+    /** 旧 {@code Game.FIRE_DURATION_NANOS}，8 秒。不用逻辑步代替。 */
+    private final long fireDurationNanos = 8_000_000_000L;
+    private LongSupplier clock = System::nanoTime;
+    private long fireRemainingNanos;
+    private long fireDeadlineNanos;
+    private boolean fireScheduled;
 
     /**
      * 单机方便入口。内部创建不带种子的 {@link Random}，不使用 {@code Math.random()}。
@@ -403,15 +413,39 @@ public final class CoreWorld {
     }
 
     /**
-     * 只切换本局是否暂停。
+     * 切换本局是否暂停，并按旧 {@code Game.setPaused} 保存火力剩余时间。
      *
-     * <p>对应 {@code Game.setPaused} 中保存 {@code paused} 标志的部分。旧方法还会停止
-     * Swing {@code Timer}、音效和火力倒计时；那些属于桌面调度，不放进核心。
+     * <p>这里不用 Swing {@code Timer}、音效或后台调度。暂停时用时钟记下剩余纳秒，
+     * 恢复时从当前时钟重新起算。剩余已经到 0 就立刻回到直射，这和旧暂停分支一致。
      * 暂停后 {@link #step()} 不累计射击计数，不生成子弹，也不移动、碰撞或清理，
      * {@link #moveHero} 也不改坐标。恢复后下一次 {@code step()} 才继续推进。
      */
     public void setPaused(boolean paused) {
+        if (this.paused == paused) {
+            return;
+        }
+        if (paused) {
+            if (fireScheduled) {
+                fireRemainingNanos = Math.max(0L, fireDeadlineNanos - clock.getAsLong());
+                if (fireRemainingNanos == 0L) {
+                    restoreStraightFire();
+                }
+            }
+        } else if (fireScheduled && fireRemainingNanos > 0L) {
+            fireDeadlineNanos = clock.getAsLong() + fireRemainingNanos;
+        }
         this.paused = paused;
+    }
+
+    /**
+     * 替换本局单调时钟。测试可以传入手动时钟。
+     * 默认是 {@link System#nanoTime()}。推进时钟本身不改弹道，下一次活跃步或暂停才会读取。
+     */
+    public void setTimeSource(LongSupplier clock) {
+        if (clock == null) {
+            throw new IllegalArgumentException("clock");
+        }
+        this.clock = clock;
     }
 
     public boolean isPaused() {
@@ -452,6 +486,10 @@ public final class CoreWorld {
             if (difficulty != null) {
                 difficulty.apply(this);
             }
+            // 桌面火力到期是异步回调，没有和射击排过先后。
+            // 这里固定在射击前读取时钟，只为了同一种子和同一时钟可复现。
+            // 这个先后还没有被批准成课程规则。
+            expireFireIfDue();
             spawnBoss(events);
             spawnEnemies();
             shootHero();
@@ -714,6 +752,29 @@ public final class CoreWorld {
             return;
         }
         prop.activate(hero);
+        if (prop instanceof FireSupply || prop instanceof SuperFireSupply) {
+            armFire();
+        }
+    }
+
+    /** 再次拾取普通或超级火力都把剩余时间重新写成 8 秒。 */
+    private void armFire() {
+        fireRemainingNanos = fireDurationNanos;
+        fireDeadlineNanos = clock.getAsLong() + fireRemainingNanos;
+        fireScheduled = true;
+    }
+
+    private void expireFireIfDue() {
+        if (fireScheduled && clock.getAsLong() >= fireDeadlineNanos) {
+            restoreStraightFire();
+        }
+    }
+
+    private void restoreStraightFire() {
+        fireScheduled = false;
+        fireRemainingNanos = 0L;
+        fireDeadlineNanos = 0L;
+        hero.setShootStrategy(new StraightShootStrategy(true));
     }
 
     /**
