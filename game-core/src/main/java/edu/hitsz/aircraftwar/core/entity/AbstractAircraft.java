@@ -71,6 +71,16 @@ public abstract class AbstractAircraft extends FlyingObject {
         this.hp = initial;
     }
 
+    /**
+     * 按倍数缩放最大生命和当前生命。
+     * 截断方式与旧 {@code AbstractAircraft.scaleHp} 相同，是向零的 {@code (int)}。
+     * 结果即使变成 0 也不在这里标记失效，旧方法没有调用 {@code vanish}。
+     */
+    public void scaleHp(double factor) {
+        this.maxHp = (int) (this.maxHp * factor);
+        this.hp = (int) (this.hp * factor);
+    }
+
     public void setShootStrategy(ShootStrategy strategy) {
         this.shootStrategy = strategy;
     }

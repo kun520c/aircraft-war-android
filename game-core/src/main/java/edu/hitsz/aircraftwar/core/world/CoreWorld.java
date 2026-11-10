@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.core.world;
 
 import edu.hitsz.aircraftwar.core.LogicField;
+import edu.hitsz.aircraftwar.core.geometry.Geometry;
 import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.entity.Bullet;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
@@ -50,6 +51,19 @@ public final class CoreWorld {
     private int heroShootCycle;
     /** 自上次发射以来已经累计的活跃逻辑步。暂停、结束和未配置期间不增加。 */
     private int heroShootCounter;
+    /** 0 表示尚未配置。敌机动态射击公式还没有批准，这里只保存正数周期。 */
+    private int enemyShootCycle;
+    private int enemyShootCounter;
+    /** 0 表示尚未按周期生成。难度曲线以后只替换这个正数，不在这里写缩短公式。 */
+    private int enemySpawnCycle;
+    private int enemySpawnCounter;
+    private EnemySpawnProfile spawnProfile;
+    private AircraftFactory mobFactory;
+    private AircraftFactory eliteFactory;
+    private AircraftFactory elitePlusFactory;
+    private AircraftFactory superEliteFactory;
+    private double enemyHpMultiplier = 1.0;
+    private double enemySpeedMultiplier = 1.0;
 
     /**
      * 单机方便入口。内部创建不带种子的 {@link Random}，不使用 {@code Math.random()}。
@@ -207,6 +221,60 @@ public final class CoreWorld {
     }
 
     /**
+     * 配置敌机自动射击周期。语义与英雄周期相同：先加 1，达到周期后清零并发射。
+     * 不读取 {@code HardGame.getShootCycle()}。敌机周期应缩短还是延长尚未批准，
+     * 所以这里不随时间改写这个数。
+     */
+    public void setEnemyShootCycle(int cycle) {
+        if (cycle <= 0) {
+            throw new IllegalArgumentException("enemy shoot cycle must be positive: " + cycle);
+        }
+        this.enemyShootCycle = cycle;
+    }
+
+    /**
+     * 配置敌机生成周期。计数在数量判断之前增加；数量已满时不重置。
+     * 非法数值不改变已经保存的周期和计数。
+     */
+    public void setEnemySpawnCycle(int cycle) {
+        if (cycle <= 0) {
+            throw new IllegalArgumentException("enemy spawn cycle must be positive: " + cycle);
+        }
+        this.enemySpawnCycle = cycle;
+    }
+
+    /**
+     * 安装生成参数，并让四种工厂共用本局随机源。
+     * 周期仍由 {@link #setEnemySpawnCycle(int)} 单独配置，方便以后的难度钩子只改周期。
+     */
+    public void setEnemySpawnProfile(EnemySpawnProfile profile) {
+        if (profile == null) {
+            throw new IllegalArgumentException("profile");
+        }
+        this.spawnProfile = profile;
+        this.mobFactory = new MobEnemyFactory(profile.getMobHp());
+        this.eliteFactory = new EliteEnemyFactory(profile.getEliteHp());
+        this.elitePlusFactory = new EliteEnemyPLUSFactory(profile.getElitePlusHp(), random);
+        this.superEliteFactory = new SuperEliteEnemyFactory(profile.getSuperEliteHp(), random);
+    }
+
+    /**
+     * 生成时缩放生命和速度。两个倍数都要是有限正数，否则保持原值。
+     * 实际截断发生在敌机的 {@code scaleHp} 和 {@code scaleSpeed}。
+     */
+    public void setEnemySpawnMultipliers(double hpMultiplier, double speedMultiplier) {
+        if (!isPositiveFinite(hpMultiplier) || !isPositiveFinite(speedMultiplier)) {
+            throw new IllegalArgumentException("spawn multipliers must be positive and finite");
+        }
+        this.enemyHpMultiplier = hpMultiplier;
+        this.enemySpeedMultiplier = speedMultiplier;
+    }
+
+    private static boolean isPositiveFinite(double value) {
+        return Double.isFinite(value) && value > 0;
+    }
+
+    /**
      * 只切换本局是否暂停。
      *
      * <p>对应 {@code Game.setPaused} 中保存 {@code paused} 标志的部分。旧方法还会停止
@@ -230,26 +298,28 @@ public final class CoreWorld {
     /**
      * 按旧顺序推进已经迁移的阶段，并在结束时复制视图。
      *
-     * <p>配置了正数射击周期时，先执行旧 {@code shootAction} 里英雄的那一段，
-     * 再进入 {@code bulletsMoveAction}。因此本步新生成的子弹会立刻 {@code forward} 一次。
-     * 随后仍是英雄弹、敌弹、英雄、普通敌机，然后敌弹命中、英雄弹命中、机身碰撞，
-     * 再移除失效子弹和普通敌机，最后在英雄生命不大于 0 时标记对局结束。
+     * <p>配置了生成周期和生成参数后，先按旧 {@code spawnEnemy} 尝试生成一架敌机。
+     * 然后英雄射击、敌机射击，再移动子弹。因此本步新生成的子弹会立刻 {@code forward} 一次。
+     * 随后是英雄和全部敌机，然后敌弹命中、英雄弹命中、机身碰撞，
+     * 再移除失效子弹和敌机，最后在英雄生命不大于 0 时标记对局结束。
      * 调用一次只让每个实体 {@code forward} 一次，不在内部循环补步。
-     * 未配置周期、暂停或已经结束时不累计射击计数，也不生成子弹。
+     * 未配置周期、暂停或已经结束时不累计射击和生成计数，也不生成子弹或敌机。
      * 暂停或结束时也不移动、不碰撞、不清理，坐标和生命都保持调用前的值。
      *
      * <p>敌弹先于英雄弹和机身。一发敌弹打死英雄后，本步不再结算后面两种碰撞，
-     * 但清理和结束判断仍然执行。英雄弹按列表顺序，每发只伤害第一架仍有效且重叠的普通敌机。
+     * 但清理和结束判断仍然执行。英雄弹按列表顺序，每发只伤害第一架仍有效且重叠的敌机。
      * 命中使用移动之后的中心，并调用已经验收的 {@code FlyingObject.crash}。
      * 当前没有冲刺和无敌，机身碰撞只走旧代码里英雄没有无敌时的那一支：敌机失效，
      * 英雄受到 {@code Integer.MAX_VALUE} 伤害。这里不增加恒为 false 的无敌判断。
-     * 敌机射击、随机生成、道具、Boss、计分和经验仍不在这一步里，也没有这些阶段的空方法。
+     * 按分数召唤 Boss、道具、计分和经验仍不在这一步里。敌机射击周期不会在这里自动变短。
      * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
      * 英雄对象不会因为出界或死亡被移出世界。
      */
     public WorldView step() {
         if (!paused && !gameOver) {
+            spawnEnemies();
             shootHero();
+            shootEnemies();
             for (Bullet bullet : heroBullets) {
                 bullet.forward();
             }
@@ -276,7 +346,52 @@ public final class CoreWorld {
     }
 
     /**
-     * 对应 {@code Game.shootAction} 中英雄计数的那一段。敌机射击留到其他机型迁移之后。
+     * 对应 {@code Game.spawnEnemy}。类型骰子先于横坐标，横坐标先于纵坐标，
+     * 精锐、王牌的初始方向在工厂创建时才读取下一枚随机数。
+     * 出生坐标直接当作中心，不改成左上角。
+     */
+    private void spawnEnemies() {
+        if (spawnProfile == null || enemySpawnCycle <= 0) {
+            return;
+        }
+        enemySpawnCounter++;
+        if (enemySpawnCounter < enemySpawnCycle || enemyAircrafts.size() >= spawnProfile.getMaxAlive()) {
+            return;
+        }
+        enemySpawnCounter = 0;
+
+        double typeRoll = random.nextDouble();
+        AircraftFactory factory;
+        int width;
+        if (typeRoll < spawnProfile.getAceThreshold()) {
+            factory = superEliteFactory;
+            width = EntityKind.SUPER_ELITE_ENEMY.width();
+        } else if (typeRoll < spawnProfile.getElitePlusThreshold()) {
+            factory = elitePlusFactory;
+            width = EntityKind.ELITE_ENEMY_PLUS.width();
+        } else if (typeRoll < spawnProfile.getEliteThreshold()) {
+            factory = eliteFactory;
+            width = EntityKind.ELITE_ENEMY.width();
+        } else {
+            factory = mobFactory;
+            width = EntityKind.MOB_ENEMY.width();
+        }
+        int locationX = Geometry.truncateTowardZero(
+                random.nextDouble() * (LogicField.WIDTH - width));
+        int locationY = Geometry.truncateTowardZero(
+                random.nextDouble() * LogicField.HEIGHT * 0.05);
+        AbstractAircraft enemy = factory.createAircraft(locationX, locationY);
+        enemy.scaleHp(enemyHpMultiplier);
+        enemy.scaleSpeed(enemySpeedMultiplier);
+        if (enemy instanceof MobEnemy) {
+            adoptMob((MobEnemy) enemy);
+        } else {
+            enemyAircrafts.add(enemy);
+        }
+    }
+
+    /**
+     * 对应 {@code Game.shootAction} 中英雄计数的那一段。
      * 先加计数，达到当前周期后清零，再把英雄策略产生的子弹放进本局列表。
      */
     private void shootHero() {
@@ -286,6 +401,26 @@ public final class CoreWorld {
         if (++heroShootCounter >= heroShootCycle) {
             heroShootCounter = 0;
             heroBullets.addAll(hero.shoot());
+        }
+    }
+
+    /**
+     * 英雄射击之后才轮到敌机。冻结或已经失效的敌机不发射；普通敌机的策略为空，
+     * 因此即使轮到它也只加入空列表。本步新子弹留在列表里，随后的移动循环会带走它们。
+     */
+    private void shootEnemies() {
+        if (enemyShootCycle <= 0) {
+            return;
+        }
+        if (++enemyShootCounter < enemyShootCycle) {
+            return;
+        }
+        enemyShootCounter = 0;
+        for (AbstractAircraft enemy : enemyAircrafts) {
+            if (enemy.notValid() || enemy.isFrozen()) {
+                continue;
+            }
+            enemyBullets.addAll(enemy.shoot());
         }
     }
 
