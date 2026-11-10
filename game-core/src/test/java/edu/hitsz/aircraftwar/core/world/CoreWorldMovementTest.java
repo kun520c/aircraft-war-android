@@ -209,7 +209,8 @@ class CoreWorldMovementTest {
         CoreWorld second = new CoreWorld();
         first.addMobEnemy(100, 100, 5, 1);
         second.addMobEnemy(100, 100, 5, 1);
-        first.addHeroBullet(80, 90, 1, -1);
+        // (81, 89) 会和本步落到 (105, 101) 的敌机重叠。改远初始中心，速度仍是 (1, -1)。
+        first.addHeroBullet(400, 200, 1, -1);
         second.addEnemyBullet(80, 90, 1, -1);
         first.moveHero(11.4, 22.6);
 
@@ -219,7 +220,7 @@ class CoreWorldMovementTest {
         assertEquals(11, moved.getHero().getLocationX());
         assertEquals(22, moved.getHero().getLocationY());
         assertPosition(moved.getMobEnemies().get(0), 105, 101);
-        assertPosition(moved.getHeroBullets().get(0), 81, 89);
+        assertPosition(moved.getHeroBullets().get(0), 401, 199);
         assertEquals(256, other.getHero().getLocationX());
         assertEquals(685, other.getHero().getLocationY());
         assertPosition(other.getMobEnemies().get(0), 100, 100);

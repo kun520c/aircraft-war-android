@@ -62,7 +62,9 @@ class CoreWorldViewTest {
     void oldViewDoesNotFollowLaterMovementOrStatusChanges() throws Exception {
         CoreWorld world = new CoreWorld();
         world.moveHero(30.2, 40.8);
-        world.addMobEnemy(100, 100, 5, 4);
+        // 英雄随后停在 (80, 90)。原来的敌机第一步就会落到 (105, 104)，机身和英雄重叠。
+        // 速度仍是 (5, 4)，只改初始中心，冻结和减速的步数判断不变。
+        world.addMobEnemy(300, 500, 5, 4);
         world.addHeroBullet(10, 20, 1, 1);
         world.addEnemyBullet(15, 25, 2, 2);
         HeroAircraft hero = (HeroAircraft) field("hero").get(world);
@@ -81,8 +83,8 @@ class CoreWorldViewTest {
         assertTrue(before.getHero().isFrozen());
         assertTrue(before.getHero().isSlowed());
         assertTrue(before.getHero().isValid());
-        assertEquals(100, before.getMobEnemies().get(0).getLocationX());
-        assertEquals(100, before.getMobEnemies().get(0).getLocationY());
+        assertEquals(300, before.getMobEnemies().get(0).getLocationX());
+        assertEquals(500, before.getMobEnemies().get(0).getLocationY());
         assertEquals(10, before.getHeroBullets().get(0).getLocationX());
         assertEquals(20, before.getHeroBullets().get(0).getLocationY());
         assertEquals(15, before.getEnemyBullets().get(0).getLocationX());
@@ -97,9 +99,9 @@ class CoreWorldViewTest {
         assertFalse(moving.getHero().isFrozen());
         assertTrue(moving.getHero().isSlowed());
         assertFalse(slowed.getHero().isSlowed());
-        assertEquals(120, slowed.getMobEnemies().get(0).getLocationX());
-        assertEquals(116, slowed.getMobEnemies().get(0).getLocationY());
-        assertPositionUnchanged(before.getMobEnemies().get(0), 100, 100);
+        assertEquals(320, slowed.getMobEnemies().get(0).getLocationX());
+        assertEquals(516, slowed.getMobEnemies().get(0).getLocationY());
+        assertPositionUnchanged(before.getMobEnemies().get(0), 300, 500);
     }
 
     @Test

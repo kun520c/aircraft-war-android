@@ -8,6 +8,10 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -69,28 +73,30 @@ class CoreWorldOwnershipTest {
         CoreWorld first = new CoreWorld();
         CoreWorld second = new CoreWorld();
         first.moveHero(12.9, 20.4);
-        first.addMobEnemy(30, 40, 5, 1);
-        first.addHeroBullet(50, 60, 0, -3);
-        first.addEnemyBullet(70, 80, 1, 4);
-        second.addMobEnemy(30, 40, 5, 1);
-        second.addHeroBullet(50, 60, 0, -3);
-        second.addEnemyBullet(70, 80, 1, 4);
+        // 英雄落在 (12, 20)。原来的敌机会落到 (35, 41)，机身矩形和英雄重叠。
+        // 速度保持不变，只把初始中心移开，这一步仍然只检验两个世界各自移动。
+        first.addMobEnemy(200, 100, 5, 1);
+        first.addHeroBullet(400, 60, 0, -3);
+        first.addEnemyBullet(300, 80, 1, 4);
+        second.addMobEnemy(200, 100, 5, 1);
+        second.addHeroBullet(400, 60, 0, -3);
+        second.addEnemyBullet(300, 80, 1, 4);
 
         WorldView moved = first.step();
         WorldView untouched = second.view();
 
         assertEquals(12, moved.getHero().getLocationX());
         assertEquals(20, moved.getHero().getLocationY());
-        assertEquals(35, moved.getMobEnemies().get(0).getLocationX());
-        assertEquals(41, moved.getMobEnemies().get(0).getLocationY());
+        assertEquals(205, moved.getMobEnemies().get(0).getLocationX());
+        assertEquals(101, moved.getMobEnemies().get(0).getLocationY());
         assertEquals(57, moved.getHeroBullets().get(0).getLocationY());
-        assertEquals(71, moved.getEnemyBullets().get(0).getLocationX());
+        assertEquals(301, moved.getEnemyBullets().get(0).getLocationX());
         assertEquals(84, moved.getEnemyBullets().get(0).getLocationY());
         assertEquals(256, untouched.getHero().getLocationX());
         assertEquals(685, untouched.getHero().getLocationY());
         assertTrue(untouched.getHero().isValid());
-        assertEquals(30, untouched.getMobEnemies().get(0).getLocationX());
-        assertEquals(40, untouched.getMobEnemies().get(0).getLocationY());
+        assertEquals(200, untouched.getMobEnemies().get(0).getLocationX());
+        assertEquals(100, untouched.getMobEnemies().get(0).getLocationY());
         assertEquals(60, untouched.getHeroBullets().get(0).getLocationY());
         assertFalse(untouched.getEnemyBullets().get(0).isFrozen());
         assertTrue(untouched.getHeroBullets().get(0).isValid());
@@ -104,7 +110,7 @@ class CoreWorldOwnershipTest {
         assertEquals(1, CoreWorld.class.getDeclaredConstructors().length);
         assertEquals(0, CoreWorld.class.getDeclaredConstructors()[0].getParameterCount());
 
-        boolean sawFactory = false;
+        Map<String, Set<Integer>> addParameters = new HashMap<String, Set<Integer>>();
         for (Method method : CoreWorld.class.getDeclaredMethods()) {
             if (!Modifier.isPublic(method.getModifiers())) {
                 continue;
@@ -116,10 +122,17 @@ class CoreWorldOwnershipTest {
                 assertFalse(Collection.class.isAssignableFrom(parameter), method.getName());
             }
             if (method.getName().startsWith("add")) {
-                sawFactory = true;
-                assertEquals(4, method.getParameterCount(), method.getName());
+                for (Class<?> parameter : method.getParameterTypes()) {
+                    assertEquals(int.class, parameter, method.getName());
+                }
+                addParameters.computeIfAbsent(method.getName(), name -> new HashSet<Integer>())
+                        .add(method.getParameterCount());
             }
         }
-        assertTrue(sawFactory);
+        // 第五个 int 是明确的生命或威力，仍然不是调用方持有的实体。四参数入口保留。
+        assertEquals(Set.of(4, 5), addParameters.get("addMobEnemy"));
+        assertEquals(Set.of(4, 5), addParameters.get("addHeroBullet"));
+        assertEquals(Set.of(4, 5), addParameters.get("addEnemyBullet"));
+        assertEquals(3, addParameters.size());
     }
 }
