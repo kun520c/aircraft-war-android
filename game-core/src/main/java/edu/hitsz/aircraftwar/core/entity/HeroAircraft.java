@@ -20,7 +20,7 @@ public final class HeroAircraft extends AbstractAircraft {
         this(locationX, locationY, 1000);
     }
 
-    /** 当前生命和最大生命都等于调用方给出的初始值。 */
+    /** 当前生命和最大生命都等于调用方给出的正数初始值。 */
     public HeroAircraft(int locationX, int locationY, int hp) {
         super(EntityKind.HERO_AIRCRAFT, locationX, locationY, 0, 0, hp);
     }

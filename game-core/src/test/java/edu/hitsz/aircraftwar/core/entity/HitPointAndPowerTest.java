@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HitPointAndPowerTest {
@@ -112,5 +113,56 @@ class HitPointAndPowerTest {
         assertEquals(4, enemyBullet.getPower());
         assertEquals(EntityKind.HERO_BULLET, heroBullet.getKind());
         assertEquals(EntityKind.ENEMY_BULLET, enemyBullet.getKind());
+    }
+
+    @Test
+    void zeroOrNegativeInitialHitPointsAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new HeroAircraft(0, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> new HeroAircraft(0, 0, -1));
+        assertThrows(IllegalArgumentException.class, () -> new MobEnemy(0, 0, 0, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> new MobEnemy(0, 0, 0, 1, -5));
+
+        HeroAircraft hero = new HeroAircraft(0, 0, 40);
+        MobEnemy mob = new MobEnemy(0, 0, 0, 0, 15);
+        assertThrows(IllegalArgumentException.class, () -> hero.setHitPoints(0));
+        assertThrows(IllegalArgumentException.class, () -> hero.setHitPoints(-2));
+        assertThrows(IllegalArgumentException.class, () -> mob.setHitPoints(Integer.MIN_VALUE));
+        assertEquals(40, hero.getHp());
+        assertEquals(40, hero.getMaxHp());
+        assertFalse(hero.notValid());
+        assertEquals(15, mob.getHp());
+        assertEquals(15, mob.getMaxHp());
+        assertFalse(mob.notValid());
+    }
+
+    @Test
+    void negativeDamageDoesNotIncreaseHitPoints() {
+        HeroAircraft hero = new HeroAircraft(0, 0, 40);
+        MobEnemy mob = new MobEnemy(0, 0, 0, 0, 15);
+
+        assertThrows(IllegalArgumentException.class, () -> hero.decreaseHp(-1));
+        assertThrows(IllegalArgumentException.class, () -> mob.decreaseHp(Integer.MIN_VALUE));
+        hero.decreaseHp(0);
+        mob.decreaseHp(0);
+
+        assertEquals(40, hero.getHp());
+        assertEquals(40, hero.getMaxHp());
+        assertFalse(hero.notValid());
+        assertEquals(15, mob.getHp());
+        assertFalse(mob.notValid());
+    }
+
+    @Test
+    void bulletPowerMayBeZeroButNotNegative() {
+        Bullet explicitZero = new Bullet(EntityKind.HERO_BULLET, 1, 2, 0, -1, 0);
+        Bullet compatibilityZero = new Bullet(EntityKind.ENEMY_BULLET, 1, 2, 0, 1);
+
+        assertEquals(0, explicitZero.getPower());
+        assertEquals(0, compatibilityZero.getPower());
+        assertFalse(explicitZero.notValid());
+        assertThrows(IllegalArgumentException.class,
+                () -> new Bullet(EntityKind.HERO_BULLET, 1, 2, 0, -1, -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Bullet(EntityKind.ENEMY_BULLET, 1, 2, 0, 1, -4));
     }
 }

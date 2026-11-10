@@ -55,7 +55,8 @@ public final class CoreWorld {
 
     /**
      * 创建一架带明确初始生命的普通敌机。
-     * 当前生命和最大生命都等于 {@code hp}，不套用简单、普通、困难的血量公式。
+     * 当前生命和最大生命都等于这个正数，不套用简单、普通、困难的血量公式。
+     * 0 或负数在对象进入列表前被拒绝。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
         mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY, hp));
@@ -66,7 +67,7 @@ public final class CoreWorld {
         addHeroBullet(locationX, locationY, speedX, speedY, 0);
     }
 
-    /** 创建一发保存实际威力的英雄弹。命中前不读取难度或射击策略。 */
+    /** 创建一发保存实际威力的英雄弹。威力为 0 或正数；负数不会进入列表。 */
     public void addHeroBullet(int locationX, int locationY, int speedX, int speedY, int power) {
         heroBullets.add(new Bullet(EntityKind.HERO_BULLET, locationX, locationY, speedX, speedY, power));
     }
@@ -76,16 +77,18 @@ public final class CoreWorld {
         addEnemyBullet(locationX, locationY, speedX, speedY, 0);
     }
 
-    /** 创建一发保存实际威力的敌弹。 */
+    /** 创建一发保存实际威力的敌弹。威力为 0 或正数；负数不会进入列表。 */
     public void addEnemyBullet(int locationX, int locationY, int speedX, int speedY, int power) {
         enemyBullets.add(new Bullet(EntityKind.ENEMY_BULLET, locationX, locationY, speedX, speedY, power));
     }
 
     /**
-     * 把本局英雄的当前生命和最大生命写成同一个明确数值。
+     * 在战斗前配置本局英雄的初始生命。当前生命和最大生命都写成这个正数。
      *
      * <p>世界构造时英雄走两参数构造，那个数值只是旧静态对象在重置前的初值。
-     * 难度钩子尚未迁移，所以本局血量由调用方传入，不在 1200、1000、800 里选择。
+     * 难度钩子尚未迁移，所以本局血量由调用方传入。
+     * 这里只做开局配置：不补血，不重开一局，也不清除失效标记，因此不是回血或复活。
+     * 非法数值抛出 {@link IllegalArgumentException}，英雄保持调用前的生命和有效状态。
      */
     public void setHeroHitPoints(int hp) {
         hero.setHitPoints(hp);

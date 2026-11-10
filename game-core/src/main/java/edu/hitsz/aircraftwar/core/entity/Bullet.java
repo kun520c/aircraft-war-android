@@ -22,8 +22,15 @@ public final class Bullet extends FlyingObject {
         this(kind, locationX, locationY, speedX, speedY, 0);
     }
 
+    /**
+     * 保存这发子弹的威力。0 合法，四参数构造靠它保持旧调用。
+     * 负数抛出 {@link IllegalArgumentException}，调用方拿不到这发子弹。
+     */
     public Bullet(EntityKind kind, int locationX, int locationY, int speedX, int speedY, int power) {
         super(requireBullet(kind), locationX, locationY, speedX, speedY);
+        if (power < 0) {
+            throw new IllegalArgumentException("power must not be negative: " + power);
+        }
         this.power = power;
     }
 

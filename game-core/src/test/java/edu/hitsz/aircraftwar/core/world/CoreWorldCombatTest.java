@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CoreWorldCombatTest {
@@ -219,6 +220,35 @@ class CoreWorldCombatTest {
         assertEquals(80, other.getMobEnemies().get(0).getLocationX());
         assertFalse(second.isGameOver());
         assertFalse(first.isGameOver());
+    }
+
+    @Test
+    void illegalHitPointsAndPowerDoNotEnterTheWorld() {
+        CoreWorld world = new CoreWorld();
+        world.setHeroHitPoints(120);
+        world.addMobEnemy(10, 20, 0, 0, 20);
+        world.addHeroBullet(30, 40, 0, -1, 0);
+        world.addEnemyBullet(50, 60, 0, 1);
+
+        assertThrows(IllegalArgumentException.class, () -> world.setHeroHitPoints(0));
+        assertThrows(IllegalArgumentException.class, () -> world.setHeroHitPoints(-8));
+        assertThrows(IllegalArgumentException.class, () -> world.addMobEnemy(1, 2, 0, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> world.addMobEnemy(1, 2, 0, 1, -5));
+        assertThrows(IllegalArgumentException.class, () -> world.addHeroBullet(1, 2, 0, -1, -1));
+        assertThrows(IllegalArgumentException.class, () -> world.addEnemyBullet(1, 2, 0, 1, -3));
+
+        WorldView view = world.view();
+        assertEquals(120, view.getHero().getHp());
+        assertEquals(120, view.getHero().getMaxHp());
+        assertTrue(view.getHero().isValid());
+        assertFalse(world.isGameOver());
+        assertEquals(1, view.getMobEnemies().size());
+        assertEquals(20, view.getMobEnemies().get(0).getHp());
+        assertTrue(view.getMobEnemies().get(0).isValid());
+        assertEquals(1, view.getHeroBullets().size());
+        assertEquals(0, view.getHeroBullets().get(0).getPower());
+        assertEquals(1, view.getEnemyBullets().size());
+        assertEquals(0, view.getEnemyBullets().get(0).getPower());
     }
 
     private static CoreWorld worldAt(int x, int y, int hp) {

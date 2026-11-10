@@ -18,7 +18,7 @@ public final class MobEnemy extends AbstractAircraft {
         this(locationX, locationY, speedX, speedY, 30);
     }
 
-    /** 当前生命和最大生命都等于调用方给出的初始值。 */
+    /** 当前生命和最大生命都等于调用方给出的正数初始值。 */
     public MobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
         super(EntityKind.MOB_ENEMY, locationX, locationY, speedX, speedY, hp);
     }

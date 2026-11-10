@@ -15,15 +15,20 @@ public abstract class AbstractAircraft extends FlyingObject {
 
     protected AbstractAircraft(EntityKind kind, int locationX, int locationY, int speedX, int speedY, int hp) {
         super(kind, locationX, locationY, speedX, speedY);
-        this.hp = hp;
-        this.maxHp = hp;
+        int initial = requirePositiveHitPoints(hp);
+        this.hp = initial;
+        this.maxHp = initial;
     }
 
     /**
-     * 扣除生命。结果不小于 0；降到 0 时飞机失效。
-     * 运算和旧方法一样使用 {@code int} 减法，过量伤害先变成负数再被写成 0。
+     * 扣除非负伤害。结果不小于 0；降到 0 时飞机失效。
+     * 0 伤害保持原生命和有效状态。负数不是伤害，直接拒绝，避免借此增加生命。
+     * 合法伤害仍用 {@code int} 减法，过量时先得到负数再写成 0。
      */
     public void decreaseHp(int decrease) {
+        if (decrease < 0) {
+            throw new IllegalArgumentException("damage must not be negative: " + decrease);
+        }
         hp -= decrease;
         if (hp <= 0) {
             hp = 0;
@@ -40,14 +45,22 @@ public abstract class AbstractAircraft extends FlyingObject {
     }
 
     /**
-     * 把当前生命和最大生命写成同一个明确数值。
+     * 写入开局使用的初始生命。当前生命和最大生命都等于这个正数。
      *
-     * <p>只对应 {@code HeroAircraft.resetForGame} 里的两行赋值。
-     * 不恢复坐标，不清除已经失效的标记，也不处理等级、威力或冲刺。
-     * 这不是 {@code increaseHp}，不会按旧上限截断。
+     * <p>只对应 {@code HeroAircraft.resetForGame} 里给生命赋值的两行，供创建后、战斗前配置。
+     * 它不补血，不重开一局，也不清除失效标记，因此不能当作回血或复活。
+     * 0 和负数抛出 {@link IllegalArgumentException}，调用前的生命和有效状态保持不变。
      */
     public void setHitPoints(int hp) {
-        this.maxHp = hp;
-        this.hp = hp;
+        int initial = requirePositiveHitPoints(hp);
+        this.maxHp = initial;
+        this.hp = initial;
+    }
+
+    private static int requirePositiveHitPoints(int hp) {
+        if (hp <= 0) {
+            throw new IllegalArgumentException("hit points must be positive: " + hp);
+        }
+        return hp;
     }
 }
