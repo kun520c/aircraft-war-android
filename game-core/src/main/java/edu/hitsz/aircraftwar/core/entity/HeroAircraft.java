@@ -19,8 +19,8 @@ public final class HeroAircraft extends AbstractAircraft {
     /**
      * 沿用旧静态对象在 {@code resetForGame} 之前的构造参数 1000。
      *
-     * <p>简单模式的 1200、困难模式的 800，以及升级时增加的生命，都还没有迁入。
-     * 本构造不读取难度，也不在这三档里选择。需要本局明确血量时使用
+     * <p>简单模式的 1200 和困难模式的 800 由难度模板在开局写入，不在这个构造里选择。
+     * 升级加血仍留在后面。需要直接指定血量时使用
      * {@link #HeroAircraft(int, int, int)} 或 {@link #setHitPoints(int)}。
      */
     public HeroAircraft(int locationX, int locationY) {

@@ -1,0 +1,179 @@
+package edu.hitsz.aircraftwar.core.difficulty;
+
+import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.world.CoreWorld;
+import edu.hitsz.aircraftwar.core.world.EnemySpawnProfile;
+
+/**
+ * 三档难度的模板方法。
+ *
+ * <p>{@link #apply(CoreWorld)} 是固定骨架，子类只覆盖钩子。
+ * 它不持有敌机、子弹或英雄，唯一的战场仍是 {@link CoreWorld}。
+ * 射击策略是另一套模式，不能把更换弹道叫成模板方法。
+ *
+ * <p>骨架顺序：首次安装静态参数，然后按当前递进刷新周期和倍率。
+ * 静态参数的钩子顺序是英雄生命、敌机数量和基础生命、抽样阈值、Boss 资格、
+ * Boss 分数间隔、Boss 基础生命、道具概率。
+ * 动态参数的钩子顺序是递进值、敌机生成周期、英雄射击周期、敌机射击周期、
+ * 敌机生命倍率、敌机速度倍率、Boss 生命倍率。
+ * 动态数值先全部读出，再写入世界；某个钩子拒绝非法值时，本轮动态参数保持原样。
+ *
+ * <p>时间来自世界已经累计的活跃步。40 毫秒一步，秒数是
+ * {@code (int) (elapsedTicks * 40L / 1000)}，与旧 {@code Game.getElapsedSeconds} 一致。
+ * 暂停和结束后世界不再加步，因此这里也不会把递进往前推。
+ */
+public abstract class AbstractDifficultyRules {
+    private CoreWorld bound;
+    private boolean installed;
+
+    public abstract Difficulty difficulty();
+
+    public final void apply(CoreWorld world) {
+        if (world == null) {
+            throw new IllegalArgumentException("world");
+        }
+        if (bound == null) {
+            bound = world;
+        } else if (bound != world) {
+            throw new IllegalStateException("difficulty rules belong to one world");
+        }
+        if (!installed) {
+            world.setHeroHitPoints(heroMaxHp());
+            world.setEnemySpawnProfile(spawnProfile());
+            world.setBossRules(hasBoss(), bossScoreInterval(), bossHp());
+            world.setPropDropProbability(propProbability());
+            installed = true;
+        }
+        int step = difficultyStep(elapsedSeconds(world.getElapsedTicks()));
+        int spawnCycle = enemySpawnCycle(step);
+        int heroCycle = heroShootCycle(step);
+        int enemyCycle = enemyShootCycle(step);
+        double hpMultiplier = enemyHpMultiplier(step);
+        double speedMultiplier = enemySpeedMultiplier(step);
+        double bossMultiplier = bossHpMultiplier(world.getBossSpawnCount());
+        requireCycle(spawnCycle, "enemy spawn cycle");
+        requireCycle(heroCycle, "hero shoot cycle");
+        requireCycle(enemyCycle, "enemy shoot cycle");
+        requireFactor(hpMultiplier, "enemy hp multiplier");
+        requireFactor(speedMultiplier, "enemy speed multiplier");
+        requireFactor(bossMultiplier, "boss hp multiplier");
+        world.setEnemySpawnCycle(spawnCycle);
+        world.setHeroShootCycle(heroCycle);
+        world.setEnemyShootCycle(enemyCycle);
+        world.setEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
+        world.setBossHpMultiplier(bossMultiplier);
+    }
+
+    /** 旧 {@code Game.getElapsedSeconds}。 */
+    public static int elapsedSeconds(int elapsedTicks) {
+        if (elapsedTicks < 0) {
+            throw new IllegalArgumentException("elapsed ticks must not be negative: " + elapsedTicks);
+        }
+        return (int) (elapsedTicks * 40L / 1000L);
+    }
+
+    public final EnemySpawnProfile getSpawnProfile() {
+        return spawnProfile();
+    }
+
+    protected final EnemySpawnProfile spawnProfile() {
+        return new EnemySpawnProfile(
+                enemyMaxNumber(),
+                mobHp(),
+                eliteHp(),
+                elitePlusHp(),
+                superEliteHp(),
+                aceThreshold(),
+                elitePlusThreshold(),
+                eliteThreshold());
+    }
+
+    /** 旧 {@code Game.getDifficultyStep} 的默认值。普通和困难按 30 秒覆盖。 */
+    protected int difficultyStep(int elapsedSeconds) {
+        return 0;
+    }
+
+    /** 旧 {@code Game.getHeroMaxHp}。 */
+    protected int heroMaxHp() {
+        return 1000;
+    }
+
+    /** 旧 {@code Game.getEnemyMaxNumber}。 */
+    protected int enemyMaxNumber() {
+        return 5;
+    }
+
+    protected int mobHp() {
+        return 30;
+    }
+
+    protected int eliteHp() {
+        return 30;
+    }
+
+    protected int elitePlusHp() {
+        return 30;
+    }
+
+    protected int superEliteHp() {
+        return 30;
+    }
+
+    protected double aceThreshold() {
+        return 0.10;
+    }
+
+    protected double elitePlusThreshold() {
+        return 0.30;
+    }
+
+    protected double eliteThreshold() {
+        return 0.60;
+    }
+
+    protected int bossHp() {
+        return 180;
+    }
+
+    /** 旧 {@code Game.getPropProbability}。掉落本身还没接入，数值先留在本局。 */
+    protected double propProbability() {
+        return 0.9;
+    }
+
+    protected double enemyHpMultiplier(int difficultyStep) {
+        return 1.0;
+    }
+
+    protected double enemySpeedMultiplier(int difficultyStep) {
+        return 1.0;
+    }
+
+    protected double bossHpMultiplier(int bossSpawnCount) {
+        return 1.0;
+    }
+
+    /** 旧 {@code Game.getEnemyShootCycle}：没有单独覆盖时与英雄周期相同。 */
+    protected int enemyShootCycle(int difficultyStep) {
+        return heroShootCycle(difficultyStep);
+    }
+
+    protected abstract int enemySpawnCycle(int difficultyStep);
+
+    protected abstract int heroShootCycle(int difficultyStep);
+
+    protected abstract boolean hasBoss();
+
+    protected abstract int bossScoreInterval();
+
+    private static void requireCycle(int cycle, String name) {
+        if (cycle <= 0) {
+            throw new IllegalArgumentException(name + " must be positive: " + cycle);
+        }
+    }
+
+    private static void requireFactor(double factor, String name) {
+        if (!Double.isFinite(factor) || factor <= 0) {
+            throw new IllegalArgumentException(name + " must be positive and finite");
+        }
+    }
+}

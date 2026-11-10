@@ -2,6 +2,7 @@ package edu.hitsz.aircraftwar.core.world;
 
 import edu.hitsz.aircraftwar.core.LogicField;
 import edu.hitsz.aircraftwar.core.geometry.Geometry;
+import edu.hitsz.aircraftwar.core.difficulty.AbstractDifficultyRules;
 import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.entity.BossEnemy;
 import edu.hitsz.aircraftwar.core.entity.Bullet;
@@ -81,6 +82,9 @@ public final class CoreWorld {
     private int elapsedTicks;
     private int nextEventId = 1;
     private final List<AbstractProp> props = new ArrayList<>();
+    private AbstractDifficultyRules difficulty;
+    /** 旧 {@code Game.getPropProbability} 的默认值。难度模板可以覆盖。掉落逻辑尚未使用它。 */
+    private double propDropProbability = 0.9;
 
     /**
      * 单机方便入口。内部创建不带种子的 {@link Random}，不使用 {@code Math.random()}。
@@ -194,6 +198,75 @@ public final class CoreWorld {
             throw new IllegalArgumentException("boss hp multiplier must be positive and finite");
         }
         this.bossHpMultiplier = multiplier;
+    }
+
+    /**
+     * 在第一步之前绑定一档难度。模板立刻写入英雄生命、生成参数和射击周期。
+     * 同一局不能换规则，同一份规则也不能绑到第二个世界。
+     */
+    public void useDifficulty(AbstractDifficultyRules rules) {
+        if (rules == null) {
+            throw new IllegalArgumentException("difficulty");
+        }
+        if (difficulty != null) {
+            throw new IllegalStateException("difficulty already bound");
+        }
+        if (elapsedTicks != 0 || gameOver) {
+            throw new IllegalStateException("difficulty must be bound before the first step");
+        }
+        this.difficulty = rules;
+        rules.apply(this);
+    }
+
+    public void setPropDropProbability(double probability) {
+        if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
+            throw new IllegalArgumentException("prop probability must be finite and between 0 and 1");
+        }
+        this.propDropProbability = probability;
+    }
+
+    public double getPropDropProbability() {
+        return propDropProbability;
+    }
+
+    public int getElapsedTicks() {
+        return elapsedTicks;
+    }
+
+    public int getBossSpawnCount() {
+        return bossSpawnCount;
+    }
+
+    public int getEnemySpawnCycle() {
+        return enemySpawnCycle;
+    }
+
+    public int getHeroShootCycle() {
+        return heroShootCycle;
+    }
+
+    public int getEnemyShootCycle() {
+        return enemyShootCycle;
+    }
+
+    public double getEnemyHpMultiplier() {
+        return enemyHpMultiplier;
+    }
+
+    public double getEnemySpeedMultiplier() {
+        return enemySpeedMultiplier;
+    }
+
+    public double getBossHpMultiplier() {
+        return bossHpMultiplier;
+    }
+
+    public boolean isBossEnabled() {
+        return bossEnabled;
+    }
+
+    public int getBossScoreInterval() {
+        return bossScoreInterval;
     }
 
     private void adoptMob(MobEnemy enemy) {
@@ -358,8 +431,9 @@ public final class CoreWorld {
      * 命中使用移动之后的中心，并调用已经验收的 {@code FlyingObject.crash}。
      * 当前没有冲刺和无敌，机身碰撞只走旧代码里英雄没有无敌时的那一支：敌机失效，
      * 英雄受到 {@code Integer.MAX_VALUE} 伤害。这里不增加恒为 false 的无敌判断。
-     * 子弹击毁才记分；Boss 被撞毁不记分、不掉道具。道具拾取、经验升级和难度递进还不在这一步里。
-     * 敌机射击周期不会在这里自动变短。
+     * 子弹击毁才记分；Boss 被撞毁不记分、不掉道具。道具拾取和经验升级还不在这一步里。
+     * 绑定了难度模板时，活跃步加一后先刷新该档的周期和倍率，再生成 Boss 和敌机。
+     * 模板不会套用尚未批准的射击周期公式。
      * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
      * 英雄对象不会因为出界或死亡被移出世界。
      */
@@ -367,6 +441,9 @@ public final class CoreWorld {
         List<WorldEvent> events = new ArrayList<>();
         if (!paused && !gameOver) {
             elapsedTicks++;
+            if (difficulty != null) {
+                difficulty.apply(this);
+            }
             spawnBoss(events);
             spawnEnemies();
             shootHero();
