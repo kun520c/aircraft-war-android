@@ -7,7 +7,8 @@ import edu.hitsz.aircraftwar.core.LogicField;
  *
  * <p>对应 {@code MobEnemy.forward}：先调用基类完成一步和横向反向，再用中心 y 判断出界。
  * 中心 y 为 767 时仍然有效，到达 768 才失效。不读取 {@code Main} 的窗口常量。
- * 射击、炸弹和冰冻观察者留到后续任务。生命值沿用飞机父类，不在这里按难度倍率缩放。
+ * 不设置射击策略，因此 {@code shoot()} 返回空列表，对应旧 {@code MobEnemy.shoot()}。
+ * 炸弹和冰冻观察者留到后续任务。生命值沿用飞机父类，不在这里按难度倍率缩放。
  */
 public final class MobEnemy extends AbstractAircraft {
     /**

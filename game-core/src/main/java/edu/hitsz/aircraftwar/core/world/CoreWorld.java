@@ -1,11 +1,14 @@
 package edu.hitsz.aircraftwar.core.world;
 
 import edu.hitsz.aircraftwar.core.LogicField;
+import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.entity.Bullet;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.FlyingObject;
 import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
 import edu.hitsz.aircraftwar.core.entity.MobEnemy;
+import edu.hitsz.aircraftwar.core.factory.AircraftFactory;
+import edu.hitsz.aircraftwar.core.factory.MobEnemyFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,8 +21,9 @@ import java.util.List;
  * 取出类加载时就存在的唯一对象，后一个 {@code Game} 调用 {@code resetForGame} 会改掉前一局的血量、
  * 坐标和弹道。服务端一个进程里会同时有多局，所以英雄和列表都放在这个实例上，不再使用静态战场。
  *
- * <p>敌机和子弹只在本对象内部创建。调用方传入的是坐标和速度，不是已经存在的可变实体，
- * 因此不能把同一个对象放进两个世界。这些入口只接受已经确定的实体，不负责随机刷怪。
+ * <p>敌机和子弹只在本对象内部创建。调用方传入的是坐标、速度或工厂用的生命值，
+ * 不是已经存在的可变实体，因此不能把同一个对象放进两个世界。
+ * 这些入口不负责随机刷怪，也不返回内部实体。
  *
  * <p>{@link #step()} 推进移动、基础碰撞、清理和对局结束，不是完整的 {@code Game.step()}。
  * 没有输入队列、射击、道具、Boss、难度参数、计分或经验，也不启动线程和计时器。
@@ -60,6 +64,21 @@ public final class CoreWorld {
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
         mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY, hp));
+    }
+
+    /**
+     * 用普通敌机工厂在本世界创建一架敌机。
+     *
+     * <p>调用方给出出生中心和正数生命。工厂固定速度为 {@code (0, 10)}，
+     * 这是旧 {@code MobEnemyFactory} 的创建参数，不是某一档难度的最终血量或速度。
+     * 对象在方法内部创建后进入本局列表，不把引用交回调用方。
+     * 生命不合法时工厂直接拒绝，列表保持调用前的内容。
+     * 这里不随机选机型，也不按难度缩放。
+     */
+    public void addMobEnemyFromFactory(int locationX, int locationY, int hp) {
+        AircraftFactory factory = new MobEnemyFactory(hp);
+        AbstractAircraft enemy = factory.createAircraft(locationX, locationY);
+        mobEnemies.add((MobEnemy) enemy);
     }
 
     /** 在本世界内创建一发威力为 0 的英雄弹。尺寸来自 {@link EntityKind#HERO_BULLET}。 */
