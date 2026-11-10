@@ -1,11 +1,8 @@
 package edu.hitsz.aircraftwar.core.world;
 
 import edu.hitsz.aircraftwar.core.LogicField;
-import edu.hitsz.aircraftwar.core.entity.Bullet;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.FlyingObject;
-import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
-import edu.hitsz.aircraftwar.core.entity.MobEnemy;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
@@ -14,14 +11,13 @@ import java.util.Collection;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CoreWorldOwnershipTest {
     @Test
     void newWorldPlacesItsOwnHeroAtTheLegacySpawn() {
-        CoreWorld world = new CoreWorld();
-        HeroAircraft hero = world.heroForTest();
+        WorldView view = new CoreWorld().view();
+        EntityView hero = view.getHero();
 
         assertEquals(LogicField.WIDTH / 2, hero.getLocationX());
         assertEquals(LogicField.HEIGHT - EntityKind.HERO_AIRCRAFT.height(), hero.getLocationY());
@@ -30,12 +26,12 @@ class CoreWorldOwnershipTest {
         assertEquals(EntityKind.HERO_AIRCRAFT, hero.getKind());
         assertEquals(100, hero.getWidth());
         assertEquals(83, hero.getHeight());
-        assertFalse(hero.notValid());
+        assertTrue(hero.isValid());
         assertFalse(hero.isFrozen());
         assertFalse(hero.isSlowed());
-        assertTrue(world.mobEnemiesForTest().isEmpty());
-        assertTrue(world.heroBulletsForTest().isEmpty());
-        assertTrue(world.enemyBulletsForTest().isEmpty());
+        assertTrue(view.getMobEnemies().isEmpty());
+        assertTrue(view.getHeroBullets().isEmpty());
+        assertTrue(view.getEnemyBullets().isEmpty());
     }
 
     @Test
@@ -44,15 +40,17 @@ class CoreWorldOwnershipTest {
         world.addMobEnemy(30, 40, 1, 2);
         world.addHeroBullet(50, 60, 0, -3);
         world.addEnemyBullet(70, 80, 4, 5);
+        WorldView view = world.view();
 
-        MobEnemy mob = world.mobEnemiesForTest().get(0);
-        Bullet heroBullet = world.heroBulletsForTest().get(0);
-        Bullet enemyBullet = world.enemyBulletsForTest().get(0);
+        EntityView mob = view.getMobEnemies().get(0);
+        EntityView heroBullet = view.getHeroBullets().get(0);
+        EntityView enemyBullet = view.getEnemyBullets().get(0);
         assertEquals(EntityKind.MOB_ENEMY, mob.getKind());
         assertEquals(30, mob.getLocationX());
         assertEquals(40, mob.getLocationY());
         assertEquals(75, mob.getWidth());
         assertEquals(50, mob.getHeight());
+        assertTrue(mob.isValid());
         assertEquals(EntityKind.HERO_BULLET, heroBullet.getKind());
         assertEquals(50, heroBullet.getLocationX());
         assertEquals(60, heroBullet.getLocationY());
@@ -63,48 +61,46 @@ class CoreWorldOwnershipTest {
         assertEquals(80, enemyBullet.getLocationY());
         assertEquals(10, enemyBullet.getWidth());
         assertEquals(18, enemyBullet.getHeight());
-        assertNotSame(heroBullet, enemyBullet);
+        assertFalse(heroBullet.equals(enemyBullet));
     }
 
     @Test
-    void twoWorldsKeepSeparateHeroesAndEntityLists() {
+    void twoWorldsKeepSeparateHeroesAndEntities() {
         CoreWorld first = new CoreWorld();
         CoreWorld second = new CoreWorld();
-        assertNotSame(first.heroForTest(), second.heroForTest());
-        assertNotSame(first.mobEnemiesForTest(), second.mobEnemiesForTest());
-        assertNotSame(first.heroBulletsForTest(), second.heroBulletsForTest());
-        assertNotSame(first.enemyBulletsForTest(), second.enemyBulletsForTest());
-
-        first.heroForTest().setLocation(12.9, 20.4);
-        first.addMobEnemy(30, 40, 1, 2);
+        first.moveHero(12.9, 20.4);
+        first.addMobEnemy(30, 40, 5, 1);
         first.addHeroBullet(50, 60, 0, -3);
         first.addEnemyBullet(70, 80, 1, 4);
-        second.addMobEnemy(30, 40, 1, 2);
+        second.addMobEnemy(30, 40, 5, 1);
         second.addHeroBullet(50, 60, 0, -3);
         second.addEnemyBullet(70, 80, 1, 4);
 
-        first.mobEnemiesForTest().get(0).setLocation(1, 2);
-        first.heroBulletsForTest().get(0).vanish();
-        first.enemyBulletsForTest().get(0).freeze(3);
-        first.mobEnemiesForTest().clear();
+        WorldView moved = first.step();
+        WorldView untouched = second.view();
 
-        assertEquals(12, first.heroForTest().getLocationX());
-        assertEquals(20, first.heroForTest().getLocationY());
-        assertEquals(256, second.heroForTest().getLocationX());
-        assertEquals(685, second.heroForTest().getLocationY());
-        assertFalse(second.heroForTest().notValid());
-        assertTrue(first.mobEnemiesForTest().isEmpty());
-        assertEquals(30, second.mobEnemiesForTest().get(0).getLocationX());
-        assertEquals(40, second.mobEnemiesForTest().get(0).getLocationY());
-        assertFalse(second.heroBulletsForTest().get(0).notValid());
-        assertFalse(second.enemyBulletsForTest().get(0).isFrozen());
-        assertEquals(1, second.mobEnemiesForTest().size());
-        assertEquals(1, second.heroBulletsForTest().size());
-        assertEquals(1, second.enemyBulletsForTest().size());
+        assertEquals(12, moved.getHero().getLocationX());
+        assertEquals(20, moved.getHero().getLocationY());
+        assertEquals(35, moved.getMobEnemies().get(0).getLocationX());
+        assertEquals(41, moved.getMobEnemies().get(0).getLocationY());
+        assertEquals(57, moved.getHeroBullets().get(0).getLocationY());
+        assertEquals(71, moved.getEnemyBullets().get(0).getLocationX());
+        assertEquals(84, moved.getEnemyBullets().get(0).getLocationY());
+        assertEquals(256, untouched.getHero().getLocationX());
+        assertEquals(685, untouched.getHero().getLocationY());
+        assertTrue(untouched.getHero().isValid());
+        assertEquals(30, untouched.getMobEnemies().get(0).getLocationX());
+        assertEquals(40, untouched.getMobEnemies().get(0).getLocationY());
+        assertEquals(60, untouched.getHeroBullets().get(0).getLocationY());
+        assertFalse(untouched.getEnemyBullets().get(0).isFrozen());
+        assertTrue(untouched.getHeroBullets().get(0).isValid());
+        assertEquals(1, untouched.getMobEnemies().size());
+        assertEquals(1, untouched.getHeroBullets().size());
+        assertEquals(1, untouched.getEnemyBullets().size());
     }
 
     @Test
-    void publicMethodsDoNotAcceptCallerOwnedEntities() throws Exception {
+    void publicMethodsDoNotAcceptOrReturnCallerOwnedEntities() {
         assertEquals(1, CoreWorld.class.getDeclaredConstructors().length);
         assertEquals(0, CoreWorld.class.getDeclaredConstructors()[0].getParameterCount());
 

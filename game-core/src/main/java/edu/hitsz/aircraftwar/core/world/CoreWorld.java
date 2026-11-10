@@ -23,6 +23,7 @@ import java.util.List;
  *
  * <p>{@link #step()} 只推进现在能够迁移的移动和清理，不是完整的 {@code Game.step()}。
  * 没有输入队列、射击、碰撞、道具、Boss、难度参数或结算，也不启动线程和计时器。
+ * 读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，不是内部实体。
  */
 public final class CoreWorld {
     private final HeroAircraft hero;
@@ -100,31 +101,52 @@ public final class CoreWorld {
      * {@code Game.postProcessAction} 中现在已经有实体可以承接的部分，顺序是：
      * 英雄弹、敌弹、英雄、普通敌机，然后移除失效对象。
      * 调用一次只调用每个实体自己的 {@code forward} 一次，不在内部循环补步。
-     * 暂停时直接返回，坐标、有效状态和列表成员都保持调用前的值。
+     * 暂停时跳过移动和清理，坐标、有效状态和列表成员都保持调用前的值。
      *
      * <p>这不是完整 {@code Game.step()}。旧 {@code step} 还要增加计数、生成、射击、碰撞、
      * 道具和结算；那些阶段这里没有空方法占位。
      * 旧 {@code HeroAircraft.forward} 只处理冲刺、无敌和冷却，不走基类位移。
      * 新英雄尚未覆盖 {@code forward}，当前速度为 0，因此这一次调用不改变 {@link #moveHero}
      * 写下的中心，也不实现冲刺。英雄对象本身不会因为出界被移除。
+     * 移动和清理完成后再复制视图；暂停时不移动，返回的视图与调用前一致。
      */
-    public void step() {
-        if (paused) {
-            return;
+    public WorldView step() {
+        if (!paused) {
+            for (Bullet bullet : heroBullets) {
+                bullet.forward();
+            }
+            for (Bullet bullet : enemyBullets) {
+                bullet.forward();
+            }
+            hero.forward();
+            for (MobEnemy enemy : mobEnemies) {
+                enemy.forward();
+            }
+            enemyBullets.removeIf(FlyingObject::notValid);
+            heroBullets.removeIf(FlyingObject::notValid);
+            mobEnemies.removeIf(FlyingObject::notValid);
         }
-        for (Bullet bullet : heroBullets) {
-            bullet.forward();
-        }
-        for (Bullet bullet : enemyBullets) {
-            bullet.forward();
-        }
-        hero.forward();
+        return view();
+    }
+
+    /**
+     * 复制当前英雄、普通敌机和两类子弹。
+     * 失效对象若还留在列表里会带着无效标记出现；{@link #step()} 会先把已经失效的敌机和子弹移除。
+     */
+    public WorldView view() {
+        List<EntityView> mobViews = new ArrayList<>();
         for (MobEnemy enemy : mobEnemies) {
-            enemy.forward();
+            mobViews.add(EntityView.of(enemy));
         }
-        enemyBullets.removeIf(FlyingObject::notValid);
-        heroBullets.removeIf(FlyingObject::notValid);
-        mobEnemies.removeIf(FlyingObject::notValid);
+        List<EntityView> heroBulletViews = new ArrayList<>();
+        for (Bullet bullet : heroBullets) {
+            heroBulletViews.add(EntityView.of(bullet));
+        }
+        List<EntityView> enemyBulletViews = new ArrayList<>();
+        for (Bullet bullet : enemyBullets) {
+            enemyBulletViews.add(EntityView.of(bullet));
+        }
+        return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews);
     }
 
     private static boolean acceptsPointer(double x, double y) {
@@ -136,19 +158,4 @@ public final class CoreWorld {
                 && y <= LogicField.HEIGHT;
     }
 
-    HeroAircraft heroForTest() {
-        return hero;
-    }
-
-    List<MobEnemy> mobEnemiesForTest() {
-        return mobEnemies;
-    }
-
-    List<Bullet> heroBulletsForTest() {
-        return heroBullets;
-    }
-
-    List<Bullet> enemyBulletsForTest() {
-        return enemyBullets;
-    }
 }

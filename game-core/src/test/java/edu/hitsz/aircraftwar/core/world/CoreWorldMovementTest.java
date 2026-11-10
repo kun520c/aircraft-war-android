@@ -1,9 +1,6 @@
 package edu.hitsz.aircraftwar.core.world;
 
-import edu.hitsz.aircraftwar.core.entity.Bullet;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
-import edu.hitsz.aircraftwar.core.entity.FlyingObject;
-import edu.hitsz.aircraftwar.core.entity.MobEnemy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -31,8 +28,8 @@ class CoreWorldMovementTest {
     void finitePointsInsideTheClosedFieldMoveAndTruncate(double x, double y, int expectedX, int expectedY) {
         CoreWorld world = new CoreWorld();
         world.moveHero(x, y);
-        assertEquals(expectedX, world.heroForTest().getLocationX());
-        assertEquals(expectedY, world.heroForTest().getLocationY());
+        assertEquals(expectedX, world.view().getHero().getLocationX());
+        assertEquals(expectedY, world.view().getHero().getLocationY());
     }
 
     @ParameterizedTest
@@ -54,8 +51,8 @@ class CoreWorldMovementTest {
     void outOfRangePointsAreIgnoredWithoutClamping(double x, double y) {
         CoreWorld world = movedTo(30.2, 40.8);
         world.moveHero(x, y);
-        assertEquals(30, world.heroForTest().getLocationX());
-        assertEquals(40, world.heroForTest().getLocationY());
+        assertEquals(30, world.view().getHero().getLocationX());
+        assertEquals(40, world.view().getHero().getLocationY());
     }
 
     @ParameterizedTest
@@ -74,8 +71,8 @@ class CoreWorldMovementTest {
     void nonFinitePointsAreIgnored(double x, double y) {
         CoreWorld world = movedTo(30.2, 40.8);
         world.moveHero(x, y);
-        assertEquals(30, world.heroForTest().getLocationX());
-        assertEquals(40, world.heroForTest().getLocationY());
+        assertEquals(30, world.view().getHero().getLocationX());
+        assertEquals(40, world.view().getHero().getLocationY());
     }
 
     @Test
@@ -83,8 +80,8 @@ class CoreWorldMovementTest {
         CoreWorld world = new CoreWorld();
         world.moveHero(Double.NaN, Double.POSITIVE_INFINITY);
         world.moveHero(-1, 768);
-        assertEquals(256, world.heroForTest().getLocationX());
-        assertEquals(685, world.heroForTest().getLocationY());
+        assertEquals(256, world.view().getHero().getLocationX());
+        assertEquals(685, world.view().getHero().getLocationY());
     }
 
     @Test
@@ -94,27 +91,19 @@ class CoreWorldMovementTest {
         world.addHeroBullet(200, 200, -3, -5);
         world.addEnemyBullet(150, 160, 2, 6);
 
-        world.step();
+        WorldView once = world.step();
 
-        assertEquals(40, world.heroForTest().getLocationX());
-        assertEquals(50, world.heroForTest().getLocationY());
-        MobEnemy mob = world.mobEnemiesForTest().get(0);
-        assertEquals(104, mob.getLocationX());
-        assertEquals(102, mob.getLocationY());
-        Bullet heroBullet = world.heroBulletsForTest().get(0);
-        assertEquals(197, heroBullet.getLocationX());
-        assertEquals(195, heroBullet.getLocationY());
-        Bullet enemyBullet = world.enemyBulletsForTest().get(0);
-        assertEquals(152, enemyBullet.getLocationX());
-        assertEquals(166, enemyBullet.getLocationY());
+        assertEquals(40, once.getHero().getLocationX());
+        assertEquals(50, once.getHero().getLocationY());
+        assertPosition(once.getMobEnemies().get(0), 104, 102);
+        assertPosition(once.getHeroBullets().get(0), 197, 195);
+        assertPosition(once.getEnemyBullets().get(0), 152, 166);
 
-        world.step();
-        assertEquals(108, mob.getLocationX());
-        assertEquals(104, mob.getLocationY());
-        assertEquals(194, heroBullet.getLocationX());
-        assertEquals(190, heroBullet.getLocationY());
-        assertEquals(154, enemyBullet.getLocationX());
-        assertEquals(172, enemyBullet.getLocationY());
+        WorldView twice = world.step();
+        assertPosition(once.getMobEnemies().get(0), 104, 102);
+        assertPosition(twice.getMobEnemies().get(0), 108, 104);
+        assertPosition(twice.getHeroBullets().get(0), 194, 190);
+        assertPosition(twice.getEnemyBullets().get(0), 154, 172);
     }
 
     @Test
@@ -123,15 +112,15 @@ class CoreWorldMovementTest {
         world.addHeroBullet(200, 1, 0, -1);
         world.addEnemyBullet(200, 100, 0, 5);
 
-        world.step();
+        WorldView after = world.step();
 
-        assertTrue(world.heroBulletsForTest().isEmpty());
-        assertEquals(1, world.enemyBulletsForTest().size());
-        Bullet enemyBullet = world.enemyBulletsForTest().get(0);
+        assertTrue(after.getHeroBullets().isEmpty());
+        assertEquals(1, after.getEnemyBullets().size());
+        EntityView enemyBullet = after.getEnemyBullets().get(0);
         assertEquals(200, enemyBullet.getLocationX());
         assertEquals(105, enemyBullet.getLocationY());
         assertEquals(EntityKind.ENEMY_BULLET, enemyBullet.getKind());
-        assertFalse(enemyBullet.notValid());
+        assertTrue(enemyBullet.isValid());
     }
 
     @Test
@@ -144,29 +133,28 @@ class CoreWorldMovementTest {
 
         world.setPaused(true);
         world.moveHero(10, 20);
-        world.step();
+        WorldView paused = world.step();
 
         assertTrue(world.isPaused());
-        assertEquals(40, world.heroForTest().getLocationX());
-        assertEquals(70, world.heroForTest().getLocationY());
-        assertEquals(766, world.mobEnemiesForTest().get(0).getLocationY());
-        assertFalse(world.mobEnemiesForTest().get(0).notValid());
-        assertEquals(1, world.heroBulletsForTest().get(0).getLocationY());
-        assertFalse(world.heroBulletsForTest().get(0).notValid());
-        assertEquals(8, world.enemyBulletsForTest().get(0).getLocationX());
+        assertEquals(40, paused.getHero().getLocationX());
+        assertEquals(70, paused.getHero().getLocationY());
+        assertPosition(paused.getMobEnemies().get(0), 200, 766);
+        assertPosition(paused.getHeroBullets().get(0), 200, 1);
+        assertEquals(8, paused.getEnemyBullets().get(0).getLocationX());
 
         world.setPaused(false);
         world.moveHero(15.2, 16.8);
-        world.step();
+        WorldView resumed = world.step();
 
         assertFalse(world.isPaused());
-        assertEquals(15, world.heroForTest().getLocationX());
-        assertEquals(16, world.heroForTest().getLocationY());
-        assertEquals(767, world.mobEnemiesForTest().get(0).getLocationY());
-        assertFalse(world.mobEnemiesForTest().get(0).notValid());
-        assertTrue(world.heroBulletsForTest().isEmpty());
-        assertEquals(7, world.enemyBulletsForTest().get(0).getLocationX());
-        assertFalse(world.enemyBulletsForTest().get(0).notValid());
+        assertEquals(15, resumed.getHero().getLocationX());
+        assertEquals(16, resumed.getHero().getLocationY());
+        assertPosition(resumed.getMobEnemies().get(0), 200, 767);
+        assertTrue(resumed.getHeroBullets().isEmpty());
+        assertEquals(7, resumed.getEnemyBullets().get(0).getLocationX());
+        assertTrue(resumed.getEnemyBullets().get(0).isValid());
+        assertPosition(paused.getMobEnemies().get(0), 200, 766);
+        assertPosition(paused.getHeroBullets().get(0), 200, 1);
     }
 
     @Test
@@ -179,22 +167,24 @@ class CoreWorldMovementTest {
         world.addEnemyBullet(200, 766, 0, 1);
         world.addEnemyBullet(200, 769, 0, -1);
 
-        world.step();
+        WorldView inside = world.step();
 
-        assertPosition(world.mobEnemiesForTest().get(0), 200, 767);
-        assertPosition(bulletNear(world.heroBulletsForTest(), 100), 1, 100);
-        assertPosition(bulletNear(world.heroBulletsForTest(), 2), 200, 1);
-        assertPosition(bulletNear(world.enemyBulletsForTest(), 100), 511, 100);
-        assertPosition(bulletNear(world.enemyBulletsForTest(), 766), 200, 767);
-        assertPosition(bulletNear(world.enemyBulletsForTest(), 769), 200, 768);
+        assertPosition(inside.getMobEnemies().get(0), 200, 767);
+        assertPosition(bulletNear(inside.getHeroBullets(), 100), 1, 100);
+        assertPosition(bulletNear(inside.getHeroBullets(), 2), 200, 1);
+        assertPosition(bulletNear(inside.getEnemyBullets(), 100), 511, 100);
+        assertPosition(bulletNear(inside.getEnemyBullets(), 766), 200, 767);
+        assertPosition(bulletNear(inside.getEnemyBullets(), 769), 200, 768);
 
-        world.step();
+        WorldView outside = world.step();
 
-        assertTrue(world.mobEnemiesForTest().isEmpty());
-        assertTrue(world.heroBulletsForTest().isEmpty());
-        assertEquals(1, world.enemyBulletsForTest().size());
-        assertPosition(world.enemyBulletsForTest().get(0), 200, 767);
-        assertFalse(world.enemyBulletsForTest().get(0).notValid());
+        assertTrue(outside.getMobEnemies().isEmpty());
+        assertTrue(outside.getHeroBullets().isEmpty());
+        assertEquals(1, outside.getEnemyBullets().size());
+        assertPosition(outside.getEnemyBullets().get(0), 200, 767);
+        assertEquals(1, inside.getMobEnemies().size());
+        assertEquals(2, inside.getHeroBullets().size());
+        assertEquals(3, inside.getEnemyBullets().size());
     }
 
     @Test
@@ -205,13 +195,12 @@ class CoreWorldMovementTest {
         world.addHeroBullet(30, 400, 0, -2);
         world.addHeroBullet(200, 1, 0, -1);
 
-        world.step();
+        WorldView after = world.step();
 
-        assertEquals(1, world.mobEnemiesForTest().size());
-        assertPosition(world.mobEnemiesForTest().get(0), 13, 100);
-        assertEquals(1, world.heroBulletsForTest().size());
-        assertPosition(world.heroBulletsForTest().get(0), 30, 398);
-        assertFalse(world.heroBulletsForTest().get(0).notValid());
+        assertEquals(1, after.getMobEnemies().size());
+        assertPosition(after.getMobEnemies().get(0), 13, 100);
+        assertEquals(1, after.getHeroBullets().size());
+        assertPosition(after.getHeroBullets().get(0), 30, 398);
     }
 
     @Test
@@ -224,27 +213,29 @@ class CoreWorldMovementTest {
         second.addEnemyBullet(80, 90, 1, -1);
         first.moveHero(11.4, 22.6);
 
-        first.step();
+        WorldView moved = first.step();
+        WorldView other = second.view();
 
-        assertEquals(11, first.heroForTest().getLocationX());
-        assertEquals(22, first.heroForTest().getLocationY());
-        assertPosition(first.mobEnemiesForTest().get(0), 105, 101);
-        assertPosition(first.heroBulletsForTest().get(0), 81, 89);
-        assertEquals(256, second.heroForTest().getLocationX());
-        assertEquals(685, second.heroForTest().getLocationY());
-        assertPosition(second.mobEnemiesForTest().get(0), 100, 100);
-        assertPosition(second.enemyBulletsForTest().get(0), 80, 90);
-        assertTrue(second.heroBulletsForTest().isEmpty());
+        assertEquals(11, moved.getHero().getLocationX());
+        assertEquals(22, moved.getHero().getLocationY());
+        assertPosition(moved.getMobEnemies().get(0), 105, 101);
+        assertPosition(moved.getHeroBullets().get(0), 81, 89);
+        assertEquals(256, other.getHero().getLocationX());
+        assertEquals(685, other.getHero().getLocationY());
+        assertPosition(other.getMobEnemies().get(0), 100, 100);
+        assertPosition(other.getEnemyBullets().get(0), 80, 90);
+        assertTrue(other.getHeroBullets().isEmpty());
     }
 
     @Test
     void heroAtTheFieldEdgeSurvivesAStep() {
         CoreWorld world = new CoreWorld();
         world.moveHero(0, 768);
-        world.step();
-        assertEquals(0, world.heroForTest().getLocationX());
-        assertEquals(768, world.heroForTest().getLocationY());
-        assertFalse(world.heroForTest().notValid());
+        WorldView after = world.step();
+        assertEquals(0, after.getHero().getLocationX());
+        assertEquals(768, after.getHero().getLocationY());
+        assertTrue(after.getHero().isValid());
+        assertEquals(EntityKind.HERO_AIRCRAFT, after.getHero().getKind());
     }
 
     @Test
@@ -265,8 +256,8 @@ class CoreWorldMovementTest {
         return world;
     }
 
-    private static Bullet bulletNear(List<Bullet> bullets, int originalY) {
-        for (Bullet bullet : bullets) {
+    private static EntityView bulletNear(List<EntityView> bullets, int originalY) {
+        for (EntityView bullet : bullets) {
             int y = bullet.getLocationY();
             if (y == originalY || y == originalY - 1 || y == originalY + 1) {
                 return bullet;
@@ -275,9 +266,9 @@ class CoreWorldMovementTest {
         throw new AssertionError("missing bullet near y=" + originalY);
     }
 
-    private static void assertPosition(FlyingObject entity, int x, int y) {
+    private static void assertPosition(EntityView entity, int x, int y) {
         assertEquals(x, entity.getLocationX());
         assertEquals(y, entity.getLocationY());
-        assertFalse(entity.notValid());
+        assertTrue(entity.isValid());
     }
 }
