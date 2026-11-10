@@ -12,18 +12,29 @@ import java.util.List;
  * {@code Collections.unmodifiableList} 包装。这里不用 {@code List.copyOf}：
  * 核心按 Java 11 编译，但项目选择的 Android API 26 上不一定有这个方法。
  * 列表元素是 {@link EntityView}，不是仍在模拟中的实体。
+ * {@code gameOver} 是当时的对局结束标记，之后英雄死亡不会改掉已经返回的视图。
  */
 public final class WorldView {
     private final EntityView hero;
     private final List<EntityView> mobEnemies;
     private final List<EntityView> heroBullets;
     private final List<EntityView> enemyBullets;
+    private final boolean gameOver;
 
     public WorldView(
             EntityView hero,
             List<EntityView> mobEnemies,
             List<EntityView> heroBullets,
             List<EntityView> enemyBullets) {
+        this(hero, mobEnemies, heroBullets, enemyBullets, false);
+    }
+
+    public WorldView(
+            EntityView hero,
+            List<EntityView> mobEnemies,
+            List<EntityView> heroBullets,
+            List<EntityView> enemyBullets,
+            boolean gameOver) {
         if (hero == null) {
             throw new IllegalArgumentException("hero");
         }
@@ -31,6 +42,7 @@ public final class WorldView {
         this.mobEnemies = copy(mobEnemies);
         this.heroBullets = copy(heroBullets);
         this.enemyBullets = copy(enemyBullets);
+        this.gameOver = gameOver;
     }
 
     private static List<EntityView> copy(List<EntityView> views) {
@@ -54,5 +66,9 @@ public final class WorldView {
 
     public List<EntityView> getEnemyBullets() {
         return enemyBullets;
+    }
+
+    public boolean isGameOver() {
+        return gameOver;
     }
 }

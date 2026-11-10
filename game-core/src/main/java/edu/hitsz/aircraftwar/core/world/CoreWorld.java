@@ -21,8 +21,8 @@ import java.util.List;
  * <p>敌机和子弹只在本对象内部创建。调用方传入的是坐标和速度，不是已经存在的可变实体，
  * 因此不能把同一个对象放进两个世界。这些入口只接受已经确定的实体，不负责随机刷怪。
  *
- * <p>{@link #step()} 只推进现在能够迁移的移动和清理，不是完整的 {@code Game.step()}。
- * 没有输入队列、射击、碰撞、道具、Boss、难度参数或结算，也不启动线程和计时器。
+ * <p>{@link #step()} 推进移动、基础碰撞、清理和对局结束，不是完整的 {@code Game.step()}。
+ * 没有输入队列、射击、道具、Boss、难度参数、计分或经验，也不启动线程和计时器。
  * 读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，不是内部实体。
  */
 public final class CoreWorld {
@@ -31,6 +31,7 @@ public final class CoreWorld {
     private final List<Bullet> heroBullets = new ArrayList<>();
     private final List<Bullet> enemyBullets = new ArrayList<>();
     private boolean paused;
+    private boolean gameOver;
 
     /**
      * 创建本局英雄。出生中心沿用 {@code HeroAircraft.resetForGame}：
@@ -46,19 +47,51 @@ public final class CoreWorld {
     /**
      * 在本世界内创建一架普通敌机。
      * 四个整数是初始中心和每步速度，方法自己 {@code new MobEnemy}，不接收外部对象。
+     * 血量使用敌机四参数构造的兼容初值，不代表某一档难度。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY) {
         mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY));
     }
 
-    /** 在本世界内创建一发英雄弹。尺寸来自 {@link EntityKind#HERO_BULLET}。 */
-    public void addHeroBullet(int locationX, int locationY, int speedX, int speedY) {
-        heroBullets.add(new Bullet(EntityKind.HERO_BULLET, locationX, locationY, speedX, speedY));
+    /**
+     * 创建一架带明确初始生命的普通敌机。
+     * 当前生命和最大生命都等于这个正数，不套用简单、普通、困难的血量公式。
+     * 0 或负数在对象进入列表前被拒绝。
+     */
+    public void addMobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
+        mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY, hp));
     }
 
-    /** 在本世界内创建一发敌弹。尺寸来自 {@link EntityKind#ENEMY_BULLET}。 */
+    /** 在本世界内创建一发威力为 0 的英雄弹。尺寸来自 {@link EntityKind#HERO_BULLET}。 */
+    public void addHeroBullet(int locationX, int locationY, int speedX, int speedY) {
+        addHeroBullet(locationX, locationY, speedX, speedY, 0);
+    }
+
+    /** 创建一发保存实际威力的英雄弹。威力为 0 或正数；负数不会进入列表。 */
+    public void addHeroBullet(int locationX, int locationY, int speedX, int speedY, int power) {
+        heroBullets.add(new Bullet(EntityKind.HERO_BULLET, locationX, locationY, speedX, speedY, power));
+    }
+
+    /** 在本世界内创建一发威力为 0 的敌弹。尺寸来自 {@link EntityKind#ENEMY_BULLET}。 */
     public void addEnemyBullet(int locationX, int locationY, int speedX, int speedY) {
-        enemyBullets.add(new Bullet(EntityKind.ENEMY_BULLET, locationX, locationY, speedX, speedY));
+        addEnemyBullet(locationX, locationY, speedX, speedY, 0);
+    }
+
+    /** 创建一发保存实际威力的敌弹。威力为 0 或正数；负数不会进入列表。 */
+    public void addEnemyBullet(int locationX, int locationY, int speedX, int speedY, int power) {
+        enemyBullets.add(new Bullet(EntityKind.ENEMY_BULLET, locationX, locationY, speedX, speedY, power));
+    }
+
+    /**
+     * 在战斗前配置本局英雄的初始生命。当前生命和最大生命都写成这个正数。
+     *
+     * <p>世界构造时英雄走两参数构造，那个数值只是旧静态对象在重置前的初值。
+     * 难度钩子尚未迁移，所以本局血量由调用方传入。
+     * 这里只做开局配置：不补血，不重开一局，也不清除失效标记，因此不是回血或复活。
+     * 非法数值抛出 {@link IllegalArgumentException}，英雄保持调用前的生命和有效状态。
+     */
+    public void setHeroHitPoints(int hp) {
+        hero.setHitPoints(hp);
     }
 
     /**
@@ -83,7 +116,7 @@ public final class CoreWorld {
      *
      * <p>对应 {@code Game.setPaused} 中保存 {@code paused} 标志的部分。旧方法还会停止
      * Swing {@code Timer}、音效和火力倒计时；那些属于桌面调度，不放进核心。
-     * 暂停后 {@link #step()} 不移动也不清理，{@link #moveHero} 也不改坐标。
+     * 暂停后 {@link #step()} 不移动、不碰撞也不清理，{@link #moveHero} 也不改坐标。
      * 恢复后下一次 {@code step()} 才继续推进。
      */
     public void setPaused(boolean paused) {
@@ -94,24 +127,32 @@ public final class CoreWorld {
         return paused;
     }
 
+    /** 英雄生命已经不大于 0 的那一步结束之后为 true。英雄对象仍留在世界里。 */
+    public boolean isGameOver() {
+        return gameOver;
+    }
+
     /**
-     * 让已有实体按旧顺序走一步，并清掉这一步里失效的普通敌机和子弹。
+     * 按旧顺序推进已经迁移的阶段，并在结束时复制视图。
      *
-     * <p>对应 {@code Game.bulletsMoveAction}、{@code Game.aircraftsMoveAction} 和
-     * {@code Game.postProcessAction} 中现在已经有实体可以承接的部分，顺序是：
-     * 英雄弹、敌弹、英雄、普通敌机，然后移除失效对象。
-     * 调用一次只调用每个实体自己的 {@code forward} 一次，不在内部循环补步。
-     * 暂停时跳过移动和清理，坐标、有效状态和列表成员都保持调用前的值。
+     * <p>顺序对应 {@code Game.bulletsMoveAction}、{@code aircraftsMoveAction}、
+     * {@code crashCheckAction}、{@code postProcessAction} 和 {@code checkResultAction}
+     * 中现在有实体可以承接的部分：英雄弹、敌弹、英雄、普通敌机，然后敌弹命中、英雄弹命中、
+     * 机身碰撞，再移除失效子弹和普通敌机，最后在英雄生命不大于 0 时标记对局结束。
+     * 调用一次只让每个实体 {@code forward} 一次，不在内部循环补步。
+     * 暂停或已经结束时不移动、不碰撞、不清理，坐标和生命都保持调用前的值。
      *
-     * <p>这不是完整 {@code Game.step()}。旧 {@code step} 还要增加计数、生成、射击、碰撞、
-     * 道具和结算；那些阶段这里没有空方法占位。
-     * 旧 {@code HeroAircraft.forward} 只处理冲刺、无敌和冷却，不走基类位移。
-     * 新英雄尚未覆盖 {@code forward}，当前速度为 0，因此这一次调用不改变 {@link #moveHero}
-     * 写下的中心，也不实现冲刺。英雄对象本身不会因为出界被移除。
-     * 移动和清理完成后再复制视图；暂停时不移动，返回的视图与调用前一致。
+     * <p>敌弹先于英雄弹和机身。一发敌弹打死英雄后，本步不再结算后面两种碰撞，
+     * 但清理和结束判断仍然执行。英雄弹按列表顺序，每发只伤害第一架仍有效且重叠的普通敌机。
+     * 命中使用移动之后的中心，并调用已经验收的 {@code FlyingObject.crash}。
+     * 当前没有冲刺和无敌，机身碰撞只走旧代码里英雄没有无敌时的那一支：敌机失效，
+     * 英雄受到 {@code Integer.MAX_VALUE} 伤害。这里不增加恒为 false 的无敌判断。
+     * 射击、生成、道具、Boss、计分和经验不在这一步里，也没有这些阶段的空方法。
+     * 新英雄尚未覆盖 {@code forward}，速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
+     * 英雄对象不会因为出界或死亡被移出世界。
      */
     public WorldView step() {
-        if (!paused) {
+        if (!paused && !gameOver) {
             for (Bullet bullet : heroBullets) {
                 bullet.forward();
             }
@@ -122,11 +163,72 @@ public final class CoreWorld {
             for (MobEnemy enemy : mobEnemies) {
                 enemy.forward();
             }
+            if (!resolveEnemyBulletHits()) {
+                resolveHeroBulletHits();
+                resolveAircraftCollisions();
+            }
             enemyBullets.removeIf(FlyingObject::notValid);
             heroBullets.removeIf(FlyingObject::notValid);
             mobEnemies.removeIf(FlyingObject::notValid);
+            if (hero.getHp() <= 0) {
+                gameOver = true;
+            }
         }
         return view();
+    }
+
+    /**
+     * 对应 {@code Game.resolveEnemyBulletHits}。
+     * 已失效的敌弹跳过。命中后按威力扣血并让该弹失效；英雄死亡则不再看后续敌弹。
+     */
+    private boolean resolveEnemyBulletHits() {
+        for (Bullet bullet : enemyBullets) {
+            if (bullet.notValid() || !hero.crash(bullet)) {
+                continue;
+            }
+            hero.decreaseHp(bullet.getPower());
+            bullet.vanish();
+            if (hero.notValid()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 对应 {@code Game.resolveHeroBulletHits} 里普通敌机的那一层。
+     * 一发有效英雄弹只结算列表中第一架仍有效且重叠的敌机，然后自己失效。
+     */
+    private void resolveHeroBulletHits() {
+        for (Bullet bullet : heroBullets) {
+            if (bullet.notValid()) {
+                continue;
+            }
+            for (MobEnemy enemy : mobEnemies) {
+                if (enemy.notValid() || !enemy.crash(bullet)) {
+                    continue;
+                }
+                enemy.decreaseHp(bullet.getPower());
+                bullet.vanish();
+                break;
+            }
+        }
+    }
+
+    /**
+     * 对应 {@code Game.resolveAircraftCollisions} 在没有 Boss、冲刺和无敌时的结果。
+     * 第一架重叠的有效普通敌机失效，英雄受到致命伤害，本步机身判断到此结束。
+     */
+    private boolean resolveAircraftCollisions() {
+        for (MobEnemy enemy : mobEnemies) {
+            if (enemy.notValid() || !hero.crash(enemy)) {
+                continue;
+            }
+            enemy.vanish();
+            hero.decreaseHp(Integer.MAX_VALUE);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -146,7 +248,7 @@ public final class CoreWorld {
         for (Bullet bullet : enemyBullets) {
             enemyBulletViews.add(EntityView.of(bullet));
         }
-        return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews);
+        return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews, gameOver);
     }
 
     private static boolean acceptsPointer(double x, double y) {

@@ -18,6 +18,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -62,7 +63,9 @@ class CoreWorldViewTest {
     void oldViewDoesNotFollowLaterMovementOrStatusChanges() throws Exception {
         CoreWorld world = new CoreWorld();
         world.moveHero(30.2, 40.8);
-        world.addMobEnemy(100, 100, 5, 4);
+        // 英雄随后停在 (80, 90)。原来的敌机第一步就会落到 (105, 104)，机身和英雄重叠。
+        // 速度仍是 (5, 4)，只改初始中心，冻结和减速的步数判断不变。
+        world.addMobEnemy(300, 500, 5, 4);
         world.addHeroBullet(10, 20, 1, 1);
         world.addEnemyBullet(15, 25, 2, 2);
         HeroAircraft hero = (HeroAircraft) field("hero").get(world);
@@ -81,8 +84,8 @@ class CoreWorldViewTest {
         assertTrue(before.getHero().isFrozen());
         assertTrue(before.getHero().isSlowed());
         assertTrue(before.getHero().isValid());
-        assertEquals(100, before.getMobEnemies().get(0).getLocationX());
-        assertEquals(100, before.getMobEnemies().get(0).getLocationY());
+        assertEquals(300, before.getMobEnemies().get(0).getLocationX());
+        assertEquals(500, before.getMobEnemies().get(0).getLocationY());
         assertEquals(10, before.getHeroBullets().get(0).getLocationX());
         assertEquals(20, before.getHeroBullets().get(0).getLocationY());
         assertEquals(15, before.getEnemyBullets().get(0).getLocationX());
@@ -97,9 +100,9 @@ class CoreWorldViewTest {
         assertFalse(moving.getHero().isFrozen());
         assertTrue(moving.getHero().isSlowed());
         assertFalse(slowed.getHero().isSlowed());
-        assertEquals(120, slowed.getMobEnemies().get(0).getLocationX());
-        assertEquals(116, slowed.getMobEnemies().get(0).getLocationY());
-        assertPositionUnchanged(before.getMobEnemies().get(0), 100, 100);
+        assertEquals(320, slowed.getMobEnemies().get(0).getLocationX());
+        assertEquals(516, slowed.getMobEnemies().get(0).getLocationY());
+        assertPositionUnchanged(before.getMobEnemies().get(0), 300, 500);
     }
 
     @Test
@@ -114,8 +117,108 @@ class CoreWorldViewTest {
         assertEquals(1, view.getMobEnemies().size());
         assertEquals(EntityKind.MOB_ENEMY, view.getMobEnemies().get(0).getKind());
         assertEquals(1, view.getMobEnemies().get(0).getLocationX());
+        assertNull(view.getMobEnemies().get(0).getHp());
+        assertNull(view.getMobEnemies().get(0).getMaxHp());
+        assertNull(view.getMobEnemies().get(0).getPower());
         assertTrue(view.getHeroBullets().isEmpty());
+        assertFalse(view.isGameOver());
         assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().add(hero));
+    }
+
+    @Test
+    void viewCopiesAircraftHitPointsAndBulletPower() {
+        CoreWorld world = new CoreWorld();
+        world.setHeroHitPoints(120);
+        world.addMobEnemy(30, 40, 0, 0, 45);
+        world.addHeroBullet(50, 60, 0, -1, 15);
+        world.addEnemyBullet(70, 80, 0, 1, 6);
+        WorldView view = world.view();
+
+        assertEquals(120, view.getHero().getHp());
+        assertEquals(120, view.getHero().getMaxHp());
+        assertNull(view.getHero().getPower());
+        assertTrue(view.getHero().isValid());
+        assertEquals(45, view.getMobEnemies().get(0).getHp());
+        assertEquals(45, view.getMobEnemies().get(0).getMaxHp());
+        assertNull(view.getMobEnemies().get(0).getPower());
+        assertNull(view.getHeroBullets().get(0).getHp());
+        assertNull(view.getHeroBullets().get(0).getMaxHp());
+        assertEquals(15, view.getHeroBullets().get(0).getPower());
+        assertNull(view.getEnemyBullets().get(0).getHp());
+        assertEquals(6, view.getEnemyBullets().get(0).getPower());
+        assertFalse(view.isGameOver());
+        assertTrue(view.getHero().getHp() > 0);
+    }
+
+    @Test
+    void oldViewKeepsHitPointsAfterLaterDamageAndRemoval() {
+        CoreWorld world = new CoreWorld();
+        world.setHeroHitPoints(100);
+        world.moveHero(256, 400);
+        world.addEnemyBullet(256, 371, 0, 1, 30);
+        world.addMobEnemy(200, 200, 0, 0, 20);
+        world.addHeroBullet(200, 175, 0, 1, 20);
+        WorldView before = world.view();
+
+        WorldView after = world.step();
+
+        assertEquals(100, before.getHero().getHp());
+        assertEquals(100, before.getHero().getMaxHp());
+        assertTrue(before.getHero().isValid());
+        assertNull(before.getHero().getPower());
+        assertFalse(before.isGameOver());
+        assertEquals(1, before.getEnemyBullets().size());
+        assertEquals(30, before.getEnemyBullets().get(0).getPower());
+        assertEquals(371, before.getEnemyBullets().get(0).getLocationY());
+        assertEquals(20, before.getMobEnemies().get(0).getHp());
+        assertTrue(before.getMobEnemies().get(0).isValid());
+        assertEquals(200, before.getMobEnemies().get(0).getLocationY());
+        assertEquals(20, before.getHeroBullets().get(0).getPower());
+        assertEquals(175, before.getHeroBullets().get(0).getLocationY());
+
+        assertEquals(70, after.getHero().getHp());
+        assertEquals(100, after.getHero().getMaxHp());
+        assertTrue(after.getHero().isValid());
+        assertTrue(after.getEnemyBullets().isEmpty());
+        assertTrue(after.getMobEnemies().isEmpty());
+        assertTrue(after.getHeroBullets().isEmpty());
+        assertFalse(after.isGameOver());
+        assertEquals(100, before.getHero().getHp());
+        assertEquals(1, before.getMobEnemies().size());
+    }
+
+    @Test
+    void oldViewStaysOpenAfterTheHeroDies() {
+        CoreWorld world = new CoreWorld();
+        world.setHeroHitPoints(500);
+        world.moveHero(256, 400);
+        world.addMobEnemy(256, 367, 0, 1, 70);
+        WorldView before = world.view();
+
+        WorldView after = world.step();
+        WorldView stopped = world.step();
+
+        assertEquals(500, before.getHero().getHp());
+        assertEquals(500, before.getHero().getMaxHp());
+        assertTrue(before.getHero().isValid());
+        assertFalse(before.isGameOver());
+        assertEquals(367, before.getMobEnemies().get(0).getLocationY());
+        assertEquals(70, before.getMobEnemies().get(0).getHp());
+
+        assertEquals(0, after.getHero().getHp());
+        assertEquals(500, after.getHero().getMaxHp());
+        assertFalse(after.getHero().isValid());
+        assertEquals(256, after.getHero().getLocationX());
+        assertEquals(400, after.getHero().getLocationY());
+        assertTrue(after.getMobEnemies().isEmpty());
+        assertTrue(after.isGameOver());
+        assertTrue(stopped.isGameOver());
+        assertEquals(0, stopped.getHero().getHp());
+        assertEquals(400, stopped.getHero().getLocationY());
+        assertFalse(before.isGameOver());
+        assertEquals(500, before.getHero().getHp());
+        assertEquals(1, before.getMobEnemies().size());
+        assertTrue(before.getMobEnemies().get(0).isValid());
     }
 
     @Test
