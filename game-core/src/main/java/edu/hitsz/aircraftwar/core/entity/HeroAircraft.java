@@ -16,8 +16,6 @@ import edu.hitsz.aircraftwar.core.strategy.StraightShootStrategy;
  * 策略实际收到的威力、方向、纵向速度和中心与旧覆盖方法相同。
  */
 public final class HeroAircraft extends AbstractAircraft {
-    /** 旧 {@code INITIAL_BULLET_POWER}。升级加威力还没有迁入。 */
-    private static final int INITIAL_BULLET_POWER = 30;
     /**
      * 沿用旧静态对象在 {@code resetForGame} 之前的构造参数 1000。
      *
@@ -32,7 +30,7 @@ public final class HeroAircraft extends AbstractAircraft {
     /** 当前生命和最大生命都等于调用方给出的正数初始值。射击威力和方向不随这个血量改变。 */
     public HeroAircraft(int locationX, int locationY, int hp) {
         super(EntityKind.HERO_AIRCRAFT, locationX, locationY, 0, 0, hp);
-        this.power = INITIAL_BULLET_POWER;
+        this.power = 30;
         this.direction = -1;
         setShootStrategy(new StraightShootStrategy(true));
     }

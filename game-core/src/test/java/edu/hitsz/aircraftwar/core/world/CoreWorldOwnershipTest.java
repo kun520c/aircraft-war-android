@@ -130,9 +130,11 @@ class CoreWorldOwnershipTest {
             }
         }
         // 第五个 int 是明确的生命或威力，仍然不是调用方持有的实体。四参数入口保留。
+        // 工厂入口是中心和生命三个 int，速度由工厂决定，同样不接收外部实体。
         assertEquals(Set.of(4, 5), addParameters.get("addMobEnemy"));
         assertEquals(Set.of(4, 5), addParameters.get("addHeroBullet"));
         assertEquals(Set.of(4, 5), addParameters.get("addEnemyBullet"));
-        assertEquals(3, addParameters.size());
+        assertEquals(Set.of(3), addParameters.get("addMobEnemyFromFactory"));
+        assertEquals(4, addParameters.size());
     }
 }
