@@ -30,6 +30,8 @@ curl --fail http://127.0.0.1:8080/actuator/health
 
 健康检查应返回 `{"status":"UP"}`。测试报告在对应模块的 `build/reports/tests/test/index.html`。Android APK 在 `android-app/app/build/outputs/apk/debug/`，也可从 Android Studio 选择设备后运行 `app` 配置。启动页显示共享核心的难度数量。
 
+用 `./gradlew dependencyInsight --dependency game-core --configuration runtimeClasspath`（服务端）或 `./gradlew :app:dependencyInsight --dependency game-core --configuration debugRuntimeClasspath`（Android）检查共享核心是否解析到本地 `project :game-core`。Android 仍需安装 SDK 后才能构建 APK 和启动应用。
+
 Windows PowerShell 在各模块目录运行 `.\gradlew.bat clean build`、`.\gradlew.bat bootRun` 或 `.\gradlew.bat :app:assembleDebug`。健康检查使用 `curl.exe --fail http://127.0.0.1:8080/actuator/health`。
 
 ### 桌面回归测试
@@ -60,7 +62,7 @@ git switch -c feature/server-room-lifecycle
 git push -u origin HEAD
 ```
 
-Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 base 的 PR，填写任务编号、变更范围和实际测试结果；由另一位组员审核后合并。合并后回到 `main` 执行 `git pull --ff-only origin main`，再开始下一项任务。长分支可在当前任务分支执行 `git fetch origin` 和 `git merge origin/main` 同步。
+Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 base 的 PR，填写任务编号、变更范围和实际测试结果，由另一位组员审核后合并。两位成员分别验证仓库访问权限。暂时无法访问私有仓库时，可在双方认可的私密渠道交接 Git bundle，保留各自提交与分支。合并后回到 `main` 执行 `git pull --ff-only origin main`，再开始下一项任务。长分支可在当前任务分支执行 `git fetch origin` 和 `git merge origin/main` 同步。
 
 当移动、碰撞、难度、输入或快照需要两端共用时，在 `game-core/` 修改并在 PR 中标明影响。公共接口及协议需双方审核，关联文档、测试和 JSON 样例一同提交。涉及本地 UI 或传输、持久化的改动留在各自模块。
 
@@ -77,11 +79,11 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-B02、B03 实现后，在本地通过两次 `POST /api/v1/sessions` 分别获取会话，打开两个支持自定义 Header 的 WebSocket 测试客户端，每个客户端使用自己的 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享测试服务器使用 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
+双方评审 C05 的会话、信封和房间样例后，后端可以先用 WebSocket 工具测试 B02–B04，Android 可以用样例独立开发 A08、A09。第一轮真实联调在这些接口及 Android 客户端就绪、设备能访问健康检查后开始。通过两次 `POST /api/v1/sessions` 分别获取会话，打开两个支持自定义 Header 的 WebSocket 测试客户端，每个客户端使用自己的 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享测试服务器使用 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
 
 1. 客户端一发送 `CREATE_ROOM` 并从 `ROOM_STATE` 读取房间码，客户端二以该房间码发送 `JOIN_ROOM`。
 2. 两端分别发送 `READY`，房主发送 `START_GAME`。每条连接按本连接的上行 `seq` 递增。
-3. B06 和 B07 就绪后发送移动和冲刺输入，比对相同 `matchId`、`tick` 的玩家、Boss、伤害和对局结果。
-4. B09 就绪后断开其中一个客户端，用其原会话重连，发送 `RESUME` 并确认收到全量快照。
+3. B06 就绪后，用 `GAME_STARTED` 给出的 `matchId` 发送移动输入，比对同一 `matchId`、`tick` 的玩家状态及结束结果。B07 就绪后再验证冲刺、共享 Boss、伤害和个人得分。
+4. B09 就绪后断开其中一个客户端，用其原会话重连并发送 `RESUME`。确认进行中对局收到房间状态、对局元数据和全量快照，已结束对局收到同一份结算。
 
 初始化阶段可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。仓库尚处于工程骨架阶段，联网测试按上述任务完成情况逐项启用。

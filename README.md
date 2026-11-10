@@ -2,7 +2,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-本次提交提供 Android 启动页、Spring Boot 健康检查和共享难度定义。游戏迁移与联网功能按[任务分工](docs/WORK_SPLIT.md)推进。
+仓库已提交 Android 启动页、Spring Boot 健康检查和共享难度定义。课程任务书在仓库内的需求入口为[项目需求](docs/REQUIREMENTS.md)，开发和实验提交顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
 
 ## 工程目录
 
@@ -27,7 +27,7 @@ Windows 使用各模块的 `gradlew.bat`。请从整个仓库的 Clone 打开模
 
 ## 项目文档
 
-- [项目需求](docs/REQUIREMENTS.md)
+- [课程任务书需求与验收范围](docs/REQUIREMENTS.md)
 - [架构与构建](docs/ARCHITECTURE.md)
 - [任务分工与验收](docs/WORK_SPLIT.md)
 - [联机与排行榜协议草案](docs/PROTOCOL.md)
