@@ -2,9 +2,20 @@
 
 本文件记录 `feature/core-legacy-completion` 相对 PR #7（`feature/core-02b2-shoot-factory`）补上的单机规则。服务端、Android 界面和 `docs/PROTOCOL.md` 没有改。
 
+## 2026-11-11 M09 最新验收状态
+
+完整实现、源码位置、API 兼容说明、文件清单及实际证据见 [M09 完成报告](M09_FINALIZATION_REPORT.md)。以下保留 M03–M08 和第一轮审计的历史记录。
+
+- A09 已修复：`AbstractDifficultyRules.final advanceFrame` 明确固定完整游戏阶段，三档难度真实继承；`CoreWorld.step` 通过私有执行上下文委托骨架，世界状态所有权不变，未公开阶段操作。未配置难度的测试世界同样复用此骨架。
+- A10 已修复：新增只含 12 个基本类型字段的深不可变 `HeroStatusView`，从 `WorldView.getHeroStatus()` 读取等级、经验、威力、冲刺、无敌、冷却、复位前状态及血包上限。CoreWorld 快照始终提供完整值；旧手工视图构造保留，缺少 HUD 时返回 null。
+- Core 最终 clean test 共 289 项，0 失败/错误/跳过；原 253 项全部保留，新增 36 项。桌面 29 项、几何 58 项本轮重新执行通过。build、JDK21/Java11 major55、仅 java.base 检查通过。
+- A09 与 A10 分别提交为 `55c43f3`、`4e20381`，文档独立追加提交；全部进入原 PR #8 分支，保持 Draft，PR #7 未修改。旧审计报告保持原文，不覆盖历史缺陷记录。
+- 动态射击公式、火力先到期后射击的最终玩法批准仍待确认；A11 剩余风险和 Android API26 实机未验收状态仍保留。没有修改旧桌面、服务端、Android 或协议。
+- 本轮仓库外证据：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/m09-20261111/`，最终 HEAD 和远端状态见其中 `final-git-state.txt`。
+
 ## 2026-11-11 独立审计更新
 
-本节为最新验收状态；下文保留原迁移记录。完整发现、旧新映射、修复提交与证据见 [Astra 独立审计](ASTRA_CORE_AUDIT_20261111.md)。
+本节为第一轮独立审计时的验收状态；下文保留原迁移记录。完整发现、旧新映射、修复提交与证据见 [Astra 独立审计](ASTRA_CORE_AUDIT_20261111.md)。
 
 - PR #7 已在自身分支补终局/开局生命边界，169 项通过；PR #8 通过普通 merge 同步，原8次迁移提交和PR历史保留。
 - PR #8 修复难度配置部分提交、重复Boss、局中重设初始HP、火力时钟边界、生命/经验/积分及生成计数溢出、非法概率/生命倍率。新增33项回归，最终Core共253项，0失败/错误/跳过；桌面29项、几何58项重新执行通过，旧M08的220项XML也已逐suite/case核对。
@@ -12,7 +23,7 @@
 - 困难/普通/敌机动态射击公式与火力到期相对射击顺序仍未批准。JDK21、Java11字节码major55和java.base依赖检查通过，不代表Android API26设备运行通过。
 - 本次证据在仓库外`aircraft-war-core-migration-evidence/astra-20261111`。没有自动合并或解除Draft，也没有改动服务端、Android和协议。
 
-## 设计模式
+## 原始设计模式记录（M03–M08）
 
 - 工厂方法：`AircraftFactory`，以及 `MobEnemyFactory`、`EliteEnemyFactory`、`EliteEnemyPLUSFactory`、`SuperEliteEnemyFactory`、`BossEnemyFactory` 的 `createAircraft`。
 - 简单工厂：`PropSimpleFactory.createProp`。Boss 掉落和本局生成都走这个入口。
@@ -43,6 +54,6 @@
 
 Boss 或普通敌机被英雄弹击毁时，先加击毁分和经验，升级再加 `等级数 * 200`，然后才记录下一次 Boss 的分数间隔。因此从 0 级击毁 Boss 的得分是 300，不是单独的 100。
 
-## 验证范围
+## 原始 M08 验证范围
 
 `game-core` 的 Gradle 测试、`javap` 主版本和 `jdeps` 输出放在仓库外的 `aircraft-war-core-migration-evidence/m08`。没有做 Android API 26 真机验证。`legacy-desktop` 的 Swing 回归没有在本轮重新执行。
