@@ -1,9 +1,8 @@
 package edu.hitsz.aircraftwar.core.world;
 
-import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
+import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class DeterministicReplayTest {
     @Test
-    void sameSeedAndInputsReplayEntityStateNotOnlyTheScore() throws Exception {
+    void sameSeedAndInputsReplayEntityStateNotOnlyTheScore() {
         List<String> first = play(11L);
         List<String> second = play(11L);
         assertEquals(first, second);
@@ -30,7 +29,7 @@ class DeterministicReplayTest {
     }
 
     @Test
-    void closedLoopCoversMoveKillDropBossAndGameOver() throws Exception {
+    void closedLoopCoversMoveKillDropBossAndGameOver() {
         List<String> trace = play(11L);
         assertTrue(trace.get(0).contains("hero=180,620"));
         assertTrue(trace.get(1).contains("score=10"));
@@ -42,59 +41,74 @@ class DeterministicReplayTest {
     }
 
     @Test
-    void previousSnapshotKeepsPropsScoreAndEvents() throws Exception {
+    void previousSnapshotKeepsPropsScoreAndEvents() {
         CoreWorld world = new CoreWorld(11L);
         world.setPropDropProbability(1);
         world.moveHero(180, 620);
         world.addMobEnemy(40, 40, 0, 0, 10);
         world.addHeroBullet(40, 40, 0, 0, 10);
+        world.placeProp(PropSimpleFactory.Type.BLOOD, 220, 300);
         WorldView before = world.view();
         WorldView after = world.step();
+
+        world.moveHero(220, 306);
+        world.addMobEnemy(40, 40, 0, 0, 10);
+        world.addHeroBullet(40, 40, 0, 0, 10);
+        WorldView collected = world.step();
+        assertEquals(20, collected.getScore());
+        assertTrue(collected.getProps().isEmpty());
+        assertEquals(List.of(new WorldEvent(2, 2, WorldEventType.BULLET_HIT),
+                new WorldEvent(3, 2, WorldEventType.PROP_COLLECTED)), collected.getEvents());
+
         assertEquals(0, before.getTick());
         assertEquals(0, before.getScore());
         assertEquals(1, before.getMobEnemies().size());
         assertEquals(40, before.getMobEnemies().get(0).getLocationY());
         assertTrue(before.getEvents().isEmpty());
+        assertEquals(1, before.getProps().size());
+        assertEquals(300, before.getProps().get(0).getLocationY());
         assertEquals(1, after.getTick());
         assertEquals(10, after.getScore());
         assertTrue(after.getMobEnemies().isEmpty());
-        assertEquals(0, before.getScore());
-        assertEquals(1, before.getMobEnemies().size());
+        assertEquals(1, after.getProps().size());
+        assertEquals(303, after.getProps().get(0).getLocationY());
+        assertEquals(List.of(new WorldEvent(1, 1, WorldEventType.BULLET_HIT)), after.getEvents());
     }
 
-    private static List<String> play(long seed) throws Exception {
+    private static List<String> play(long seed) {
         CoreWorld world = new CoreWorld(seed);
+        world.setTimeSource(() -> 0L);
         world.setPropDropProbability(1);
         List<String> trace = new ArrayList<String>();
         world.moveHero(180, 620);
-        trace.add(capture(world.view(), world));
+        trace.add(capture(world.view()));
 
         world.addMobEnemy(40, 40, 0, 0, 10);
         world.addHeroBullet(40, 40, 0, 0, 10);
-        trace.add(capture(world.step(), world));
+        trace.add(capture(world.step()));
 
         world.placeEliteEnemy(200, 200, 15);
         world.addHeroBullet(200, 210, 0, 0, 20);
         WorldView dropped = world.step();
-        trace.add(capture(dropped, world));
+        trace.add(capture(dropped));
         EntityView prop = dropped.getProps().get(0);
         world.moveHero(prop.getLocationX(), prop.getLocationY() + 3);
-        trace.add(capture(world.step(), world));
+        trace.add(capture(world.step()));
 
         world.placeBossEnemy(256, 400, 30);
         world.addHeroBullet(256, 400, 0, 0, 40);
-        trace.add(capture(world.step(), world));
+        trace.add(capture(world.step()));
 
         int heroX = world.view().getHero().getLocationX();
         int heroY = world.view().getHero().getLocationY();
         world.addEnemyBullet(heroX, heroY, 0, 0, 5000);
-        trace.add(capture(world.step(), world));
-        trace.add(capture(world.step(), world));
+        trace.add(capture(world.step()));
+        trace.add(capture(world.step()));
         return trace;
     }
 
-    private static String capture(WorldView view, CoreWorld world) throws Exception {
-        HeroAircraft hero = hero(world);
+    private static String capture(WorldView view) {
+        HeroStatusView status = view.getHeroStatus();
         StringBuilder builder = new StringBuilder();
         builder.append("tick=").append(view.getTick());
         builder.append(";score=").append(view.getScore());
@@ -102,8 +116,8 @@ class DeterministicReplayTest {
                 .append(',').append(view.getHero().getLocationY());
         builder.append(";hp=").append(view.getHero().getHp())
                 .append('/').append(view.getHero().getMaxHp());
-        builder.append(";level=").append(hero.getLevel());
-        builder.append(";exp=").append(hero.getExperience());
+        builder.append(";level=").append(status.getLevel());
+        builder.append(";exp=").append(status.getExperience());
         builder.append(view.isGameOver() ? ";over" : ";playing");
         append(builder, "enemies", view.getEnemies());
         append(builder, "heroBullets", view.getHeroBullets());
@@ -133,11 +147,5 @@ class DeterministicReplayTest {
             builder.append(entity.getHp()).append('/');
             builder.append(entity.isValid());
         }
-    }
-
-    private static HeroAircraft hero(CoreWorld world) throws Exception {
-        Field field = CoreWorld.class.getDeclaredField("hero");
-        field.setAccessible(true);
-        return (HeroAircraft) field.get(world);
     }
 }

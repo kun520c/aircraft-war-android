@@ -46,8 +46,8 @@ import java.util.function.LongSupplier;
  * 不是已经存在的可变实体，因此不能把同一个对象放进两个世界。
  * 这些入口不负责随机刷怪，也不返回内部实体。
  *
- * <p>{@link #step()} 在配置了英雄射击周期后先自动射击，再推进移动、基础碰撞、清理和对局结束。
- * 未配置周期时不生成子弹。精英、精锐、王牌和 Boss 可以通过本局工厂放入战场，
+ * <p>{@link #step()} 委托完整流程模板：更新难度和火力时效，再生成、射击、移动、碰撞、拾取和清理。
+ * 未配置对应周期时不自动生成或射击。精英、精锐、王牌和 Boss 可以通过本局工厂放入战场，
  * 它们和普通敌机使用同一条移动与碰撞循环。随机方向只读取本对象持有的 {@link Random}。
  * 已包含单机 Boss、道具、难度参数、计分和经验；不启动线程和计时器。
  * 读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，不是内部实体。
@@ -69,7 +69,7 @@ public final class CoreWorld {
     /** 0 表示尚未配置。难度规则计算动态周期，这里只保存本步正数周期。 */
     private int enemyShootCycle;
     private int enemyShootCounter;
-    /** 0 表示尚未按周期生成。难度曲线以后只替换这个正数，不在这里写缩短公式。 */
+    /** 0 表示尚未按周期生成。难度规则提供本步周期，这里只保存计数所需的值。 */
     private int enemySpawnCycle;
     private int enemySpawnCounter;
     private EnemySpawnProfile spawnProfile;
@@ -87,7 +87,7 @@ public final class CoreWorld {
     private int maxAircraft = 5;
     private int lastBossScore;
     private int bossSpawnCount;
-    private boolean bossActive;
+    /** 唯一的活动 Boss 引用；非 null 即表示 Boss 已在本局敌机列表中。 */
     private BossEnemy activeBoss;
     private int score;
     private int elapsedTicks;
@@ -114,7 +114,7 @@ public final class CoreWorld {
     }
 
     /**
-     * 用同一个种子复现本局的随机方向和以后的随机生成。
+     * 用同一个种子复现本局的随机方向、生成和掉落。
      * 两个世界各自持有自己的 {@link Random}，抽数不会互相消耗。
      */
     public CoreWorld(long seed) {
@@ -205,15 +205,12 @@ public final class CoreWorld {
         }
         BossEnemy boss = (BossEnemy) new BossEnemyFactory(hp, random).createAircraft(locationX, locationY);
         enemyAircrafts.add(boss);
-        if (activeBoss == null) {
-            activeBoss = boss;
-            bossActive = true;
-        }
+        activeBoss = boss;
     }
 
     /**
      * 配置单机 Boss 规则。关闭时不会因为分数出场。
-     * 血量倍率默认 1，困难模式以后再按召唤次数替换，不在这里写 30%。
+     * 血量倍率默认 1，困难规则按召唤次数更新倍率，世界只负责应用。
      * 击败 Boss 只结算分数和掉落，不把对局标成多人胜利。
      */
     public void setBossRules(boolean enabled, int scoreInterval, int hp) {
@@ -380,7 +377,7 @@ public final class CoreWorld {
      * <p>不调用时周期保持 0，{@link #step()} 维持原来的手动实体测试，不自动生成子弹。
      * 配置后的计数方式对应 {@code Game.shootAction}：先把计数加 1，达到周期就清零并射击。
      * 周期必须大于 0。合法修改只替换周期，已经累计的计数保留。
-     * M11 默认公式由难度规则提供，这里不复制旧 {@code HardGame.getShootCycle()}。
+     * 默认公式由难度规则提供，这里不复制旧 {@code HardGame.getShootCycle()}。
      * 非法数值抛出 {@link IllegalArgumentException}，周期和计数都保持调用前的值。
      */
     public void setHeroShootCycle(int cycle) {
@@ -417,7 +414,7 @@ public final class CoreWorld {
 
     /**
      * 安装生成参数，并让四种工厂共用本局随机源。
-     * 周期仍由 {@link #setEnemySpawnCycle(int)} 单独配置，方便以后的难度钩子只改周期。
+     * 周期由 {@link #setEnemySpawnCycle(int)} 单独配置，难度递进时只更新动态参数。
      */
     public void setEnemySpawnProfile(EnemySpawnProfile profile) {
         requireOpenWorld();
@@ -518,7 +515,7 @@ public final class CoreWorld {
      * 随后是英雄和全部敌机，然后敌弹命中、英雄弹命中、机身碰撞，
      * 再移除失效子弹和敌机，最后在英雄生命不大于 0 时标记对局结束。
      * 调用一次只让每个实体 {@code forward} 一次，不在内部循环补步。
-     * 未配置周期、暂停或已经结束时不累计射击和生成计数，也不生成子弹或敌机。
+     * 未配置某一周期时，不累计对应计数，也不执行对应的自动射击或生成。
      * 暂停或结束时也不移动、不碰撞、不清理，坐标和生命都保持调用前的值。
      *
      * <p>敌弹先于英雄弹和机身。一发敌弹打死英雄后，本步不再结算后面两种碰撞，
@@ -528,7 +525,7 @@ public final class CoreWorld {
      * Boss 撞击即使处于无敌也致命。无敌计数在碰撞前递减，归零当步可以受到伤害。
      * Boss 被撞毁不记分、不掉道具。炸弹和冲刺击毁计分、给经验，但不掉落道具。
      * 绑定了难度模板时，活跃步加一后先刷新该档的周期和倍率，再生成 Boss 和敌机。
-     * 三档无参规则使用 M11 正式单机射击周期，显式注入可选择其他配置。
+     * 三档无参规则使用正式单机射击周期，显式注入可选择其他配置。
      * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
      * 英雄对象不会因为出界或死亡被移出世界。
      */
@@ -627,7 +624,6 @@ public final class CoreWorld {
             props.removeIf(FlyingObject::notValid);
             if (activeBoss != null && activeBoss.notValid()) {
                 activeBoss = null;
-                bossActive = false;
             }
         }
 
@@ -665,7 +661,7 @@ public final class CoreWorld {
     }
 
     private void spawnBoss(List<WorldEvent> events) {
-        if (!bossEnabled || bossActive || score - lastBossScore < bossScoreInterval
+        if (!bossEnabled || activeBoss != null || score - lastBossScore < bossScoreInterval
                 || enemyAircrafts.size() >= maxAircraft) {
             return;
         }
@@ -674,7 +670,6 @@ public final class CoreWorld {
         boss.scaleHp(bossHpMultiplier);
         enemyAircrafts.add(boss);
         activeBoss = boss;
-        bossActive = true;
         bossSpawnCount++;
         events.add(event(WorldEventType.BOSS_SPAWN));
     }
@@ -785,7 +780,7 @@ public final class CoreWorld {
     }
 
     /**
-     * 对应 {@code Game.resolveHeroBulletHits} 里普通敌机的那一层。
+     * 对应 {@code Game.resolveHeroBulletHits} 中英雄弹与全部敌机的碰撞结算。
      * 一发有效英雄弹只结算列表中第一架仍有效且重叠的敌机，然后自己失效。
      */
     private void resolveHeroBulletHits(List<WorldEvent> events) {
@@ -890,7 +885,6 @@ public final class CoreWorld {
         if (boss != activeBoss) {
             return;
         }
-        bossActive = false;
         activeBoss = null;
         lastBossScore = score;
         events.add(event(WorldEventType.BOMB));
@@ -1027,26 +1021,11 @@ public final class CoreWorld {
     }
 
     private WorldView snapshot(List<WorldEvent> events) {
-        List<EntityView> mobViews = new ArrayList<>();
-        for (MobEnemy enemy : mobEnemies) {
-            mobViews.add(EntityView.of(enemy));
-        }
-        List<EntityView> heroBulletViews = new ArrayList<>();
-        for (Bullet bullet : heroBullets) {
-            heroBulletViews.add(EntityView.of(bullet));
-        }
-        List<EntityView> enemyBulletViews = new ArrayList<>();
-        for (Bullet bullet : enemyBullets) {
-            enemyBulletViews.add(EntityView.of(bullet));
-        }
-        List<EntityView> enemyViews = new ArrayList<>();
-        for (AbstractAircraft enemy : enemyAircrafts) {
-            enemyViews.add(EntityView.of(enemy));
-        }
-        List<EntityView> propViews = new ArrayList<>();
-        for (AbstractProp prop : props) {
-            propViews.add(EntityView.of(prop));
-        }
+        List<EntityView> mobViews = entityViews(mobEnemies);
+        List<EntityView> heroBulletViews = entityViews(heroBullets);
+        List<EntityView> enemyBulletViews = entityViews(enemyBullets);
+        List<EntityView> enemyViews = entityViews(enemyAircrafts);
+        List<EntityView> propViews = entityViews(props);
         EntityView bossView = activeBoss == null ? null : EntityView.of(activeBoss);
         return new WorldView(
                 EntityView.of(hero),
@@ -1061,6 +1040,15 @@ public final class CoreWorld {
                 bossView,
                 propViews,
                 HeroStatusView.of(hero));
+    }
+
+    /** 按模拟列表顺序复制实体值，不向视图保留可变实体引用。 */
+    private static List<EntityView> entityViews(List<? extends FlyingObject> entities) {
+        List<EntityView> views = new ArrayList<>(entities.size());
+        for (FlyingObject entity : entities) {
+            views.add(EntityView.of(entity));
+        }
+        return views;
     }
 
     /** 终局只允许读取；实体创建和配置不能再改变结束快照。 */

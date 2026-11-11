@@ -7,12 +7,9 @@ import java.util.List;
 /**
  * 一局在某一时刻的深不可变实体、英雄 HUD 和当步事件视图。
  *
- * <p>英雄固定有一架。普通敌机、英雄弹和敌弹按创建顺序分别存放。
- * 所有列表都先复制到新的 {@link ArrayList}，再用
- * {@code Collections.unmodifiableList} 包装。这里不用 {@code List.copyOf}：
- * 核心按 Java 11 编译，但项目选择的 Android API 26 上不一定有这个方法。
- * 列表元素是 {@link EntityView}，不是仍在模拟中的实体。
- * {@code gameOver} 是当时的对局结束标记，之后英雄死亡不会改掉已经返回的视图。
+ * <p>敌机、子弹和道具按加入顺序存放，事件按本步结算顺序存放。
+ * 所有列表都复制为只读集合，元素是不可变的实体视图或事件。
+ * 随后的步进不会改变历史快照。
  */
 public final class WorldView {
     private final EntityView hero;
@@ -94,30 +91,29 @@ public final class WorldView {
         }
         this.hero = hero;
         this.heroStatus = heroStatus;
-        this.mobEnemies = copy(mobEnemies);
-        this.heroBullets = copy(heroBullets);
-        this.enemyBullets = copy(enemyBullets);
-        this.enemies = copy(enemies);
-        this.props = copy(props);
-        this.events = copyEvents(events);
+        this.mobEnemies = immutableCopy(mobEnemies, "views");
+        this.heroBullets = immutableCopy(heroBullets, "views");
+        this.enemyBullets = immutableCopy(enemyBullets, "views");
+        this.enemies = immutableCopy(enemies, "views");
+        this.props = immutableCopy(props, "views");
+        this.events = immutableCopy(events, "events");
         this.boss = boss;
         this.score = score;
         this.tick = tick;
         this.gameOver = gameOver;
     }
 
-    private static List<WorldEvent> copyEvents(List<WorldEvent> events) {
-        if (events == null || events.contains(null)) {
-            throw new IllegalArgumentException("events");
+    private static <T> List<T> immutableCopy(List<T> values, String name) {
+        if (values == null) {
+            throw new IllegalArgumentException(name);
         }
-        return Collections.unmodifiableList(new ArrayList<>(events));
-    }
-
-    private static List<EntityView> copy(List<EntityView> views) {
-        if (views == null || views.contains(null)) {
-            throw new IllegalArgumentException("views");
+        List<T> copy = new ArrayList<>(values);
+        // 调用方的列表可能不支持查询 null，例如 List.of() 的返回值。
+        if (copy.contains(null)) {
+            throw new IllegalArgumentException(name);
         }
-        return Collections.unmodifiableList(new ArrayList<>(views));
+        // 使用 Android API 26 已有的集合方法。
+        return Collections.unmodifiableList(copy);
     }
 
     public EntityView getHero() {
@@ -145,8 +141,8 @@ public final class WorldView {
     }
 
     /**
-     * 全部敌机的模拟顺序，包含普通敌机。
-     * {@link #getMobEnemies()} 仍然只返回普通敌机，供原来的视图测试使用。
+     * 全部敌机的模拟顺序。{@link #getMobEnemies()} 只包含普通敌机。
+     * 早期构造入口未接收全体敌机，沿用空列表。
      */
     public List<EntityView> getEnemies() {
         return enemies;
@@ -156,7 +152,7 @@ public final class WorldView {
         return props;
     }
 
-    /** 当前仍存活的 Boss。没有 Boss 时是 {@code null}。它同时也在 {@link #getEnemies()} 里。 */
+    /** 当前仍存活的 Boss，没有则为 {@code null}。CoreWorld 生成的视图也将它列入 {@link #getEnemies()}。 */
     public EntityView getBoss() {
         return boss;
     }

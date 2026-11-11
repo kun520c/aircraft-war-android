@@ -1,9 +1,8 @@
 package edu.hitsz.aircraftwar.core.world;
 
-import edu.hitsz.aircraftwar.core.entity.*;
+import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
 import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import org.junit.jupiter.api.Test;
-import java.lang.reflect.Field;
 import java.util.List;
 import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.*;
@@ -101,20 +100,31 @@ class AuditCombatBoundaryTest {
     }
 
     @Test
-    void lastFrozenTickPreventsShootingAndMovementUntilTheFollowingStep() throws Exception {
+    void lastFrozenTickPreventsShootingAndMovementUntilTheFollowingStep() {
         CoreWorld world = new CoreWorld(1L);
         world.placeEliteEnemy(80, 80, 30);
-        Field enemies = CoreWorld.class.getDeclaredField("enemyAircrafts");
-        enemies.setAccessible(true);
-        ((AbstractAircraft) ((List<?>) enemies.get(world)).get(0)).freeze(1);
+        world.placeProp(PropSimpleFactory.Type.FROZEN, 256, 682);
+        WorldView pickup = world.step();
+        assertTrue(pickup.getEnemies().get(0).isFrozen());
+        assertEquals(90, pickup.getEnemies().get(0).getLocationY());
+        assertEquals(List.of(WorldEventType.PROP_COLLECTED), types(pickup));
+
         world.setEnemyShootCycle(1);
+        for (int i = 0; i < 99; i++) {
+            WorldView frozen = world.step();
+            assertTrue(frozen.getEnemies().get(0).isFrozen());
+            assertEquals(90, frozen.getEnemies().get(0).getLocationY());
+            assertTrue(frozen.getEnemyBullets().isEmpty());
+        }
         WorldView last = world.step();
         assertTrue(last.getEnemyBullets().isEmpty());
-        assertEquals(80, last.getEnemies().get(0).getLocationY());
+        assertEquals(90, last.getEnemies().get(0).getLocationY());
         assertFalse(last.getEnemies().get(0).isFrozen());
+
         WorldView resumed = world.step();
-        assertEquals(90, resumed.getEnemies().get(0).getLocationY());
-        assertEquals(97, resumed.getEnemyBullets().get(0).getLocationY());
+        assertEquals(100, resumed.getEnemies().get(0).getLocationY());
+        assertEquals(1, resumed.getEnemyBullets().size());
+        assertEquals(107, resumed.getEnemyBullets().get(0).getLocationY());
     }
 
     @Test
