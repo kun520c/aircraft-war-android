@@ -3,11 +3,13 @@ package edu.hitsz.aircraftwar.core.difficulty;
 import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.world.CoreWorld;
 import edu.hitsz.aircraftwar.core.world.EnemySpawnProfile;
+import edu.hitsz.aircraftwar.core.world.WorldView;
 
 /**
- * 三档难度的模板方法。
+ * 三档难度共享的完整游戏流程模板与参数钩子。
  *
- * <p>{@link #apply(CoreWorld)} 是固定骨架，子类只覆盖钩子。
+ * <p>{@link #advanceFrame(Frame)} 固定真实游戏阶段及致命碰撞的短路顺序；
+ * {@link #apply(CoreWorld)} 固定参数安装与更新，子类只覆盖数值钩子。
  * 它不持有敌机、子弹或英雄，唯一的战场仍是 {@link CoreWorld}。
  * 射击策略是另一套模式，不能把更换弹道叫成模板方法。
  *
@@ -27,6 +29,76 @@ public abstract class AbstractDifficultyRules {
     private boolean installed;
 
     public abstract Difficulty difficulty();
+
+    /**
+     * 一次调用最多推进一帧。世界的私有上下文执行阶段，子类不能覆写或重排骨架。
+     * 暂停、终局只复制快照；配置失败只撤回尚未进入战斗的 tick。
+     */
+    public final WorldView advanceFrame(Frame frame) {
+        if (frame == null) {
+            throw new IllegalArgumentException("frame");
+        }
+        if (frame.isActive()) {
+            frame.beginTick();
+            try {
+                frame.updateDifficulty(this);
+            } catch (RuntimeException failure) {
+                frame.rollbackTick();
+                throw failure;
+            }
+            // 先到期、后射击是现有确定性选择，尚未获批为最终玩法规则。
+            frame.expireFire();
+            frame.spawnBoss();
+            frame.spawnEnemies();
+            frame.shootHero();
+            frame.shootEnemies();
+            frame.moveHeroBullets();
+            frame.moveEnemyBullets();
+            frame.moveHero();
+            frame.moveEnemies();
+            frame.moveProps();
+            if (!frame.resolveEnemyBulletHits()) {
+                frame.resolveHeroBulletHits();
+                if (!frame.resolveAircraftCollisions()) {
+                    frame.collectProps();
+                }
+            }
+            frame.cleanInvalidObjects();
+            frame.checkGameOver();
+        }
+        return frame.snapshot();
+    }
+
+    /**
+     * 跨包执行桥，不是外部世界操作 API。所有阶段仅 protected，无实体/世界读取方法。
+     * CoreWorld 的实现为私有内部类，实例只在 step 内交给 final 模板，不交给难度钩子。
+     * 外部即使实现自己的上下文，也不能取得或推进任何 CoreWorld 的内部阶段。
+     */
+    public abstract static class Frame {
+        protected Frame() { }
+
+        protected abstract boolean isActive();
+        protected abstract void beginTick();
+        protected abstract void rollbackTick();
+        protected abstract void updateDifficulty(AbstractDifficultyRules rules);
+        protected abstract void expireFire();
+        protected abstract void spawnBoss();
+        protected abstract void spawnEnemies();
+        protected abstract void shootHero();
+        protected abstract void shootEnemies();
+        protected abstract void moveHeroBullets();
+        protected abstract void moveEnemyBullets();
+        protected abstract void moveHero();
+        protected abstract void moveEnemies();
+        protected abstract void moveProps();
+        protected abstract boolean resolveEnemyBulletHits();
+        protected abstract void resolveHeroBulletHits();
+        protected abstract boolean resolveAircraftCollisions();
+        protected abstract void collectProps();
+        protected abstract void cleanInvalidObjects();
+        protected abstract void checkGameOver();
+        protected abstract WorldView snapshot();
+    }
 
     public final void apply(CoreWorld world) {
         if (world == null) {

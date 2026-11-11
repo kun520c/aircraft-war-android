@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.core.world;
 
 import edu.hitsz.aircraftwar.core.LogicField;
+import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.geometry.Geometry;
 import edu.hitsz.aircraftwar.core.difficulty.AbstractDifficultyRules;
 import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
@@ -34,7 +35,7 @@ import java.util.Random;
 import java.util.function.LongSupplier;
 
 /**
- * 一局自己的英雄、普通敌机和两类子弹。
+ * 一局的唯一可变状态所有者：英雄、全部敌机、子弹、道具、Random 与计时/计分。
  *
  * <p>对应桌面 {@code Game} 构造时取得英雄并创建 {@code enemyAircrafts}、
  * {@code heroBullets}、{@code enemyBullets}。桌面用 {@code HeroAircraft.getInstance()}
@@ -93,6 +94,8 @@ public final class CoreWorld {
     private int nextEventId = 1;
     private final List<AbstractProp> props = new ArrayList<>();
     private AbstractDifficultyRules difficulty;
+    /** 未配置世界也使用同一骨架，但不安装任何难度参数；不与其他世界共享规则对象。 */
+    private final AbstractDifficultyRules unconfiguredFlow = new UnconfiguredFlow();
     /** 旧 {@code Game.getPropProbability} 的默认掉率，由难度模板覆盖。 */
     private double propDropProbability = 0.9;
     /** 旧 {@code Game.FIRE_DURATION_NANOS}，8 秒。不用逻辑步代替。 */
@@ -185,16 +188,16 @@ public final class CoreWorld {
         enemyAircrafts.add(new SuperEliteEnemyFactory(hp, random).createAircraft(locationX, locationY));
     }
 
-    /**
-     * 用 Boss 工厂放入一架敌机。速度 {@code (2, 0)}，方向读取本局随机数。
-     * 这里只是按给定中心创建，不判断分数，也不宣告胜利。
-     */
     /** 放入一件由简单工厂创建的道具。调用方不传入道具对象。 */
     public void placeProp(PropSimpleFactory.Type type, int locationX, int locationY) {
         requireOpenWorld();
         props.add(PropSimpleFactory.createProp(type, locationX, locationY));
     }
 
+    /**
+     * 用 Boss 工厂放入一架敌机。速度 {@code (2, 0)}，方向读取本局随机数。
+     * 这里只是按给定中心创建，不判断分数，也不宣告胜利。
+     */
     public void placeBossEnemy(int locationX, int locationY, int hp) {
         requireOpenWorld();
         if (activeBoss != null) {
@@ -508,7 +511,8 @@ public final class CoreWorld {
     }
 
     /**
-     * 按旧顺序推进已经迁移的阶段，并在结束时复制视图。
+     * 对外唯一的正常推进入口，委托 {@link AbstractDifficultyRules#advanceFrame} 的完整 final 骨架。
+     * 所有难度及未配置世界共享阶段顺序，结束时复制视图。
      *
      * <p>配置了生成周期和生成参数后，先按旧 {@code spawnEnemy} 尝试生成一架敌机。
      * 然后英雄射击、敌机射击，再移动子弹。因此本步新生成的子弹会立刻 {@code forward} 一次。
@@ -530,44 +534,93 @@ public final class CoreWorld {
      * 英雄对象不会因为出界或死亡被移出世界。
      */
     public WorldView step() {
-        List<WorldEvent> events = new ArrayList<>();
-        if (!paused && !gameOver) {
-            elapsedTicks++;
+        AbstractDifficultyRules flow = difficulty == null ? unconfiguredFlow : difficulty;
+        return flow.advanceFrame(new WorldFrame());
+    }
+
+    /**
+     * 不向调用方暴露的单步执行能力。只保存当步事件，所有游戏状态仍读写外层世界。
+     * 阶段为 protected，且没有任何方法返回此上下文；三档难度钩子也拿不到它。
+     */
+    private final class WorldFrame extends AbstractDifficultyRules.Frame {
+        private final List<WorldEvent> events = new ArrayList<>();
+
+        @Override
+        protected boolean isActive() { return !paused && !gameOver; }
+
+        @Override
+        protected void beginTick() { elapsedTicks++; }
+
+        @Override
+        protected void rollbackTick() { elapsedTicks--; }
+
+        @Override
+        protected void updateDifficulty(AbstractDifficultyRules rules) {
             if (difficulty != null) {
-                try {
-                    difficulty.apply(this);
-                } catch (RuntimeException failure) {
-                    elapsedTicks--;
-                    throw failure;
-                }
+                rules.apply(CoreWorld.this);
             }
-            // 桌面火力到期是异步回调，没有和射击排过先后。
-            // 这里固定在射击前读取时钟，只为了同一种子和同一时钟可复现。
-            // 这个先后还没有被批准成课程规则。
-            expireFireIfDue();
-            spawnBoss(events);
-            spawnEnemies();
-            shootHero();
-            shootEnemies();
+        }
+
+        @Override
+        protected void expireFire() { expireFireIfDue(); }
+
+        @Override
+        protected void spawnBoss() { CoreWorld.this.spawnBoss(events); }
+
+        @Override
+        protected void spawnEnemies() { CoreWorld.this.spawnEnemies(); }
+
+        @Override
+        protected void shootHero() { CoreWorld.this.shootHero(); }
+
+        @Override
+        protected void shootEnemies() { CoreWorld.this.shootEnemies(); }
+
+        @Override
+        protected void moveHeroBullets() {
             for (Bullet bullet : heroBullets) {
                 bullet.forward();
             }
+        }
+
+        @Override
+        protected void moveEnemyBullets() {
             for (Bullet bullet : enemyBullets) {
                 bullet.forward();
             }
-            hero.forward();
+        }
+
+        @Override
+        protected void moveHero() { hero.forward(); }
+
+        @Override
+        protected void moveEnemies() {
             for (AbstractAircraft enemy : enemyAircrafts) {
                 enemy.forward();
             }
+        }
+
+        @Override
+        protected void moveProps() {
             for (AbstractProp prop : props) {
                 prop.forward();
             }
-            if (!resolveEnemyBulletHits()) {
-                resolveHeroBulletHits(events);
-                if (!resolveAircraftCollisions(events)) {
-                    collectProps(events);
-                }
-            }
+        }
+
+        @Override
+        protected boolean resolveEnemyBulletHits() { return CoreWorld.this.resolveEnemyBulletHits(); }
+
+        @Override
+        protected void resolveHeroBulletHits() { CoreWorld.this.resolveHeroBulletHits(events); }
+
+        @Override
+        protected boolean resolveAircraftCollisions() { return CoreWorld.this.resolveAircraftCollisions(events); }
+
+        @Override
+        protected void collectProps() { CoreWorld.this.collectProps(events); }
+
+        @Override
+        protected void cleanInvalidObjects() {
             enemyBullets.removeIf(FlyingObject::notValid);
             heroBullets.removeIf(FlyingObject::notValid);
             enemyAircrafts.removeIf(FlyingObject::notValid);
@@ -577,12 +630,39 @@ public final class CoreWorld {
                 activeBoss = null;
                 bossActive = false;
             }
+        }
+
+        @Override
+        protected void checkGameOver() {
             if (hero.getHp() <= 0) {
                 gameOver = true;
                 events.add(event(WorldEventType.GAME_OVER));
             }
         }
-        return snapshot(events);
+
+        @Override
+        protected WorldView snapshot() { return CoreWorld.this.snapshot(events); }
+    }
+
+    /**
+     * 仅复用流程，不是第四档玩法。未配置时 WorldFrame 不调用 apply，以下参数钩子不可达。
+     * 保留手工实体测试世界原有的零周期和初始生命，不偷偷套用简单模式。
+     */
+    private static final class UnconfiguredFlow extends AbstractDifficultyRules {
+        @Override
+        public Difficulty difficulty() { throw new UnsupportedOperationException("no difficulty configured"); }
+
+        @Override
+        protected int enemySpawnCycle(int step) { throw new UnsupportedOperationException("no difficulty configured"); }
+
+        @Override
+        protected int heroShootCycle(int step) { throw new UnsupportedOperationException("no difficulty configured"); }
+
+        @Override
+        protected boolean hasBoss() { throw new UnsupportedOperationException("no difficulty configured"); }
+
+        @Override
+        protected int bossScoreInterval() { throw new UnsupportedOperationException("no difficulty configured"); }
     }
 
     private void spawnBoss(List<WorldEvent> events) {
