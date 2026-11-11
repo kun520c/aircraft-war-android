@@ -70,6 +70,20 @@ class SessionEmbeddedHttpTest {
     }
 
     @Test
+    void appliesNicknameWhitelistToActualChunkedRequests() throws Exception {
+        String nickname = "𠮷".repeat(20);
+        String body = "{\"nickname\":\"" + nickname + "\"}";
+        assertThat(body.getBytes(StandardCharsets.UTF_8)).hasSize(95);
+        var accepted = assertResponse(body.getBytes(StandardCharsets.UTF_8), true, "application/json", 201, null);
+        assertThat(service.validate(accepted.body().get("accessToken").textValue()).orElseThrow().nickname())
+                .isEqualTo(nickname);
+        for (String invalid : new String[]{"𠮷".repeat(21), "🚀", "A B", "A!"}) {
+            assertResponse(("{\"nickname\":\"" + invalid + "\"}").getBytes(StandardCharsets.UTF_8), true,
+                    "application/json", 400, "INVALID_NICKNAME");
+        }
+    }
+
+    @Test
     void sizeWinsOverWrongMediaTypeAndMalformedJsonOnActualServer() throws Exception {
         assertResponse("!".repeat(1025).getBytes(StandardCharsets.UTF_8), true, "text/plain", 413, "REQUEST_TOO_LARGE");
     }

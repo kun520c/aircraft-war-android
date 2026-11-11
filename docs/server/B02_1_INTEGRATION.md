@@ -31,14 +31,14 @@ AIRCRAFT_SESSIONS_TTL=PT30S AIRCRAFT_SESSIONS_MAXSESSIONS=2 ./gradlew bootRun
 
 ## 创建访客
 
-`POST /api/v1/sessions` 无需已有 token。请求为 UTF-8 `application/json`，只允许一个字符串字段 `nickname`。JSON 结构与昵称的完整规则见协议；昵称先拒绝控制字符和未配对代理项，再去除协议列出的首尾空白，保留 1–20 个 Unicode 码点。同名成功请求各自获得新身份。
+`POST /api/v1/sessions` 无需已有 token。请求为 UTF-8 `application/json`，只允许一个字符串字段 `nickname`。JSON 结构与昵称的完整规则见协议；昵称拒绝控制字符和未配对代理项，去除协议列出的首尾空白后只允许 1–20 个 Unicode 码点的汉字、ASCII 英文字母/数字或下划线，内部空白、Emoji 和其他特殊符号均拒绝。汉字按 Unicode Han 中的 Lo 文字类别识别，包含扩展区汉字，不包含独立部首、迭代符号等 Han 符号；完整集合以协议为准。同名成功请求各自获得新身份。
 
 可直接执行：
 
 ```sh
 curl --silent --show-error -i http://127.0.0.1:8080/api/v1/sessions \
   -H 'Content-Type: application/json' \
-  --data-binary '{"nickname":"  飞行员🚀  "}'
+  --data-binary '{"nickname":"  飞行员_A01  "}'
 ```
 
 成功为 HTTP 201，`Content-Type: application/json`、`Cache-Control: no-store`。以下为与协议一致的占位样例，不是真实凭据；实际 ID、token 和到期时间每次变化：
@@ -65,10 +65,10 @@ curl --silent --show-error -i http://127.0.0.1:8080/api/v1/sessions \
 {"code":"INVALID_REQUEST","message":"请求体必须是仅含字符串 nickname 的 JSON 对象"}
 ```
 
-昵称不合法：HTTP 400。
+昵称不合法（含 Emoji、内部空白、其他符号或长度超限）：HTTP 400。
 
 ```json
-{"code":"INVALID_NICKNAME","message":"昵称需为 1–20 个 Unicode 码点，且不能包含控制字符"}
+{"code":"INVALID_NICKNAME","message":"昵称需为 1–20 个 Unicode 码点，仅限汉字、英文字母、数字和下划线"}
 ```
 
 超过 1024 字节：HTTP 413。
@@ -96,6 +96,13 @@ curl --silent --show-error -i http://127.0.0.1:8080/api/v1/sessions \
   -H 'Content-Type: application/json' --data-binary '{"nickname":42}'
 ```
 
+Emoji 昵称示例（预期 400 / `INVALID_NICKNAME`；换成 `飞行 员` 也拒绝）：
+
+```sh
+curl --silent --show-error -i http://127.0.0.1:8080/api/v1/sessions \
+  -H 'Content-Type: application/json' --data-binary '{"nickname":"飞行员🚀"}'
+```
+
 超过上限的有效 JSON 示例（16 字节基础对象加 1009 个空格，预期 413）：
 
 ```sh
@@ -103,6 +110,8 @@ python3 -c 'import sys; sys.stdout.buffer.write(b"{\"nickname\":\"A\"}" + b" " *
   curl --silent --show-error -i http://127.0.0.1:8080/api/v1/sessions \
     -H 'Content-Type: application/json' --data-binary @-
 ```
+
+昵称长度与请求体大小分别判断：20 个 `𠮷` 是 20 个码点、40 个 UTF-16 代码单元、80 个 UTF-8 字节，紧凑请求体为 95 字节，可成功；21 个 `𠮷` 的请求体虽未超 1024 字节，仍因昵称过长返回 400。单个汉字加 JSON 尾部空白也可能让请求体超限并返回 413。
 
 上限按完整实际请求体字节数计算，包括空白与转义字符。1024 字节可继续校验，1025 字节即拒绝；不能用 Java 字符数判断。分块传输且没有 Content-Length 时仍受限。错误优先级为字节上限 → 媒体类型 → JSON/字段结构 → 昵称 → 容量；所有拒绝路径都不登记新会话。
 

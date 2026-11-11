@@ -40,8 +40,8 @@ class SessionHttpTest {
 
     @Test
     void returnsExactSuccessFieldsAndIndependentIdentity() throws Exception {
-        var first = success("{\"nickname\":\"  飞行员🚀  \"}");
-        var second = success("{\"nickname\":\"飞行员🚀\"}");
+        var first = success("{\"nickname\":\"  飞行员_A01  \"}");
+        var second = success("{\"nickname\":\"飞行员_A01\"}");
         assertThat(first.size()).isEqualTo(3);
         assertThat(first.get("playerId").isTextual()).isTrue();
         assertThat(first.get("playerId").textValue()).isNotBlank().isNotEqualTo(second.get("playerId").textValue());
@@ -49,9 +49,9 @@ class SessionHttpTest {
                 .isNotEqualTo(second.get("accessToken").textValue());
         assertThat(Instant.parse(first.get("expiresAt").textValue())).isEqualTo(MutableClock.START.plusSeconds(7200));
         assertThat(service.validate(first.get("accessToken").textValue()))
-                .contains(new PlayerIdentity(first.get("playerId").textValue(), "飞行员🚀"));
+                .contains(new PlayerIdentity(first.get("playerId").textValue(), "飞行员_A01"));
         assertThat(service.validate(second.get("accessToken").textValue()))
-                .contains(new PlayerIdentity(second.get("playerId").textValue(), "飞行员🚀"));
+                .contains(new PlayerIdentity(second.get("playerId").textValue(), "飞行员_A01"));
     }
 
     @ParameterizedTest
@@ -80,18 +80,39 @@ class SessionHttpTest {
                 "{\"nickname\":\"A\",\"nickname\":\"B\"}", "{\"nickname\":\"A\",\"nick\\u006eame\":\"B\"}",
                 "{\"nickname\":", "{\"nickname\":\"A\"}{}", "{\"nickname\":\"A\",}", "{'nickname':'A'}")
                 .map(body -> Arguments.of(body, "INVALID_REQUEST"));
-        Stream<Arguments> nicknames = Stream.of("", "   ", "A".repeat(21), "🚀".repeat(21))
+        Stream<Arguments> nicknames = Stream.of("", "   ", "A".repeat(21), "𠮷".repeat(21),
+                        "🚀", "🚀".repeat(20), "🚀".repeat(21), "A-B", "A!", "e\u0301", "Ａ", "１", "⼀", "々", "〇")
                 .map(nickname -> Arguments.of("{\"nickname\":\"" + nickname + "\"}", "INVALID_NICKNAME"));
-        Stream<Arguments> escapes = Stream.of("\\nsecret", "A\\t", "A\\u0085B", "\\ud800", "\\udc00", "A\\ud800B")
+        Stream<Arguments> escapes = Stream.of("\\nsecret", "A\\t", "A\\u0085B", "\\ud800", "\\udc00", "A\\ud800B",
+                        "\\ud83d\\ude80", "A\\u200bB", "\\ufeffA")
                 .map(nickname -> Arguments.of("{\"nickname\":\"" + nickname + "\"}", "INVALID_NICKNAME"));
         return Stream.concat(structures, Stream.concat(nicknames, escapes));
     }
 
     @Test
-    void acceptsTwentyEmojiAndEscapedSurrogatePair() throws Exception {
-        success("{\"nickname\":\"" + "🚀".repeat(20) + "\"}");
-        var second = success("{\"nickname\":\"\\ud83d\\ude80\"}");
-        assertThat(service.validate(second.get("accessToken").textValue()).orElseThrow().nickname()).isEqualTo("🚀");
+    void acceptsTwentyHanAndEscapedSurrogatePair() throws Exception {
+        String body = "{\"nickname\":\"" + "𠮷".repeat(20) + "\"}";
+        assertThat(body.getBytes(StandardCharsets.UTF_8)).hasSize(95);
+        success(body);
+        var second = success("{\"nickname\":\"\\ud842\\udfb7\"}");
+        assertThat(service.validate(second.get("accessToken").textValue()).orElseThrow().nickname()).isEqualTo("𠮷");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"A", "汉", "0", "_", "abcdefghijklmnopqrst", "飞行员_A01"})
+    void acceptsAllowedNicknameCharacters(String nickname) throws Exception {
+        var response = success("{\"nickname\":\"" + nickname + "\"}");
+        assertThat(service.validate(response.get("accessToken").textValue()).orElseThrow().nickname()).isEqualTo(nickname);
+    }
+
+    @ParameterizedTest
+    @MethodSource("edu.hitsz.aircraftwar.server.session.NicknameTest#trimSpaces")
+    void normalizesEdgeSpacesButRejectsInternalSpaces(int codePoint) throws Exception {
+        String space = Character.toString(codePoint);
+        var response = success("{\"nickname\":\"" + space + "飞行员_Aa09" + space + "\"}");
+        assertThat(service.validate(response.get("accessToken").textValue()).orElseThrow().nickname()).isEqualTo("飞行员_Aa09");
+        reject(post("/api/v1/sessions").contentType("application/json")
+                .content(("{\"nickname\":\"A" + space + "B\"}").getBytes(StandardCharsets.UTF_8)), 400, "INVALID_NICKNAME");
     }
 
     @ParameterizedTest

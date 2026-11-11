@@ -19,14 +19,14 @@ class SessionServiceTest {
 
     @Test
     void createsIndependentIdentityAndCredentialsForSameNickname() {
-        var first = service.create("  飞行员🚀  ");
-        var second = service.create("飞行员🚀");
+        var first = service.create("  飞行员_A01  ");
+        var second = service.create("飞行员_A01");
         assertThat(first.playerId()).isNotEqualTo(second.playerId());
         assertThat(first.accessToken()).isNotEqualTo(second.accessToken()).matches("[A-Za-z0-9_-]{43}");
         assertThat(Base64.getUrlDecoder().decode(first.accessToken())).hasSize(32);
         assertThat(first.expiresAt()).isEqualTo(clock.instant().plus(Duration.ofHours(2)));
-        assertThat(service.validate(first.accessToken())).contains(new PlayerIdentity(first.playerId(), "飞行员🚀"));
-        assertThat(service.validate(second.accessToken())).contains(new PlayerIdentity(second.playerId(), "飞行员🚀"));
+        assertThat(service.validate(first.accessToken())).contains(new PlayerIdentity(first.playerId(), "飞行员_A01"));
+        assertThat(service.validate(second.accessToken())).contains(new PlayerIdentity(second.playerId(), "飞行员_A01"));
         assertThat(first.toString()).doesNotContain(first.accessToken()).contains("<redacted>");
     }
 

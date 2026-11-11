@@ -5,6 +5,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -12,32 +13,61 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class NicknameTest {
     @ParameterizedTest
-    @ValueSource(strings = {"A", "abcdefghijklmnopqrst", "🚀", "  飞行员  "})
+    @ValueSource(strings = {"A", "z", "0", "_", "汉", "𠮷", "飞行员_A01", "abcdefghijklmnopqrst", "  飞行员  "})
     void acceptsOneToTwentyCodePoints(String raw) {
         assertThat(Nickname.normalize(raw)).isEqualTo(raw.strip());
     }
 
     @Test
-    void countsEmojiAndCombiningCharactersByCodePoint() {
-        assertThat(Nickname.normalize("🚀".repeat(20))).isEqualTo("🚀".repeat(20));
-        rejects("🚀".repeat(21));
-        assertThat(Nickname.normalize("e\u0301".repeat(10))).isEqualTo("e\u0301".repeat(10));
-        rejects("e\u0301".repeat(11));
+    void countsSupplementaryHanByCodePoint() {
+        String twenty = "𠮷".repeat(20);
+        assertThat(twenty).hasSize(40);
+        assertThat(Nickname.normalize(twenty)).isEqualTo(twenty);
+        rejects("𠮷".repeat(21));
     }
 
     @ParameterizedTest
+    @NullSource
     @ValueSource(strings = {"", "   ", "abcdefghijklmnopqrstu", "\ud800", "\udc00", "A\ud800B"})
     void rejectsInvalidLengthAndUnpairedSurrogates(String raw) {
         rejects(raw);
     }
 
     @ParameterizedTest
+    @MethodSource("disallowedCharacters")
+    void rejectsEmojiSymbolsAndOtherScripts(String raw) {
+        rejects(raw);
+    }
+
+    static Stream<String> disallowedCharacters() {
+        return Stream.of("🚀", "🚀".repeat(20), "🚀".repeat(21), "e\u0301", "e\u0301".repeat(10),
+                "e\u0301".repeat(11), "A-B", "A.B", "A!", "Ａ", "１", "é", "ひ", "한", "А",
+                "⼀", "々", "〇", "飞\ufe0f", "A\u200b", "A\u200d", "\ufeffA");
+    }
+
+    @Test
+    void rejectsEveryUnpairedSurrogate() {
+        IntStream.rangeClosed(Character.MIN_SURROGATE, Character.MAX_SURROGATE).forEach(codeUnit -> {
+            String surrogate = Character.toString(codeUnit);
+            rejects(surrogate + "A");
+            rejects("A" + surrogate + "B");
+            rejects("A" + surrogate);
+        });
+    }
+
+    @ParameterizedTest
     @MethodSource("trimSpaces")
-    void trimsOnlyProtocolSpacesAndPreservesInternalCharacters(int codePoint) {
+    void trimsProtocolSpacesButRejectsThemInside(int codePoint) {
         String space = Character.toString(codePoint);
-        assertThat(Nickname.normalize(space + "Ae\u0301" + space + "B" + space))
-                .isEqualTo("Ae\u0301" + space + "B");
+        assertThat(Nickname.normalize(space + "飞行员_Aa09" + space)).isEqualTo("飞行员_Aa09");
+        rejects("A" + space + "B");
         rejects(space.repeat(3));
+    }
+
+    @Test
+    void spaceCharExactlyMatchesProtocolSet() {
+        assertThat(IntStream.rangeClosed(0, Character.MAX_CODE_POINT).filter(Character::isSpaceChar).toArray())
+                .containsExactly(trimSpaces().sorted().toArray());
     }
 
     static IntStream trimSpaces() {

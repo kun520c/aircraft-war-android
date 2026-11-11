@@ -1,48 +1,34 @@
 package edu.hitsz.aircraftwar.server.session;
 
+import java.util.regex.Pattern;
+
 final class Nickname {
+    // Han 还包含部首和迭代符号；只取 Lo 文字，避免将这些符号当作汉字放行。
+    private static final Pattern ALLOWED = Pattern.compile("[[\\p{IsHan}&&\\p{Lo}]A-Za-z0-9_]+");
+
     private Nickname() {
     }
 
     static String normalize(String raw) {
-        if (raw == null) {
+        // 先拒绝控制字符；首尾换行和制表符也不能作为空白被忽略。
+        if (raw == null || raw.codePoints().anyMatch(Character::isISOControl)) {
             throw new SessionException(SessionException.Error.INVALID_NICKNAME);
-        }
-        // 先检查原始内容，避免首尾控制字符被去空白操作悄悄放行。
-        for (int i = 0; i < raw.length(); i++) {
-            char ch = raw.charAt(i);
-            if (ch <= 0x1f || (ch >= 0x7f && ch <= 0x9f)) {
-                throw new SessionException(SessionException.Error.INVALID_NICKNAME);
-            }
-            if (Character.isHighSurrogate(ch)) {
-                if (i + 1 >= raw.length() || !Character.isLowSurrogate(raw.charAt(i + 1))) {
-                    throw new SessionException(SessionException.Error.INVALID_NICKNAME);
-                }
-                i++;
-            } else if (Character.isLowSurrogate(ch)) {
-                throw new SessionException(SessionException.Error.INVALID_NICKNAME);
-            }
         }
         int start = 0;
         int end = raw.length();
-        while (start < end && isTrimSpace(raw.charAt(start))) {
+        // Java 21 的 isSpaceChar 与协议的 19 种空白相同，包含 strip() 不去除的不换行空格。
+        while (start < end && Character.isSpaceChar(raw.charAt(start))) {
             start++;
         }
-        while (end > start && isTrimSpace(raw.charAt(end - 1))) {
+        while (end > start && Character.isSpaceChar(raw.charAt(end - 1))) {
             end--;
         }
-        int length = raw.codePointCount(start, end);
-        if (length < 1 || length > 20) {
+        String nickname = raw.substring(start, end);
+        int length = nickname.codePointCount(0, nickname.length());
+        // 白名单同时拒绝内部空白、Emoji 和未配对代理项；扩展区汉字按一个码点计数。
+        if (length < 1 || length > 20 || !ALLOWED.matcher(nickname).matches()) {
             throw new SessionException(SessionException.Error.INVALID_NICKNAME);
         }
-        return raw.substring(start, end);
-    }
-
-    private static boolean isTrimSpace(char ch) {
-        // 契约的空白集合包含不换行空格，与 String.strip() 的集合不同。
-        return ch == 0x20 || ch == 0xa0 || ch == 0x1680
-                || (ch >= 0x2000 && ch <= 0x200a)
-                || ch == 0x2028 || ch == 0x2029 || ch == 0x202f
-                || ch == 0x205f || ch == 0x3000;
+        return nickname;
     }
 }

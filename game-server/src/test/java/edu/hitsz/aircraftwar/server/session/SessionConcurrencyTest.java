@@ -77,7 +77,7 @@ class SessionConcurrencyTest {
 
     private Optional<IssuedSession> createOrReject() {
         try {
-            return Optional.of(service.create("same-name"));
+            return Optional.of(service.create("same_name"));
         } catch (SessionException error) {
             assertThat(error.error()).isEqualTo(SessionException.Error.SESSION_CAPACITY_EXCEEDED);
             return Optional.empty();
