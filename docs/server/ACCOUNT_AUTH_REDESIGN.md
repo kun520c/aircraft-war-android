@@ -1,8 +1,10 @@
 # 玩家账号与 Spring Security 认证体系重设计
 
-日期：2026-11-11（Asia/Shanghai）。状态：**设计提案，等待后端负责人审核；涉及公共协议的部分仍须 Android 审核。本文没有对应的新账号实现。**
+日期：2026-11-11（Asia/Shanghai）。状态：**账号与认证设计仍待审核，公共协议仍须 Android 审核；业务持久化统一使用 MyBatis + Mapper 的技术路线已由后端负责人正式决定。**
 
 本轮只读审查现有实现并修改 Markdown，不增加生产代码、依赖、SQL 迁移或 Android/Core 改动，不操作真实数据库，不合并或关闭 PR。文中的 DDL、接口、参数和验收用例均是下一阶段的实现依据，不是运行结果。
+
+2026-11-11 补充决定：所有生产业务数据库访问统一采用 **MyBatis + Mapper + MySQL + Flyway + Spring 事务**。使用适配 Spring Boot 3.5 的官方 `mybatis-spring-boot-starter:3.0.5`，不采用 MyBatis-Plus 或 Boot 4 的 Starter。负责人已授权独立 [Draft PR #12](https://github.com/kun520c/aircraft-war-android/pull/12) 先验证 A1，当前在原功能分支迁移 Mapper；#11 仍仅提交文档，两个 PR 不互相合入，也不自动进入 A2。初始 A1 为 `c4f7245ea6611301e125e074f3640d7b8fb844ba`，新实现及测试结果由 #12 单独记录，不视为公共协议审核通过。
 
 ## 1. 结论与业务范围
 
@@ -156,7 +158,13 @@ CREATE TABLE auth_refresh_token (
 
 ### 5.3 事务、持久化与清理
 
-采用 Spring JDBC（`JdbcClient`/`JdbcTemplate`）与显式 SQL、`@Transactional`、Flyway 版本化迁移；无需同时引入 JPA/MyBatis。数据库运行账户只授权业务 DML，迁移账户单独授权 DDL；真实凭据从受控外部配置读取，不放入 Git。未来测试使用专用临时 MySQL/Testcontainers，不对用户现有库运行迁移。
+采用 **MyBatis + Mapper + MySQL + Flyway + Spring 事务**。业务 SQL 放在按业务组织的 Mapper XML 中，接口使用 `@Mapper`，参数使用 `#{...}` 绑定，不使用 `${...}` 拼接外部输入。Repository 保留输入规范化、服务端 ID、时间处理及事务边界，数据库访问委托给 Mapper；生产业务不得直接使用 `JdbcTemplate`/`JdbcClient` 编写 SQL，不增加 JPA 或 MyBatis-Plus。
+
+结果使用明确的 `resultMap` 与数据库行 DTO：A1 的 `AccountRow` 逐字段映射 UUID 文本、username、nickname、状态枚举、long 类型 authVersion 和 LocalDateTime；Repository 显式进行 UUID 解析及 UTC Instant 转换。DATETIME(6) 通过 LocalDateTime 类型处理器读取，不能因默认时区或隐式自动映射丢失字段、偏移时间。MyBatis-Spring 的 SqlSession 与 Spring 事务管理器使用同一 DataSource，`@Transactional` 统一控制提交/回滚，不手工提交 Mapper 会话。MyBatis 底层仍使用 JDBC 驱动和 HikariCP，这不代表继续以 Spring JDBC 作为业务编程方案。[官方 Starter 兼容说明](https://mybatis.org/spring-boot-starter/mybatis-spring-boot-autoconfigure/)与[事务说明](https://mybatis.org/spring/transactions.html)。
+
+数据库运行账户只授权业务 DML，迁移账户单独授权 DDL；真实凭据从受控外部配置读取，不放入 Git。测试使用专用临时 MySQL/Testcontainers，不对用户现有库运行迁移。测试可使用 JDBC/JdbcTemplate 独立验证原始约束、时间值、事务可见性和隔离清理，不能借此保留生产业务直连 SQL。
+
+A1 的阶段性实现只创建 `password_hash=NULL`、`DISABLED` 记录，数据库约束禁止无凭据的 ACTIVE 账号；没有密码输入或可认证的测试账号。第 5.2 节的密码非空 DDL 仍是后续认证闭环目标，A1 的可空预留和已实测约束以 #12 迁移为准。本次 Mapper 调整不改变该迁移、唯一性或身份语义。
 
 注册在完成限流、输入校验、密码哈希后插入玩家。预先查重只能改善提示，最终由唯一约束裁决并发注册，冲突映射 409。密码哈希不放在持行锁的临界区中。
 
@@ -285,7 +293,7 @@ HTTP 200，与登录相同的八个字段。假设在 08:15 刷新，账号和 r
 
 维持 Java 21 / Spring Boot 3.5.16；Security 由现有 Boot BOM 管理，不自行拼接 7.x 依赖。核查时 [Boot 3.5 依赖表](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)列出 Security 6.5.11；正式实现再以 Gradle dependencyInsight 确认解析版本。
 
-拟新增 `spring-boot-starter-security`、JDBC、MySQL 驱动、Flyway（含 MySQL 支持）、`spring-security-test` 与 Argon2 所需 Bouncy Castle。B02.2 再引入原生 WebSocket starter；不同时引入 STOMP、Spring Session、OAuth Authorization Server 或 JWT 库。
+持久化采用官方 `org.mybatis.spring.boot:mybatis-spring-boot-starter:3.0.5`，由其接入 MyBatis-Spring 与 JDBC/Hikari 基础设施，保留 Boot 管理的 MySQL 驱动和 Flyway（含 MySQL 支持）。后续认证阶段再新增 `spring-boot-starter-security`、`spring-security-test` 与 Argon2 所需 Bouncy Castle；A1 不提前集成密码业务。B02.2 再引入原生 WebSocket starter；不同时引入 STOMP、Spring Session、OAuth Authorization Server 或 JWT 库。
 
 1. `SecurityFilterChain` 匹配 HTTP API 与 `/ws/v1/battle`，只放行明确方法的注册、登录、刷新、退出及现有健康检查；其余未列出的路径默认拒绝。旧 `/api/v1/sessions` 专门定义为不受支持的 404，不能落回访客创建逻辑。
 2. 登录 Controller 严格解析 DTO，再调用 `AuthenticationManager`。`DaoAuthenticationProvider` 经 `UserDetailsService` 加载账号，用 `PasswordEncoder` 匹配密码。成功凭据在返回前擦除，不将密码带入响应或业务 principal。
@@ -446,7 +454,8 @@ COOP 两人的 `(matchId, playerId)` 在同一事务写入，用同一份不可�
 - **重构错误**：`SessionException.java` → `AuthException.java`/公共安全错误 DTO；分类覆盖业务冲突、认证、授权、限流、数据库不可用，删除 `SESSION_CAPACITY_EXCEEDED` 访客语义。
 - **废弃并不迁入**：`SessionController.java` 的 `/api/v1/sessions` 路由，以及 `InMemorySessionStore.java` 的生产实现。测试可使用小 fake，但不复制成生产 fallback，也不新增与它并行的“账号 HashMap”。仓库当前并没有名为 `SessionStore` 的接口，只有具体 `InMemorySessionStore`。
 - **新增**：`AuthController`、`PlayerController`、`PlayerAccount`、`AuthenticatedPlayer`、`AccountUserDetailsService`、`AccountRepository`、`AuthSessionRepository`、`RefreshTokenRepository`、`SecurityConfiguration`、`OpaqueTokenAuthenticationFilter`、`OpaqueTokenAuthenticationProvider`、认证入口/拒绝处理器，以及必要的请求/响应 DTO。仅在职责确有需要时独立成类，避免每条 SQL 一个 Service。
-- **后续新增**：B02.2 的握手/连接注册表与 B09 的连接代次、撤销通知；B02-A1 的 JDBC/Flyway 依赖、迁移与隔离测试配置。以上文件名为职责建议，尚不存在，不伪造本地源码链接。
+- **A1 持久化**：`AccountMapper`、按账号业务组织的 Mapper XML、明确结果映射的 `AccountRow`、MyBatis Starter/Flyway 依赖、迁移与隔离测试配置，在独立 #12 验证；本设计分支不包含这些源码。
+- **后续新增**：B02.2 的握手/连接注册表与 B09 的连接代次、撤销通知。后续认证及业务存储同样通过 Mapper 访问数据库；以上后续文件名为职责建议，不伪造本地源码链接。
 
 ### 12.3 测试如何迁移
 
@@ -465,7 +474,7 @@ COOP 两人的 `(matchId, playerId)` 在同一事务写入，用同一份不可�
 2. 设计 PR 在内容上讨论替代 #9/#10，在 Git 上没有依赖。与它们共同修改 PROTOCOL/ARCHITECTURE/WORK_SPLIT/DEVELOPMENT_GUIDE，存在语义及文本冲突，不能按“#9 → #10 → 设计 PR”顺序合并。
 3. 本轮让 #9/#10 保持原状。设计审核通过后，负责人可先在 #10 记录“被账号方案替代”并关闭，保留 head 分支，再关闭 #9 并保留引用；不先改 #10 base 为 main，避免它突然展开全部待废弃契约。
 4. 如果负责人坚持保留 #9 的其他文档价值，必须先逐段剥离访客作为未来入口的内容，再单独评审；默认采用新设计 PR 替代，不强推覆写已审历史。
-5. 新账号实现从**已合并设计后的 main** 开始，只移植第 12.2/12.3 节选定文件或方法，记录来源 SHA。#10 旧访客 Controller/Store 不得进入 main。设计未批准时，只允许继续文档修订，本轮不会自行开始 A1。
+5. 2026-11-11 后端负责人已授权 A1 从当前 main 独立验证，并创建 Draft #12；现继续在其 `feature/server-account-persistence` 原分支追加 Mapper 调整，#11 在 `docs/account-auth-redesign-20261111` 原分支追加文档提交。该授权只覆盖 A1，不等于设计或公共协议已冻结。仅移植第 12.2/12.3 节选定内容并记录来源 SHA；#10 旧访客 Controller/Store 不得进入 main。两分支不互相 merge/cherry-pick，不创建重复 PR、不强推、不自动合并。
 6. 原 C05a、B02.1 接入说明、学习导航和测试历史通过固定 SHA/PR 留存；不修改历史迁移与验收报告。若后续需要把旧文档归档到 main，单独提交带历史标签的副本，并重新校验其中源码链接。
 
 合并前检查 `git diff origin/main...HEAD --name-only` 必须只有预期 Markdown；`game-server/`、`game-core/`、`android-app/`、构建文件、迁移历史目录没有增量。PR 审查同时看提交祖先，不能只看最后一个提交的 diff。
@@ -522,7 +531,7 @@ COOP 两人的 `(matchId, playerId)` 在同一事务写入，用同一份不可�
 
 以下仅是后续学习导航，**本轮不开始授课或学习验收**。设计审核后，每阶段按“原理 → 核心源码 → 测试 → 理解验收”进行：
 
-1. **A1：数据库事务与稳定身份。** 理解唯一约束、行锁、回滚和 ID 生命周期；阅读 AccountRepository/迁移；通过并发注册与重启测试解释“身份为什么不变”。
+1. **A1：Mapper、数据库事务与稳定身份。** 阅读 AccountRepository → AccountMapper → Mapper XML/resultMap → AccountRow → PlayerAccount，以及 Flyway 迁移；理解参数绑定、UUID/UTC 微秒转换、唯一约束、Spring 事务与 ID 生命周期。通过同事务提交/回滚、并发插入及重建应用测试解释“身份为什么不变”，不把 JDBC 底层机制误认为业务仍直接使用 JdbcTemplate。
 2. **A2：PasswordEncoder 与用户加载。** 理解盐、自适应哈希、UserDetailsService、DaoAuthenticationProvider；阅读登录链；用错误密码/未知用户/禁用测试说明认证结果如何形成。
 3. **A3：Filter Chain、Authentication、SecurityContext。** 理解 Filter 与 Controller 边界、认证/授权差异、ThreadLocal 清理；沿一次 Bearer 请求定位 principal 到 playerId 的转换；解释为什么 username 不应充当业务主键。
 4. **A3：Token 签发、校验、轮换、撤销。** 阅读 TokenService 与事务方法；用 Clock 和并发测试解释到期边界、重放、响应丢失及退出/刷新竞态。
@@ -540,6 +549,6 @@ COOP 两人的 `(matchId, playerId)` 在同一事务写入，用同一份不可�
 - 实际部署 MySQL 版本/权限、TLS、哈希耗时、校园 NAT 限流和账号遗失后无找回路径；这些属于实现验收前提，不是本轮已验证能力。
 - 服务崩溃不能恢复内存房间，未落库结算可能丢失；Android 人力和双真机可用性决定能否在 12-10 达到完整跨端验收。
 
-**下一阶段最小 Codex 任务建议（仅在审核后执行）**：从合并本设计后的 main 新建 `feature/server-account-persistence`，只完成 B02-A1：引入 Boot 管理的 JDBC/MySQL/Flyway、实现 player_account 的版本化迁移和最小 repository，按本契约实现 username 规范化与唯一约束；在隔离 MySQL 测试库验证重复用户名并发、同昵称允许、事务回滚、稳定 playerId 和密码哈希字段不外泄。保留现有健康检查并明确数据库就绪行为；不操作真实库，不开发 WS/Core/Android，不把 auth_session/refresh 接口提前拼成半成品。交付小 Draft PR、实际测试结果与源码导航，停在 A1 的理解验收点。
+**当前 A1 调整（已授权，仍为 Draft）**：更新已有 #12 的 `feature/server-account-persistence`，使用官方 MyBatis Starter 3.0.5、Mapper 接口/XML、MySQL、Flyway 和 Spring 事务。保留已验证的 player_account 迁移、username 规范化、唯一约束、NULL 密码哈希及 DISABLED 状态；完整重跑原有 108 项测试并增加 XML 加载、完整字段映射、参数绑定和事务参与的实际验证。只使用隔离 MySQL，不操作已有业务库，不开发 WS/Core/Android，不新增 auth_session/refresh 或注册登录入口。更新实现与学习导航，停在 A1 的理解验收点；#11 单独同步设计文档，两份 PR 都保持 Draft。
 
 后续 A2/A3 完成密码编码与认证闭环时再创建 session/refresh 表及入口；A1 不提供任何可用的注册/登录 HTTP 功能，不用明文密码占位。设计提交只证明方案和文档得到整理，不能作为账号体系已实现或安全验收通过的证据。

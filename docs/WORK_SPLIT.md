@@ -6,14 +6,14 @@
 
 ## 任务与交付物
 
-状态（2026-11-11）：Core 单机迁移及 M12 终审已随 PR #8 合入 main；Android 接入与多人增量仍需单独验收。C05a/#9 与 B02.1/#10 是尚未合并的 Draft stacked PR，后者已有访客实现和历史本地测试，现拟由[正式账号设计](server/ACCOUNT_AUTH_REDESIGN.md)替代。新账号、Spring Security、MySQL 和 WebSocket 均未实现；后端认可旧规则不等于 Android 审核新协议。
+状态（2026-11-11）：Core 单机迁移及 M12 终审已随 PR #8 合入 main；Android 接入与多人增量仍需单独验收。C05a/#9 与 B02.1/#10 是尚未合并的 Draft stacked PR，后者已有访客实现和历史本地测试，现拟由[正式账号设计](server/ACCOUNT_AUTH_REDESIGN.md)替代。main 尚无新账号、Spring Security、MySQL 和 WebSocket 实现；A1 数据库基础已在独立 Draft #12 验证，当前统一迁移到 MyBatis Mapper。后端认可技术路线不等于 Android 审核新协议。
 
 ### 后端
 
 - **B01 Spring Boot 初始化（骨架已提交）。** 服务端独立构建、健康检查测试返回 `UP`。完整仓库及 JDK 21 就绪后复验。
 - **B02 REST 与 WebSocket 基础通信。** 按下述账号子阶段及 B02.2 交付；公共协议仍须审核，不把一个子任务通过视为整项完成。
 - **B02.1 访客签发与校验（历史 Draft 实现，拟替代）。** 保留 #10 的代码和测试历史，main 不引入旧 `/api/v1/sessions` 路由；可复用校验、时钟、随机凭据及测试方法，不能继续依赖进程内访客身份开发长期战绩。
-- **B02-A1 MySQL 与稳定账号基础（提案）。** 提前引入 JDBC/Flyway、player_account 约束与 repository；隔离 MySQL 验证唯一 username、可重复 nickname、事务与稳定 playerId。此阶段无注册/登录 HTTP 入口。
+- **B02-A1 MySQL 与稳定账号基础（独立 Draft #12 验证中）。** 统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5；Repository 委托 Mapper XML 执行 SQL，明确 UUID、状态、authVersion 与 UTC 微秒映射。隔离 MySQL 验证唯一 username、可重复 nickname、事务与稳定 playerId。此阶段只能创建无密码哈希的 DISABLED 记录，无注册/登录 HTTP 入口；设计和实现 PR 保持独立 Draft。
 - **B02-A2 注册与密码登录（提案）。** 基于 A1、评审后的账号契约和 PasswordEncoder/AuthenticationManager，建立注册、密码验证与登录事务；不得上线明文密码占位或无保护账号入口。与 A3 完成完整认证闭环后验收。
 - **B02-A3 凭据与安全链（提案）。** session/refresh 表、不透明 access/refresh、轮换重放/退出、单设备替换、me、完整 Security Filter Chain、限流与脱敏；验证重启、并发及响应丢失，不只是给旧 B02.1 加过滤器。
 - **B02.2 原生 WebSocket 最小通信（后续）。** 依赖 A1–A3 与握手/信封审核；实现有效 Bearer 握手、心跳与版本/错误处理，预留连接代次。新连接拒绝过期凭据，已认证 RUNNING 当前对局不因自然到期中断。

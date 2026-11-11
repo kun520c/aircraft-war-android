@@ -2,7 +2,9 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-main 已包含 Android 启动页、Spring Boot 健康检查及完成单机迁移验收的 Java 11 game-core。访客会话仅在未合并的 Draft PR #10；正式账号、Spring Security 和 MySQL 的[重设计方案](docs/server/ACCOUNT_AUTH_REDESIGN.md)仍是提案，尚未实现。课程需求见[项目需求](docs/REQUIREMENTS.md)，后端近期顺序见[账号调整后的交付计划](docs/WORK_SPLIT.md#账号调整后的近期顺序)，课程验收门槛见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
+main 已包含 Android 启动页、Spring Boot 健康检查及完成单机迁移验收的 Java 11 game-core。访客会话仅在未合并的 Draft PR #10；正式账号与 Spring Security 的[重设计方案](docs/server/ACCOUNT_AUTH_REDESIGN.md)仍待审，main 尚无账号数据库实现，A1 持久化在独立 Draft #12 验证。课程需求见[项目需求](docs/REQUIREMENTS.md)，后端近期顺序见[账号调整后的交付计划](docs/WORK_SPLIT.md#账号调整后的近期顺序)，课程验收门槛见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
+
+2026-11-11 技术决定：业务数据库访问统一采用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 MyBatis Starter 为 3.0.5。A1 在独立 [Draft PR #12](https://github.com/kun520c/aircraft-war-android/pull/12) 验证，main 尚未包含此实现；本设计分支只更新文档，不冻结公共协议或提前进入注册登录阶段。
 
 ## 工程目录
 

@@ -14,7 +14,7 @@ cd aircraft-war-android
 已登记 GitHub SSH 密钥且网络限制 22 端口时，可将 Clone 地址换成 `ssh://git@ssh.github.com:443/kun520c/aircraft-war-android.git`。
 
 - macOS、Windows 和 Linux 都需 Git、JDK 21，以及能访问 Gradle、Maven Central 和对应插件仓库的网络。用 `java -version` 检查命令行 JDK，IDE 中将 Gradle JVM 设为 JDK 21。三个模块均自带 Gradle Wrapper。
-- 后端在 IntelliJ IDEA 选择 **Open**，打开 `game-server/` 并按 Gradle 工程导入。启动类是 `GameServerApplication`。当前 main 骨架不需要 MySQL；拟定 B02-A1 引入隔离的开发/测试 MySQL 与 Flyway，不能把未来迁移直接运行到已有真实数据库。
+- 后端在 IntelliJ IDEA 选择 **Open**，打开 `game-server/` 并按 Gradle 工程导入。启动类是 `GameServerApplication`。当前 main 骨架不需要 MySQL；独立 Draft #12 的 B02-A1 使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5，测试需要 Docker。Mapper XML 必须明确字段映射与参数绑定，生产业务不得直接使用 JdbcTemplate；不能把迁移运行到已有真实数据库。
 - Android 在 Android Studio 打开 `android-app/`。在 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0 和 Platform Tools；按需配置 API 26 或以上的模拟器或真机。IDE 会生成本机 `local.properties`，也可通过 `ANDROID_HOME` 指向 SDK。
 - 保留相邻的 `game-core/`。首次同步须下载 Gradle 和依赖，服务端与核心构建无需 Android SDK。
 

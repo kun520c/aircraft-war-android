@@ -17,7 +17,7 @@
 
 注册生成稳定 playerId；username 唯一且用于登录，nickname 可重复且只用于显示。Spring Security 将密码认证或不透明 Bearer 校验的结果转成可信 principal，业务只使用其中的 playerId；禁止读取客户端 playerId 决定所有者。账号与登录会话、连接、房间/对局分别管理生命周期。
 
-MySQL 保存账号、当前单设备登录会话和 refresh 轮换历史，只保存密码安全哈希与随机 token 哈希。推荐 Argon2id、15 分钟 access 与绝对 7 天 session/refresh，刷新原子轮换且识别重放；这些是待审初值，尚未配置或验证。JDBC/Flyway 负责持久化与迁移，无 Redis 必要依赖。
+MySQL 保存账号、当前单设备登录会话和 refresh 轮换历史，只保存密码安全哈希与随机 token 哈希。推荐 Argon2id、15 分钟 access 与绝对 7 天 session/refresh，刷新原子轮换且识别重放；这些是待审初值，尚未配置或验证。业务持久化技术路线已确定为 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 固定 3.0.5 适配 Boot 3.5；SQL 集中在 Mapper XML，生产业务不直接使用 JdbcTemplate。A1 在独立 Draft #12 验证，只能创建无密码哈希的 DISABLED 账号；后续认证语义仍待审。无 Redis 必要依赖。
 
 HTTP 与新 WebSocket 握手通过安全链认证；房间线程显式持有不可变身份、sessionId 和连接代次，不依赖请求线程 SecurityContext。进行中对局不因 token 自然到期终止，但只可继续当前 matchId；新连接仍须有效凭据。退出/禁用/重放撤销另行使连接失效。完整事务、撤销竞态、数据库故障和多设备语义见重设计第 5–9 节。
 
