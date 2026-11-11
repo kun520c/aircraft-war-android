@@ -13,8 +13,7 @@ import edu.hitsz.aircraftwar.core.observer.PropObserver;
  */
 public final class MobEnemy extends AbstractAircraft implements PropObserver {
     /**
-     * 沿用 {@code MobEnemyFactory} 无参构造的字段初值 30。
-     * 简单模式 25、困难模式 45 和 {@code scaleHp} 都还没有迁入，四参数构造不在这些规则里选择。
+     * 兼容入口沿用旧工厂的 30 点生命。按难度生成时使用该档配置的生命和倍率。
      */
     public MobEnemy(int locationX, int locationY, int speedX, int speedY) {
         this(locationX, locationY, speedX, speedY, 30);

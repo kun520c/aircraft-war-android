@@ -6,8 +6,8 @@ import edu.hitsz.aircraftwar.core.entity.BossEnemy;
 import java.util.Random;
 
 /**
- * 创建 Boss。速度 {@code (2, 0)}，无参生命 180，来自旧 {@code BossEnemyFactory}。
- * 180 是项目里的默认血量，简单和普通模式沿用它；困难模式另有自己的初始值。
+ * 创建 Boss。速度 {@code (2, 0)}，默认生命 180，来自旧 {@code BossEnemyFactory}。
+ * 难度规则可指定基础生命，由世界在生成时应用倍率。
  */
 public final class BossEnemyFactory implements AircraftFactory {
     private final int hp;

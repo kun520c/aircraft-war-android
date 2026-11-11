@@ -33,6 +33,41 @@ class CollisionRulesTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"2147483647, -1", "-2147483648, 1"})
+    void extremeCentersKeepCollisionSymmetricAndExcludeEdgeContact(int edge, int inward) {
+        FlyingObject left = FlyingObject.sizedAircraft(5, 5);
+        FlyingObject right = FlyingObject.sizedAircraft(7, 7);
+        left.setLocation(edge, edge);
+
+        right.setLocation(edge + 5 * inward, edge + inward);
+        assertTrue(left.crash(right), "left vs right overlap");
+        assertTrue(right.crash(left), "right vs left overlap");
+
+        right.setLocation(edge + 6 * inward, edge + inward);
+        assertFalse(left.crash(right), "left vs right horizontal contact");
+        assertFalse(right.crash(left), "right vs left horizontal contact");
+
+        right.setLocation(edge + 5 * inward, edge + 2 * inward);
+        assertFalse(left.crash(right), "left vs right vertical contact");
+        assertFalse(right.crash(left), "right vs left vertical contact");
+    }
+
+    @Test
+    void largeWidthsAreAddedBeforeHalvingWithoutOverflow() {
+        FlyingObject left = FlyingObject.sizedAircraft(Integer.MAX_VALUE, 5);
+        FlyingObject right = FlyingObject.sizedAircraft(Integer.MAX_VALUE, 7);
+        left.setLocation(0, 200);
+
+        right.setLocation(Integer.MAX_VALUE - 1, 200);
+        assertTrue(left.crash(right));
+        assertTrue(right.crash(left));
+
+        right.setLocation(Integer.MAX_VALUE, 200);
+        assertFalse(left.crash(right));
+        assertFalse(right.crash(left));
+    }
+
+    @ParameterizedTest
     @CsvSource({"12.9, -3.9, 12, -3", "-12.9, 3.9, -12, 3", "-0.9, 0.9, 0, 0"})
     void setLocationTruncatesTowardZero(double x, double y, int expectedX, int expectedY) {
         FlyingObject mob = new FlyingObject(EntityKind.MOB_ENEMY, 200, 200);

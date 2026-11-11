@@ -11,7 +11,7 @@ import java.util.Random;
  *
  * <p>位移直接复制旧 {@code EliteEnemyPLUS.forward}。冻结时只调用 {@code move}，
  * 不增加转向计数，也不把中心钳回场内。未冻结时每 30 步以 0.4 的概率反向，
- * 然后按当前方向移动；中心落到 0 或 512 之外时钳到 1 或 511。
+ * 然后按当前方向移动；中心触及或越过 0 或 512 时钳到 1 或 511。
  * 这里不用基类 {@code forward} 的反弹，也不和 Boss 的整步相加共用一个方法。
  * 随机数来自构造时传入的本局 {@link Random}，不调用 {@code Math.random()}。
  */

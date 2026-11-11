@@ -11,9 +11,9 @@ import java.util.Random;
  *
  * <p>不调用 {@link FlyingObject#forward()} 或 {@code move}。每步先处理 40 步一次、
  * 概率 0.15 的随机转向，再执行 {@code locationX += speedX * moveDirection}，
- * 越界后钳到 1 或 511。没有横向余量，速度缩放也不参与这一步。
+ * 中心触及或越过边界时钳到 1 或 511。没有横向余量，速度缩放也不参与这一步。
  * {@code onFreeze} 为空，因此观察者通知不会让它停下；即便外部调用了 {@code freeze}，
- * 这个位移也不读取冻结计数。纵向速度保持 0，中心 y 不变，也不会因落到底部而失效。
+ * 这个位移也不读取冻结计数。工厂给 Boss 配置纵速 0；移动时中心 y 不变，也不会因触底而失效。
  */
 public final class BossEnemy extends AbstractAircraft implements PropObserver {
     private static final int DIRECTION_CHANGE_INTERVAL = 40;

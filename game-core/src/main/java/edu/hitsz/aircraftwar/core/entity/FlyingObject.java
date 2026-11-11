@@ -83,8 +83,8 @@ public class FlyingObject {
     }
 
     /**
-     * 构造时写入的横向整数速度。
-     * 冻结和减速不改变它；{@link #getSpeedY()} 才会把纵向速度截成当前有效值。
+     * 当前未缩放的横向速度。普通移动触及边界时会改变它的符号。
+     * 冻结、减速和倍率不改变这个值；{@link #getSpeedY()} 返回有效纵向速度。
      */
     public int getSpeedX() {
         return speedX;
@@ -129,7 +129,7 @@ public class FlyingObject {
     }
 
     /**
-     * 普通实体前进一步。先完成位移，再在中心越过左右边界时反向。
+     * 普通实体前进一步。先完成位移，再在中心触及或越过左右边界时反向。
      * 反向不把中心夹回场内，所以中心可以停在 0 以外，例如 -2 或 514。
      * 冻结时 {@code move} 返回 false，本步不反向。
      */
@@ -143,7 +143,7 @@ public class FlyingObject {
     /**
      * 直线移动共用的一步。一次调用只积分一次。
      * 冻结的最后一步仍然不移动，并且不减少减速剩余步数。
-     * 水平方向参数留给后续蛇形移动；Boss 和冲刺不能改走这里。
+     * 精锐和王牌传入当前横向方向；Boss 和冲刺各自处理位移。
      */
     protected final boolean move(int horizontalDirection) {
         if (freezeTicks > 0) {

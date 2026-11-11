@@ -6,7 +6,7 @@ import edu.hitsz.aircraftwar.core.entity.SuperEliteEnemy;
 import java.util.Random;
 
 /**
- * 创建王牌敌机。速度 {@code (1, 8)}，无参生命 30，来自旧 {@code SuperEliteEnemyFactory}。
+ * 创建王牌敌机。速度 {@code (1, 8)}，默认生命 30，来自旧 {@code SuperEliteEnemyFactory}。
  */
 public final class SuperEliteEnemyFactory implements AircraftFactory {
     private final int hp;

@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 二十发环射。Boss 和超级火力道具以后复用它；本类不管理 Boss，也不计火力持续时间。
+ * 二十发环射，用于 Boss 和拾取超级火力后的英雄。
  *
  * <p>对应桌面 {@code CircleShootStrategy}。角度是 {@code 2 * Math.PI * i / 20}，基础速度是 4。
  * 横速先做 {@code (int) (4 * Math.cos(angle))}，纵速先做 {@code (int) (4 * Math.sin(angle))} 再加方向。

@@ -7,12 +7,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 三发散射。王牌敌机和普通火力道具以后使用它。
+ * 三发散射，用于王牌敌机和拾取普通火力后的英雄。
  *
  * <p>对应桌面 {@code ScatterShootStrategy}。固定 3 发，横向速度依次是 -2、0、2。
  * 纵坐标和纵向速度与直射相同。英雄弹的横向出生偏移用
  * {@code (i * 2 - shootNum + 1) * 10}，得到 -20、0、20。
- * 敌弹用 {@code (i - 1) * 10}，得到 -10、0、10。两套偏移保持原来的写法，不合成一个公式。
+ * 敌弹用 {@code (i - 1) * 10}，得到 -10、0、10。
  */
 public final class ScatterShootStrategy implements ShootStrategy {
     private final boolean hero;

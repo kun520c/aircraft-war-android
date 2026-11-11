@@ -19,7 +19,7 @@ public final class Bullet extends FlyingObject implements PropObserver {
     static final int ENEMY_FREEZE_TICKS = 125;
 
     /**
-     * 保留已有的四参数调用。威力使用 {@code BaseBullet} 字段初值 0。
+     * 保留不传威力的构造入口。威力使用 {@code BaseBullet} 字段初值 0。
      * 旧射击策略总会传入实际威力；0 不是某一种难度的子弹规则。
      */
     public Bullet(EntityKind kind, int locationX, int locationY, int speedX, int speedY) {
@@ -27,7 +27,7 @@ public final class Bullet extends FlyingObject implements PropObserver {
     }
 
     /**
-     * 保存这发子弹的威力。0 合法，四参数构造靠它保持旧调用。
+     * 保存这发子弹的威力。0 合法，也是兼容构造的默认值。
      * 负数抛出 {@link IllegalArgumentException}，调用方拿不到这发子弹。
      */
     public Bullet(EntityKind kind, int locationX, int locationY, int speedX, int speedY, int power) {
