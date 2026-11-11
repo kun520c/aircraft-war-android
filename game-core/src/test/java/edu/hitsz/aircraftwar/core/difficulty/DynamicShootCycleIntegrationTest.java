@@ -41,6 +41,19 @@ class DynamicShootCycleIntegrationTest {
         }
     }
 
+    @Test
+    void directApplyBindsTheDefaultRulesToTheRealFrameLoop() {
+        CoreWorld world = new CoreWorld(1L);
+        HardDifficultyRules rules = new HardDifficultyRules();
+        rules.apply(world);
+        fillSpawnCapacity(world, rules);
+
+        advanceTo(world, 749);
+        assertCycles(world, 14, 14);
+        assertEquals(750, world.step().getTick());
+        assertCycles(world, 15, 13);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void explicitFixedRulesRetainTheMigrationCompatibilityScenario(boolean hard) {

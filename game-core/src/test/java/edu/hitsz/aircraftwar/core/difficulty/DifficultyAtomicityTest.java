@@ -75,6 +75,64 @@ class DifficultyAtomicityTest {
     }
 
     @Test
+    void directApplyCannotReplaceTheWorldsBoundDifficulty() {
+        CoreWorld world = new CoreWorld(11L);
+        CoreWorld control = new CoreWorld(11L);
+        world.useDifficulty(new HardDifficultyRules());
+        control.useDifficulty(new HardDifficultyRules());
+        int[] initialHooks = {0};
+        AbstractDifficultyRules replacement = new AbstractDifficultyRules() {
+            public Difficulty difficulty() { return Difficulty.EASY; }
+            protected int heroMaxHp() { initialHooks[0]++; return 1200; }
+            protected int enemySpawnCycle(int step) { return 28; }
+            protected int heroShootCycle(int step) { return 24; }
+            protected boolean hasBoss() { return false; }
+            protected int bossScoreInterval() { return 100; }
+        };
+
+        assertThrows(IllegalStateException.class, () -> replacement.apply(world));
+        assertEquals(0, initialHooks[0]);
+        assertEquals(control.view().getHero(), world.view().getHero());
+        assertEquals(12, world.getEnemySpawnCycle());
+        assertEquals(14, world.getHeroShootCycle());
+        assertEquals(14, world.getEnemyShootCycle());
+        assertTrue(world.isBossEnabled());
+        assertEquals(120, world.getBossScoreInterval());
+        assertEquals(0.7, world.getPropDropProbability());
+
+        world.placeElitePlusEnemy(100, 100, 40);
+        control.placeElitePlusEnemy(100, 100, 40);
+        assertEquals(control.view().getEnemies(), world.view().getEnemies());
+        for (int i = 0; i < 24; i++) {
+            assertEquals(control.step().getEnemies(), world.step().getEnemies());
+        }
+
+        CoreWorld other = new CoreWorld(2L);
+        replacement.apply(other);
+        assertEquals(1, initialHooks[0]);
+        assertEquals(1200, other.view().getHero().getHp());
+    }
+
+    @Test
+    void failedDirectApplyCanRetryTheSameBinding() {
+        CoreWorld world = new CoreWorld(1L);
+        int[] cycle = {0};
+        HardDifficultyRules rules = new HardDifficultyRules(s -> cycle[0], new FixedShootCycle(14));
+
+        assertThrows(IllegalArgumentException.class, () -> rules.apply(world));
+        assertEquals(1000, world.view().getHero().getHp());
+        assertEquals(0, world.getEnemySpawnCycle());
+        assertFalse(world.isBossEnabled());
+
+        cycle[0] = 14;
+        rules.apply(world);
+        assertEquals(800, world.view().getHero().getHp());
+        assertEquals(14, world.getHeroShootCycle());
+        assertTrue(world.isBossEnabled());
+        assertThrows(IllegalStateException.class, () -> world.useDifficulty(rules));
+    }
+
+    @Test
     void aFailedDynamicStepDoesNotConsumeALogicalTick() {
         CoreWorld world = new CoreWorld(1L);
         int[] cycle = {14};

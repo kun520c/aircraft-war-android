@@ -2,7 +2,7 @@ package edu.hitsz.aircraftwar.core.difficulty;
 
 /**
  * 无状态、不可变的递减周期：{@code max(minCycle, initialCycle - decrement * step)}。
- * 单位均为逻辑步；周期越短，射击越快。敌机最终递减量和下限由调用方在批准后配置。
+ * 周期以逻辑步计，周期越短，射击越快。普通和困难难度的无参构造提供默认参数。
  */
 public final class DecreasingShootCycle implements ShootCycleRule {
     private final int initialCycle;

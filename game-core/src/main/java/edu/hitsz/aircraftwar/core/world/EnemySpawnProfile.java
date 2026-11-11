@@ -4,8 +4,7 @@ package edu.hitsz.aircraftwar.core.world;
  * 敌机随机生成使用的固定参数。
  *
  * <p>概率沿用旧 {@code Game.spawnEnemy} 的抽样顺序：王牌、精锐、精英、普通。
- * 三个阈值是累积上限，不是各自的独立概率。具体数值由难度规则以后填入，
- * 这里不写死简单、普通或困难的某一套。
+ * 三个阈值依次划分同一次抽样的区间，由对应的难度规则提供默认值。
  */
 public final class EnemySpawnProfile {
     private final int maxAlive;

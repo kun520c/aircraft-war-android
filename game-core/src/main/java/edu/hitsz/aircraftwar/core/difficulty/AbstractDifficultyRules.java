@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.core.difficulty;
 
 import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.world.CoreWorld;
 import edu.hitsz.aircraftwar.core.world.EnemySpawnProfile;
 import edu.hitsz.aircraftwar.core.world.WorldView;
@@ -11,7 +12,6 @@ import edu.hitsz.aircraftwar.core.world.WorldView;
  * <p>{@link #advanceFrame(Frame)} 固定真实游戏阶段及致命碰撞的短路顺序；
  * {@link #apply(CoreWorld)} 固定参数安装与更新，子类只覆盖数值钩子。
  * 它不持有敌机、子弹或英雄，唯一的战场仍是 {@link CoreWorld}。
- * 射击策略是另一套模式，不能把更换弹道叫成模板方法。
  *
  * <p>骨架顺序：首次安装静态参数，然后按当前递进刷新周期和倍率。
  * 静态参数的钩子顺序是英雄生命、敌机数量和基础生命、抽样阈值、Boss 资格、
@@ -100,16 +100,37 @@ public abstract class AbstractDifficultyRules {
         protected abstract WorldView snapshot();
     }
 
+    /** 首次应用通过世界绑定难度；此后只更新已绑定世界的动态参数。 */
     public final void apply(CoreWorld world) {
         if (world == null) {
             throw new IllegalArgumentException("world");
         }
-        if (bound != null && bound != world) {
+        if (bound == null) {
+            bindThroughWorld(world);
+            return;
+        }
+        if (bound != world) {
             throw new IllegalStateException("difficulty rules belong to one world");
         }
-        if (world.isGameOver() || (!installed && world.getElapsedTicks() != 0)) {
-            throw new IllegalStateException("initial difficulty must precede play");
+        if (world.isGameOver()) {
+            throw new IllegalStateException("difficulty cannot be applied after game over");
         }
+        applyParameters(world);
+    }
+
+    private void bindThroughWorld(CoreWorld world) {
+        // 先登记候选世界。useDifficulty 通过唯一绑定检查后回调 apply，此时只安装参数。
+        bound = world;
+        try {
+            world.useDifficulty(this);
+        } finally {
+            if (!installed) {
+                bound = null;
+            }
+        }
+    }
+
+    private void applyParameters(CoreWorld world) {
         // 所有钩子和校验先完成；失败不能安装半套参数或占用规则实例。
         int initialHeroHp = 0;
         EnemySpawnProfile profile = null;
@@ -124,9 +145,9 @@ public abstract class AbstractDifficultyRules {
             interval = bossScoreInterval();
             initialBossHp = bossHp();
             probability = propProbability();
-            requireCycle(initialHeroHp, "hero hp");
-            requireCycle(interval, "boss interval");
-            requireCycle(initialBossHp, "boss hp");
+            requirePositive(initialHeroHp, "hero hp");
+            requirePositive(interval, "boss interval");
+            requirePositive(initialBossHp, "boss hp");
             if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
                 throw new IllegalArgumentException("prop probability must be between 0 and 1");
             }
@@ -138,15 +159,15 @@ public abstract class AbstractDifficultyRules {
         double hpMultiplier = enemyHpMultiplier(step);
         double speedMultiplier = enemySpeedMultiplier(step);
         double bossMultiplier = bossHpMultiplier(world.getBossSpawnCount());
-        requireCycle(spawnCycle, "enemy spawn cycle");
-        requireCycle(heroCycle, "hero shoot cycle");
-        requireCycle(enemyCycle, "enemy shoot cycle");
+        requirePositive(spawnCycle, "enemy spawn cycle");
+        requirePositive(heroCycle, "hero shoot cycle");
+        requirePositive(enemyCycle, "enemy shoot cycle");
         requireFactor(hpMultiplier, "enemy hp multiplier");
         requireFactor(speedMultiplier, "enemy speed multiplier");
         requireFactor(bossMultiplier, "boss hp multiplier");
         if (!installed) {
             profile.validateHpMultiplier(hpMultiplier);
-            edu.hitsz.aircraftwar.core.entity.AbstractAircraft.scaledPositiveHitPoints(initialBossHp, bossMultiplier);
+            AbstractAircraft.scaledPositiveHitPoints(initialBossHp, bossMultiplier);
             // 先清除开局手动倍率，避免新静态参数被旧倍率交叉校验；上述整套参数已验证。
             world.setEnemySpawnMultipliers(1.0, 1.0);
             world.setBossHpMultiplier(1.0);
@@ -163,7 +184,6 @@ public abstract class AbstractDifficultyRules {
         world.setEnemyShootCycle(enemyCycle);
         world.setEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
         world.setBossHpMultiplier(bossMultiplier);
-        bound = world;
         installed = true;
     }
 
@@ -268,9 +288,9 @@ public abstract class AbstractDifficultyRules {
 
     protected abstract int bossScoreInterval();
 
-    private static void requireCycle(int cycle, String name) {
-        if (cycle <= 0) {
-            throw new IllegalArgumentException(name + " must be positive: " + cycle);
+    private static void requirePositive(int value, String name) {
+        if (value <= 0) {
+            throw new IllegalArgumentException(name + " must be positive: " + value);
         }
     }
 
