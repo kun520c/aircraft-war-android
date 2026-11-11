@@ -73,10 +73,18 @@ public abstract class AbstractDifficultyRules {
         requireFactor(speedMultiplier, "enemy speed multiplier");
         requireFactor(bossMultiplier, "boss hp multiplier");
         if (!installed) {
+            profile.validateHpMultiplier(hpMultiplier);
+            edu.hitsz.aircraftwar.core.entity.AbstractAircraft.scaledPositiveHitPoints(initialBossHp, bossMultiplier);
+            // 先清除开局手动倍率，避免新静态参数被旧倍率交叉校验；上述整套参数已验证。
+            world.setEnemySpawnMultipliers(1.0, 1.0);
+            world.setBossHpMultiplier(1.0);
             world.setHeroHitPoints(initialHeroHp);
             world.setEnemySpawnProfile(profile);
             world.setBossRules(boss, interval, initialBossHp);
             world.setPropDropProbability(probability);
+        } else {
+            world.validateEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
+            world.validateBossHpMultiplier(bossMultiplier);
         }
         world.setEnemySpawnCycle(spawnCycle);
         world.setHeroShootCycle(heroCycle);
@@ -158,7 +166,7 @@ public abstract class AbstractDifficultyRules {
         return 180;
     }
 
-    /** 旧 {@code Game.getPropProbability}。掉落本身还没接入，数值先留在本局。 */
+    /** 旧 {@code Game.getPropProbability}，供本局击毁掉落使用。 */
     protected double propProbability() {
         return 0.9;
     }

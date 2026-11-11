@@ -48,7 +48,7 @@ import java.util.function.LongSupplier;
  * <p>{@link #step()} 在配置了英雄射击周期后先自动射击，再推进移动、基础碰撞、清理和对局结束。
  * 未配置周期时不生成子弹。精英、精锐、王牌和 Boss 可以通过本局工厂放入战场，
  * 它们和普通敌机使用同一条移动与碰撞循环。随机方向只读取本对象持有的 {@link Random}。
- * 还没有按分数召唤 Boss、道具、难度公式、计分或经验，也不启动线程和计时器。
+ * 已包含单机 Boss、道具、难度参数、计分和经验；不启动线程和计时器。
  * 读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，不是内部实体。
  */
 public final class CoreWorld {
@@ -93,7 +93,7 @@ public final class CoreWorld {
     private int nextEventId = 1;
     private final List<AbstractProp> props = new ArrayList<>();
     private AbstractDifficultyRules difficulty;
-    /** 旧 {@code Game.getPropProbability} 的默认值。难度模板可以覆盖。掉落逻辑尚未使用它。 */
+    /** 旧 {@code Game.getPropProbability} 的默认掉率，由难度模板覆盖。 */
     private double propDropProbability = 0.9;
     /** 旧 {@code Game.FIRE_DURATION_NANOS}，8 秒。不用逻辑步代替。 */
     private final long fireDurationNanos = 8_000_000_000L;
@@ -221,6 +221,7 @@ public final class CoreWorld {
         if (hp <= 0) {
             throw new IllegalArgumentException("boss hit points must be positive: " + hp);
         }
+        AbstractAircraft.scaledPositiveHitPoints(hp, bossHpMultiplier);
         this.bossEnabled = enabled;
         this.bossScoreInterval = scoreInterval;
         this.bossHp = hp;
@@ -228,9 +229,7 @@ public final class CoreWorld {
 
     public void setBossHpMultiplier(double multiplier) {
         requireOpenWorld();
-        if (!isPositiveFinite(multiplier)) {
-            throw new IllegalArgumentException("boss hp multiplier must be positive and finite");
-        }
+        validateBossHpMultiplier(multiplier);
         this.bossHpMultiplier = multiplier;
     }
 
@@ -335,7 +334,7 @@ public final class CoreWorld {
      * 在战斗前配置本局英雄的初始生命。当前生命和最大生命都写成这个正数。
      *
      * <p>世界构造时英雄走两参数构造，那个数值只是旧静态对象在重置前的初值。
-     * 难度钩子尚未迁移，所以本局血量由调用方传入。
+     * 难度模板或调用方仅能在第一步之前配置本局血量。
      * 这里只做开局配置：不补血，不重开一局，也不清除失效标记，因此不是回血或复活。
      * 非法数值抛出 {@link IllegalArgumentException}，英雄保持调用前的生命和有效状态。
      */
@@ -352,7 +351,7 @@ public final class CoreWorld {
      *
      * <p>对应 {@code HeroController.mouseDragged} 里的坐标判断。桌面从 {@code MouseEvent}
      * 读取窗口像素；这里只接收调用方已经换成逻辑坐标的 {@code x, y}，不出现 AWT 或 Android 事件类型。
-     * 旧监听器在暂停或冲刺中直接返回。冲刺尚未迁移，这里只保留暂停这一条。
+     * 暂停、结束或冲刺中直接返回。
      * 两个坐标都要是有限值，并且落在闭区间 {@code [0, 512] × [0, 768]}。
      * 越界或非有限值时整次忽略，不把坐标夹进场内。合法值交给已有的 {@code setLocation}，两个轴都向零截断。
      * 写入是同步的，发生在 {@link #step()} 之外，和旧鼠标事件位于两次 Timer 回调之间一致。
@@ -423,6 +422,7 @@ public final class CoreWorld {
         if (profile == null) {
             throw new IllegalArgumentException("profile");
         }
+        profile.validateHpMultiplier(enemyHpMultiplier);
         this.spawnProfile = profile;
         this.maxAircraft = profile.getMaxAlive();
         this.mobFactory = new MobEnemyFactory(profile.getMobHp());
@@ -437,11 +437,23 @@ public final class CoreWorld {
      */
     public void setEnemySpawnMultipliers(double hpMultiplier, double speedMultiplier) {
         requireOpenWorld();
+        validateEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
+        this.enemyHpMultiplier = hpMultiplier;
+        this.enemySpeedMultiplier = speedMultiplier;
+    }
+
+    /** 难度模板提交前的纯校验，不改变任何世界状态。 */
+    public void validateEnemySpawnMultipliers(double hpMultiplier, double speedMultiplier) {
         if (!isPositiveFinite(hpMultiplier) || !isPositiveFinite(speedMultiplier)) {
             throw new IllegalArgumentException("spawn multipliers must be positive and finite");
         }
-        this.enemyHpMultiplier = hpMultiplier;
-        this.enemySpeedMultiplier = speedMultiplier;
+        if (spawnProfile != null) {
+            spawnProfile.validateHpMultiplier(hpMultiplier);
+        }
+    }
+
+    public void validateBossHpMultiplier(double multiplier) {
+        AbstractAircraft.scaledPositiveHitPoints(bossHp, multiplier);
     }
 
     private static boolean isPositiveFinite(double value) {
@@ -472,7 +484,8 @@ public final class CoreWorld {
 
     /**
      * 替换本局单调时钟。测试可以传入手动时钟。
-     * 默认是 {@link System#nanoTime()}。推进时钟本身不改弹道，下一次活跃步或暂停才会读取。
+     * 默认是 {@link System#nanoTime()}，只允许在第一步前替换。推进时钟本身不改弹道；
+     * 活跃步或暂停读取时间差，忽略回拨读数，暂停后恢复从新基准继续。
      */
     public void setTimeSource(LongSupplier clock) {
         requireOpenWorld();
@@ -508,9 +521,9 @@ public final class CoreWorld {
      * <p>敌弹先于英雄弹和机身。一发敌弹打死英雄后，本步不再结算后面两种碰撞，
      * 但清理和结束判断仍然执行。英雄弹按列表顺序，每发只伤害第一架仍有效且重叠的敌机。
      * 命中使用移动之后的中心，并调用已经验收的 {@code FlyingObject.crash}。
-     * 当前没有冲刺和无敌，机身碰撞只走旧代码里英雄没有无敌时的那一支：敌机失效，
-     * 英雄受到 {@code Integer.MAX_VALUE} 伤害。这里不增加恒为 false 的无敌判断。
-     * 子弹击毁才记分；Boss 被撞毁不记分、不掉道具。炸弹击毁只加分。经验升级还不在这一步里。
+     * 冲刺和复位前无敌可撞毁非 Boss 敌机并获得分数、经验；其余机身碰撞沿用旧判定。
+     * Boss 撞击即使处于无敌也致命。无敌计数在碰撞前递减，归零当步可以受到伤害。
+     * Boss 被撞毁不记分、不掉道具。炸弹和冲刺击毁计分、给经验，但不掉落道具。
      * 绑定了难度模板时，活跃步加一后先刷新该档的周期和倍率，再生成 Boss 和敌机。
      * 模板不会套用尚未批准的射击周期公式。
      * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
@@ -600,7 +613,9 @@ public final class CoreWorld {
         if (spawnProfile == null || enemySpawnCycle <= 0) {
             return;
         }
-        enemySpawnCounter++;
+        if (enemySpawnCounter < Integer.MAX_VALUE) {
+            enemySpawnCounter++;
+        }
         if (enemySpawnCounter < enemySpawnCycle || enemyAircrafts.size() >= spawnProfile.getMaxAlive()) {
             return;
         }
@@ -720,10 +735,10 @@ public final class CoreWorld {
      * Boss 的三件道具由 {@link #defeatBoss} 生成，不走概率。
      */
     private void awardKill(AbstractAircraft enemy, List<WorldEvent> events, boolean drop) {
-        score += enemy instanceof BossEnemy ? 100 : 10;
+        addScore(enemy instanceof BossEnemy ? 100 : 10);
         int levelsGained = hero.addExperience(experienceOf(enemy));
         if (levelsGained > 0) {
-            score += levelsGained * 200;
+            addScore((long) levelsGained * 200);
         }
         if (enemy instanceof BossEnemy) {
             defeatBoss((BossEnemy) enemy, events);
@@ -740,6 +755,11 @@ public final class CoreWorld {
                 pool[random.nextInt(pool.length)],
                 enemy.getLocationX(),
                 enemy.getLocationY()));
+    }
+
+    /** int 快照的表示上限饱和，不能回绕成负数并让终局快照崩溃。 */
+    private void addScore(long reward) {
+        score = (int) Math.min((long) score + reward, Integer.MAX_VALUE);
     }
 
     private static int experienceOf(AbstractAircraft enemy) {
@@ -894,8 +914,8 @@ public final class CoreWorld {
     }
 
     /**
-     * 对应 {@code Game.resolveAircraftCollisions} 在没有冲刺和无敌时的结果。
-     * 第一架重叠的有效普通敌机失效，英雄受到致命伤害，本步机身判断到此结束。
+     * 对应 {@code Game.resolveAircraftCollisions} 的冲刺、无敌及 Boss 分支。
+     * 致命撞击立即停止本步后续机身与道具处理。
      */
     private boolean resolveAircraftCollisions(List<WorldEvent> events) {
         for (AbstractAircraft enemy : enemyAircrafts) {

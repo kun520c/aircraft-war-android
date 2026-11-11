@@ -50,6 +50,14 @@ public final class EnemySpawnProfile {
         this.eliteThreshold = eliteThreshold;
     }
 
+    /** 在写入配置前校验四种敌机都不会缩放成零生命。 */
+    public void validateHpMultiplier(double multiplier) {
+        edu.hitsz.aircraftwar.core.entity.AbstractAircraft.scaledPositiveHitPoints(mobHp, multiplier);
+        edu.hitsz.aircraftwar.core.entity.AbstractAircraft.scaledPositiveHitPoints(eliteHp, multiplier);
+        edu.hitsz.aircraftwar.core.entity.AbstractAircraft.scaledPositiveHitPoints(elitePlusHp, multiplier);
+        edu.hitsz.aircraftwar.core.entity.AbstractAircraft.scaledPositiveHitPoints(superEliteHp, multiplier);
+    }
+
     public int getMaxAlive() {
         return maxAlive;
     }

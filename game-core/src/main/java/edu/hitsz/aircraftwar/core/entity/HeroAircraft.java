@@ -56,7 +56,7 @@ public final class HeroAircraft extends AbstractAircraft {
         if (notValid() || amount == 0) {
             return;
         }
-        hp = Math.min(hp + amount, maxHp);
+        hp = (int) Math.min((long) hp + amount, maxHp);
     }
 
     @Override
@@ -75,7 +75,7 @@ public final class HeroAircraft extends AbstractAircraft {
 
     /** 旧 {@code level * 10 + 20}。 */
     public int getExperienceToNextLevel() {
-        return level * 10 + 20;
+        return (int) Math.min((long) level * 10 + 20, Integer.MAX_VALUE);
     }
 
     /**
@@ -90,17 +90,18 @@ public final class HeroAircraft extends AbstractAircraft {
         if (notValid() || amount == 0) {
             return 0;
         }
-        experience += amount;
+        long remaining = (long) experience + amount;
         int levelsGained = 0;
-        while (experience >= getExperienceToNextLevel()) {
-            experience -= getExperienceToNextLevel();
+        while (remaining >= getExperienceToNextLevel() && level < Integer.MAX_VALUE) {
+            remaining -= getExperienceToNextLevel();
             level++;
             levelsGained++;
-            maxHp += hpGainPerLevel;
-            hp = Math.min(hp + hpGainPerLevel, maxHp);
-            power += 3;
+            maxHp = (int) Math.min((long) maxHp + hpGainPerLevel, Integer.MAX_VALUE);
+            hp = (int) Math.min((long) hp + hpGainPerLevel, maxHp);
+            power = (int) Math.min((long) power + 3, Integer.MAX_VALUE);
             cooldownDuration = Math.max(cooldownMin, cooldownDuration - cooldownReduction);
         }
+        experience = (int) Math.min(remaining, Integer.MAX_VALUE);
         return levelsGained;
     }
 

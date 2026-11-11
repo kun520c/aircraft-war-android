@@ -8,6 +8,30 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DifficultyAtomicityTest {
     @Test
+    void zeroHpScalingRejectsBothInitialAndDynamicConfigurationAtomically() {
+        CoreWorld world = new CoreWorld(1L);
+        double[] factor = {0.001};
+        AbstractDifficultyRules rules = new AbstractDifficultyRules() {
+            public Difficulty difficulty() { return Difficulty.HARD; }
+            protected int heroMaxHp() { return 800; }
+            protected int enemySpawnCycle(int step) { return 12; }
+            protected int heroShootCycle(int step) { return 14; }
+            protected boolean hasBoss() { return true; }
+            protected int bossScoreInterval() { return 120; }
+            protected double enemyHpMultiplier(int step) { return factor[0]; }
+        };
+        assertThrows(IllegalArgumentException.class, () -> world.useDifficulty(rules));
+        assertEquals(1000, world.view().getHero().getHp());
+        assertFalse(world.isBossEnabled());
+        factor[0] = 1;
+        world.useDifficulty(rules);
+        factor[0] = 0.001;
+        assertThrows(IllegalArgumentException.class, world::step);
+        assertEquals(0, world.getElapsedTicks());
+        assertEquals(1.0, world.getEnemyHpMultiplier());
+    }
+
+    @Test
     void invalidFirstDynamicHookDoesNotInstallStaticStateOrBindEitherObject() {
         CoreWorld world = new CoreWorld(1L);
         int[] cycle = {0};
