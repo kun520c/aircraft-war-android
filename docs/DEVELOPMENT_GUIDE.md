@@ -79,6 +79,8 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
+C05a 当前仅有[会话契约与 HTTP 样例](PROTOCOL.md#c05a-访客会话契约提案)，待双方确认后才实现 B02.1。届时先独立验证两次签发、内部 token 校验、非法输入、到期与容量；B02.1 验收后再进入 B02.2。以下 WebSocket 与房间步骤是后续联调流程，健康检查通过不代表这些接口已存在。
+
 双方评审 C05 的会话、信封和房间样例后，后端可以先用 WebSocket 工具测试 B02–B04，Android 可以用样例独立开发 A08、A09。第一轮真实联调在这些接口及 Android 客户端就绪、设备能访问健康检查后开始。通过两次 `POST /api/v1/sessions` 分别获取会话，打开两个支持自定义 Header 的 WebSocket 测试客户端，每个客户端使用自己的 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享测试服务器使用 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
 
 1. 客户端一发送 `CREATE_ROOM` 并从 `ROOM_STATE` 读取房间码，客户端二以该房间码发送 `JOIN_ROOM`。
@@ -86,4 +88,4 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 3. B06 就绪后，用 `GAME_STARTED` 给出的 `matchId` 发送移动输入，比对同一 `matchId`、`tick` 的玩家状态及结束结果。B07 就绪后再验证冲刺、共享 Boss、伤害和个人得分。
 4. B09 就绪后断开其中一个客户端，用其原会话重连并发送 `RESUME`。确认进行中对局收到房间状态、对局元数据和全量快照，已结束对局收到同一份结算。
 
-初始化阶段可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。仓库尚处于工程骨架阶段，联网测试按上述任务完成情况逐项启用。
+可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。Core 单机迁移已完成，服务端当前仍只有健康检查；联网测试按上述任务完成情况逐项启用，迁移历史报告不作为当前联网能力的证明。
