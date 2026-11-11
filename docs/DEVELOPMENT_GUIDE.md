@@ -16,6 +16,8 @@ cd aircraft-war-android
 - Android 在 Android Studio 打开 `android-app/`。在 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0 和 Platform Tools；按需配置 API 26 或以上的模拟器或真机。IDE 会生成本机 `local.properties`，也可通过 `ANDROID_HOME` 指向 SDK。
 - 保留相邻的 `game-core/`。首次同步须下载 Gradle 和依赖，服务端与核心构建无需 Android SDK。
 
+后端业务数据库访问统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 `mybatis-spring-boot-starter` 固定 3.0.5，适配当前 Boot 3.5.16。SQL 按业务放在 Mapper XML，明确参数和字段映射；生产业务不直接使用 JdbcTemplate，不引入 MyBatis-Plus。测试可保留 JDBC 对数据库约束、原始时间和事务可见性的独立检查。IDEA 独立学习目录的安全更新步骤见 [A1 Mapper 导航](server/B02_A1_ACCOUNT_PERSISTENCE.md#7-intellij-idea-独立学习目录安全同步)。
+
 ## 构建、运行和测试
 
 从仓库根目录运行。服务端命令会保持运行，用另一终端发起健康检查。

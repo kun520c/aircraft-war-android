@@ -12,17 +12,24 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.session.AutoMappingBehavior;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
@@ -38,6 +45,12 @@ class AccountRepositoryTest extends MySqlIntegrationTest {
 
     @Autowired
     private AccountRepository accounts;
+
+    @Autowired
+    private AccountMapper mapper;
+
+    @Autowired
+    private SqlSessionFactory sqlSessionFactory;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -170,7 +183,7 @@ class AccountRepositoryTest extends MySqlIntegrationTest {
     }
 
     @Test
-    void recreatedRepositoryAndConnectionPoolKeepTheOriginalPlayerId() {
+    void recreatedRepositoryAndConnectionPoolKeepTheOriginalPlayerId() throws Exception {
         PlayerAccount original = accounts.createWithoutCredentials("persistent_pilot", "持久玩家");
 
         // 新连接池与 Repository 没有原对象的内存状态，也不共享原连接。
@@ -181,7 +194,13 @@ class AccountRepositoryTest extends MySqlIntegrationTest {
             reconnected.setMaximumPoolSize(1);
             reconnected.setConnectionInitSql("SET time_zone = '+00:00'");
 
-            AccountRepository recreated = new AccountRepository(new JdbcTemplate(reconnected), Clock.systemUTC());
+            SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
+            factory.setDataSource(reconnected);
+            factory.setMapperLocations(new ClassPathResource("mapper/account/AccountMapper.xml"));
+
+            SqlSessionTemplate newSession = new SqlSessionTemplate(factory.getObject());
+            AccountMapper recreatedMapper = newSession.getMapper(AccountMapper.class);
+            AccountRepository recreated = new AccountRepository(recreatedMapper, Clock.systemUTC());
 
             assertThat(recreated.findByUsername("PERSISTENT_PILOT")).contains(original);
             assertThat(recreated.findByPlayerId(original.playerId())).contains(original);
@@ -214,7 +233,7 @@ class AccountRepositoryTest extends MySqlIntegrationTest {
             "2026-11-12T00:00:00.000001999Z"})
     void truncatesRatherThanRoundsAcrossSecondAndDayBoundaries(String timestamp) {
         Instant now = Instant.parse(timestamp);
-        AccountRepository fixedTimeRepository = new AccountRepository(jdbc, Clock.fixed(now, ZoneOffset.UTC));
+        AccountRepository fixedTimeRepository = new AccountRepository(mapper, Clock.fixed(now, ZoneOffset.UTC));
 
         PlayerAccount account = fixedTimeRepository.createWithoutCredentials("boundary_pilot", "精度玩家");
 
@@ -265,6 +284,82 @@ class AccountRepositoryTest extends MySqlIntegrationTest {
         assertThat(accounts.findByPlayerId(account.playerId())).contains(account);
         assertThat(jdbc.queryForObject("SELECT CHAR_LENGTH(nickname) FROM player_account", Integer.class))
                 .isEqualTo(20);
+    }
+
+    @Test
+    void mapperXmlIsLoadedAndBindsQueryValuesInsteadOfInterpolatingSql() {
+        PlayerAccount account = accounts.createWithoutCredentials("binding_pilot", "绑定玩家");
+        String attack = "' OR '1' = '1' -- ";
+        var configuration = sqlSessionFactory.getConfiguration();
+        MappedStatement select = configuration.getMappedStatement(AccountMapper.class.getName() + ".selectByUsername");
+        var boundSql = select.getBoundSql(Map.of("username", attack));
+
+        assertThat(configuration.getAutoMappingBehavior()).isEqualTo(AutoMappingBehavior.NONE);
+        assertThat(select.getResource()).contains("mapper/account/AccountMapper.xml");
+        assertThat(boundSql.getSql()).contains("WHERE username = ?").doesNotContain(attack);
+        assertThat(boundSql.getParameterMappings()).extracting("property").containsExactly("username");
+
+        // 绕过 Java 字段校验直接调用 Mapper，确认 SQL 参数也不能改变查询条件。
+        assertThat(mapper.selectByUsername(attack)).isNull();
+        assertThat(mapper.selectByPlayerId(attack)).isNull();
+        assertThat(accounts.findByPlayerId(account.playerId())).contains(account);
+        assertThat(countAccounts()).isEqualTo(1);
+    }
+
+    @Test
+    void explicitResultMapPreservesEveryFieldIncludingLargeVersionAndNullableLoginTime() {
+        PlayerAccount inserted = accounts.createWithoutCredentials("mapping_pilot", "映射玩家");
+        long authVersion = 4_294_967_296L;
+        Instant lastLogin = Instant.parse("2026-11-11T13:45:12.654321Z");
+
+        // 这些保留字段没有生产修改入口，用独立 SQL 构造非默认值，避免漏映射被默认 0/NULL 掩盖。
+        jdbc.update("UPDATE player_account SET auth_version = ?, last_login_at = ? WHERE player_id = ?",
+                authVersion, LocalDateTime.ofInstant(lastLogin, ZoneOffset.UTC), inserted.playerId().toString());
+
+        PlayerAccount expected = new PlayerAccount(inserted.playerId(), inserted.username(), inserted.nickname(),
+                PlayerAccount.Status.DISABLED, authVersion, inserted.createdAt(), lastLogin);
+
+        assertThat(accounts.findByPlayerId(inserted.playerId())).contains(expected);
+        assertThat(accounts.findByUsername("MAPPING_PILOT")).contains(expected);
+
+        jdbc.update("UPDATE player_account SET last_login_at = NULL WHERE player_id = ?", inserted.playerId().toString());
+
+        PlayerAccount withoutLogin = new PlayerAccount(inserted.playerId(), inserted.username(), inserted.nickname(),
+                PlayerAccount.Status.DISABLED, authVersion, inserted.createdAt(), null);
+
+        assertThat(accounts.findByPlayerId(inserted.playerId())).contains(withoutLogin);
+        assertThat(accounts.findByUsername("MAPPING_PILOT")).contains(withoutLogin);
+    }
+
+    @Test
+    void mapperInsertIsInvisibleOutsideTheSpringTransactionUntilCommit() {
+        TransactionTemplate transaction = new TransactionTemplate(transactions);
+
+        transaction.executeWithoutResult(status -> {
+            accounts.createWithoutCredentials("commit_pilot", "提交玩家");
+
+            assertThat(accounts.findByUsername("commit_pilot")).isPresent();
+            assertThat(countUsingIndependentConnection("commit_pilot")).isZero();
+        });
+
+        assertThat(countUsingIndependentConnection("commit_pilot")).isEqualTo(1);
+        assertThat(accounts.findByUsername("commit_pilot")).isPresent();
+    }
+
+    private int countUsingIndependentConnection(String username) {
+        // 直接取另一条物理连接，不能用会自动复用当前 Spring 事务连接的 JdbcTemplate。
+        try (var connection = jdbc.getDataSource().getConnection();
+                var query = connection.prepareStatement("SELECT COUNT(*) FROM player_account WHERE username = ?")) {
+            query.setString(1, username);
+
+            try (var result = query.executeQuery()) {
+                result.next();
+
+                return result.getInt(1);
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("测试独立连接查询失败", error);
+        }
     }
 
     private int countAccounts() {
