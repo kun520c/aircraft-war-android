@@ -15,6 +15,8 @@
 
 使用 JDK 21 运行 Gradle。Android 工程还需 Android SDK Platform 36 与 Build Tools 35.0.0。以下命令从仓库根目录执行，服务端启动后可在另一个终端检查健康状态。
 
+B02-A1 分支的服务端测试需要 Docker，会自动创建独立 MySQL 测试容器；`bootRun` 需要显式配置专用数据库与迁移账号。配置、验证结果和源码学习入口见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)。本阶段仍只有健康检查 HTTP 入口，账号设计待审，不提供注册或登录。
+
 ```sh
 (cd game-core && ./gradlew build)
 (cd game-server && ./gradlew build)
