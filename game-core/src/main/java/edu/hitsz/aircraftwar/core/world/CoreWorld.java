@@ -169,16 +169,19 @@ public final class CoreWorld {
      * 生命不合法时工厂拒绝，列表保持原样，也不消耗本局随机数。
      */
     public void placeEliteEnemy(int locationX, int locationY, int hp) {
+        requireOpenWorld();
         enemyAircrafts.add(new EliteEnemyFactory(hp).createAircraft(locationX, locationY));
     }
 
     /** 用精锐工厂放入一架敌机。初始方向读取本局 {@link Random}。 */
     public void placeElitePlusEnemy(int locationX, int locationY, int hp) {
+        requireOpenWorld();
         enemyAircrafts.add(new EliteEnemyPLUSFactory(hp, random).createAircraft(locationX, locationY));
     }
 
     /** 用王牌工厂放入一架敌机。初始方向读取本局 {@link Random}。 */
     public void placeSuperEliteEnemy(int locationX, int locationY, int hp) {
+        requireOpenWorld();
         enemyAircrafts.add(new SuperEliteEnemyFactory(hp, random).createAircraft(locationX, locationY));
     }
 
@@ -188,10 +191,15 @@ public final class CoreWorld {
      */
     /** 放入一件由简单工厂创建的道具。调用方不传入道具对象。 */
     public void placeProp(PropSimpleFactory.Type type, int locationX, int locationY) {
+        requireOpenWorld();
         props.add(PropSimpleFactory.createProp(type, locationX, locationY));
     }
 
     public void placeBossEnemy(int locationX, int locationY, int hp) {
+        requireOpenWorld();
+        if (activeBoss != null) {
+            throw new IllegalStateException("a boss is already active");
+        }
         BossEnemy boss = (BossEnemy) new BossEnemyFactory(hp, random).createAircraft(locationX, locationY);
         enemyAircrafts.add(boss);
         if (activeBoss == null) {
@@ -206,6 +214,7 @@ public final class CoreWorld {
      * 击败 Boss 只结算分数和掉落，不把对局标成多人胜利。
      */
     public void setBossRules(boolean enabled, int scoreInterval, int hp) {
+        requireOpenWorld();
         if (scoreInterval <= 0) {
             throw new IllegalArgumentException("boss score interval must be positive: " + scoreInterval);
         }
@@ -218,6 +227,7 @@ public final class CoreWorld {
     }
 
     public void setBossHpMultiplier(double multiplier) {
+        requireOpenWorld();
         if (!isPositiveFinite(multiplier)) {
             throw new IllegalArgumentException("boss hp multiplier must be positive and finite");
         }
@@ -238,11 +248,12 @@ public final class CoreWorld {
         if (elapsedTicks != 0 || gameOver) {
             throw new IllegalStateException("difficulty must be bound before the first step");
         }
-        this.difficulty = rules;
         rules.apply(this);
+        this.difficulty = rules;
     }
 
     public void setPropDropProbability(double probability) {
+        requireOpenWorld();
         if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
             throw new IllegalArgumentException("prop probability must be finite and between 0 and 1");
         }
@@ -330,6 +341,9 @@ public final class CoreWorld {
      */
     public void setHeroHitPoints(int hp) {
         requireOpenWorld();
+        if (elapsedTicks != 0) {
+            throw new IllegalStateException("initial hit points must precede play");
+        }
         hero.setHitPoints(hp);
     }
 
@@ -381,6 +395,7 @@ public final class CoreWorld {
      * 所以这里不随时间改写这个数。
      */
     public void setEnemyShootCycle(int cycle) {
+        requireOpenWorld();
         if (cycle <= 0) {
             throw new IllegalArgumentException("enemy shoot cycle must be positive: " + cycle);
         }
@@ -392,6 +407,7 @@ public final class CoreWorld {
      * 非法数值不改变已经保存的周期和计数。
      */
     public void setEnemySpawnCycle(int cycle) {
+        requireOpenWorld();
         if (cycle <= 0) {
             throw new IllegalArgumentException("enemy spawn cycle must be positive: " + cycle);
         }
@@ -403,6 +419,7 @@ public final class CoreWorld {
      * 周期仍由 {@link #setEnemySpawnCycle(int)} 单独配置，方便以后的难度钩子只改周期。
      */
     public void setEnemySpawnProfile(EnemySpawnProfile profile) {
+        requireOpenWorld();
         if (profile == null) {
             throw new IllegalArgumentException("profile");
         }
@@ -419,6 +436,7 @@ public final class CoreWorld {
      * 实际截断发生在敌机的 {@code scaleHp} 和 {@code scaleSpeed}。
      */
     public void setEnemySpawnMultipliers(double hpMultiplier, double speedMultiplier) {
+        requireOpenWorld();
         if (!isPositiveFinite(hpMultiplier) || !isPositiveFinite(speedMultiplier)) {
             throw new IllegalArgumentException("spawn multipliers must be positive and finite");
         }
@@ -460,6 +478,7 @@ public final class CoreWorld {
      * 默认是 {@link System#nanoTime()}。推进时钟本身不改弹道，下一次活跃步或暂停才会读取。
      */
     public void setTimeSource(LongSupplier clock) {
+        requireOpenWorld();
         if (clock == null) {
             throw new IllegalArgumentException("clock");
         }
@@ -502,7 +521,12 @@ public final class CoreWorld {
         if (!paused && !gameOver) {
             elapsedTicks++;
             if (difficulty != null) {
-                difficulty.apply(this);
+                try {
+                    difficulty.apply(this);
+                } catch (RuntimeException failure) {
+                    elapsedTicks--;
+                    throw failure;
+                }
             }
             // 桌面火力到期是异步回调，没有和射击排过先后。
             // 这里固定在射击前读取时钟，只为了同一种子和同一时钟可复现。

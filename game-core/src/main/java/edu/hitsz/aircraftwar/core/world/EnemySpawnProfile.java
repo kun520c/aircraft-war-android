@@ -36,6 +36,10 @@ public final class EnemySpawnProfile {
         requireFinite(aceThreshold, "ace threshold");
         requireFinite(elitePlusThreshold, "elite plus threshold");
         requireFinite(eliteThreshold, "elite threshold");
+        if (aceThreshold < 0 || eliteThreshold > 1
+                || aceThreshold > elitePlusThreshold || elitePlusThreshold > eliteThreshold) {
+            throw new IllegalArgumentException("thresholds must satisfy 0 <= ace <= plus <= elite <= 1");
+        }
         this.maxAlive = maxAlive;
         this.mobHp = mobHp;
         this.eliteHp = eliteHp;

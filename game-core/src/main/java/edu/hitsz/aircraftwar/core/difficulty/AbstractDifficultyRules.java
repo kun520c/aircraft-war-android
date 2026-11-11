@@ -32,17 +32,32 @@ public abstract class AbstractDifficultyRules {
         if (world == null) {
             throw new IllegalArgumentException("world");
         }
-        if (bound == null) {
-            bound = world;
-        } else if (bound != world) {
+        if (bound != null && bound != world) {
             throw new IllegalStateException("difficulty rules belong to one world");
         }
+        if (world.isGameOver() || (!installed && world.getElapsedTicks() != 0)) {
+            throw new IllegalStateException("initial difficulty must precede play");
+        }
+        // 所有钩子和校验先完成；失败不能安装半套参数或占用规则实例。
+        int initialHeroHp = 0;
+        EnemySpawnProfile profile = null;
+        boolean boss = false;
+        int interval = 0;
+        int initialBossHp = 0;
+        double probability = 0;
         if (!installed) {
-            world.setHeroHitPoints(heroMaxHp());
-            world.setEnemySpawnProfile(spawnProfile());
-            world.setBossRules(hasBoss(), bossScoreInterval(), bossHp());
-            world.setPropDropProbability(propProbability());
-            installed = true;
+            initialHeroHp = heroMaxHp();
+            profile = spawnProfile();
+            boss = hasBoss();
+            interval = bossScoreInterval();
+            initialBossHp = bossHp();
+            probability = propProbability();
+            requireCycle(initialHeroHp, "hero hp");
+            requireCycle(interval, "boss interval");
+            requireCycle(initialBossHp, "boss hp");
+            if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
+                throw new IllegalArgumentException("prop probability must be between 0 and 1");
+            }
         }
         int step = difficultyStep(elapsedSeconds(world.getElapsedTicks()));
         int spawnCycle = enemySpawnCycle(step);
@@ -57,11 +72,19 @@ public abstract class AbstractDifficultyRules {
         requireFactor(hpMultiplier, "enemy hp multiplier");
         requireFactor(speedMultiplier, "enemy speed multiplier");
         requireFactor(bossMultiplier, "boss hp multiplier");
+        if (!installed) {
+            world.setHeroHitPoints(initialHeroHp);
+            world.setEnemySpawnProfile(profile);
+            world.setBossRules(boss, interval, initialBossHp);
+            world.setPropDropProbability(probability);
+        }
         world.setEnemySpawnCycle(spawnCycle);
         world.setHeroShootCycle(heroCycle);
         world.setEnemyShootCycle(enemyCycle);
         world.setEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
         world.setBossHpMultiplier(bossMultiplier);
+        bound = world;
+        installed = true;
     }
 
     /** 旧 {@code Game.getElapsedSeconds}。 */
