@@ -59,6 +59,7 @@ public final class CoreWorld {
      * 血量使用敌机四参数构造的兼容初值，不代表某一档难度。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY) {
+        requireOpenWorld();
         mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY));
     }
 
@@ -68,6 +69,7 @@ public final class CoreWorld {
      * 0 或负数在对象进入列表前被拒绝。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
+        requireOpenWorld();
         mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY, hp));
     }
 
@@ -81,6 +83,7 @@ public final class CoreWorld {
      * 这里不随机选机型，也不按难度缩放。
      */
     public void addMobEnemyFromFactory(int locationX, int locationY, int hp) {
+        requireOpenWorld();
         AircraftFactory factory = new MobEnemyFactory(hp);
         AbstractAircraft enemy = factory.createAircraft(locationX, locationY);
         mobEnemies.add((MobEnemy) enemy);
@@ -93,6 +96,7 @@ public final class CoreWorld {
 
     /** 创建一发保存实际威力的英雄弹。威力为 0 或正数；负数不会进入列表。 */
     public void addHeroBullet(int locationX, int locationY, int speedX, int speedY, int power) {
+        requireOpenWorld();
         heroBullets.add(new Bullet(EntityKind.HERO_BULLET, locationX, locationY, speedX, speedY, power));
     }
 
@@ -103,6 +107,7 @@ public final class CoreWorld {
 
     /** 创建一发保存实际威力的敌弹。威力为 0 或正数；负数不会进入列表。 */
     public void addEnemyBullet(int locationX, int locationY, int speedX, int speedY, int power) {
+        requireOpenWorld();
         enemyBullets.add(new Bullet(EntityKind.ENEMY_BULLET, locationX, locationY, speedX, speedY, power));
     }
 
@@ -115,6 +120,7 @@ public final class CoreWorld {
      * 非法数值抛出 {@link IllegalArgumentException}，英雄保持调用前的生命和有效状态。
      */
     public void setHeroHitPoints(int hp) {
+        requireOpenWorld();
         hero.setHitPoints(hp);
     }
 
@@ -129,7 +135,7 @@ public final class CoreWorld {
      * 写入是同步的，发生在 {@link #step()} 之外，和旧鼠标事件位于两次 Timer 回调之间一致。
      */
     public void moveHero(double x, double y) {
-        if (paused || !acceptsPointer(x, y)) {
+        if (paused || gameOver || !acceptsPointer(x, y)) {
             return;
         }
         hero.setLocation(x, y);
@@ -145,6 +151,7 @@ public final class CoreWorld {
      * 非法数值抛出 {@link IllegalArgumentException}，周期和计数都保持调用前的值。
      */
     public void setHeroShootCycle(int cycle) {
+        requireOpenWorld();
         if (cycle <= 0) {
             throw new IllegalArgumentException("hero shoot cycle must be positive: " + cycle);
         }
@@ -160,6 +167,9 @@ public final class CoreWorld {
      * {@link #moveHero} 也不改坐标。恢复后下一次 {@code step()} 才继续推进。
      */
     public void setPaused(boolean paused) {
+        if (gameOver) {
+            return;
+        }
         this.paused = paused;
     }
 
@@ -305,6 +315,13 @@ public final class CoreWorld {
             enemyBulletViews.add(EntityView.of(bullet));
         }
         return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews, gameOver);
+    }
+
+    /** 终局只允许读取；实体创建和配置不能再改变结束快照。 */
+    private void requireOpenWorld() {
+        if (gameOver) {
+            throw new IllegalStateException("world has ended");
+        }
     }
 
     private static boolean acceptsPointer(double x, double y) {
