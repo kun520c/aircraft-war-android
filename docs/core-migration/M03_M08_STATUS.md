@@ -2,7 +2,18 @@
 
 本文件记录 `feature/core-legacy-completion` 相对 PR #7（`feature/core-02b2-shoot-factory`）补上的单机规则。服务端、Android 界面和 `docs/PROTOCOL.md` 没有改。
 
-## 2026-11-11 M09 最新验收状态
+## 2026-11-11 M10 最新状态
+
+完整规则对照、候选参数、测试及文件清单见 [M10 射击周期报告](M10_SHOOT_CYCLE_REPORT.md)。以下历史章节中的批准状态以本节为最新说明；Astra 历史审计原文不改。
+
+- **已批准**：困难英雄射击周期随递进延长；每个有效步射击前检查火力到期，到期先恢复直射；真实经过时间 8 秒、暂停保存余额、恢复续时；每局独立 Random；既有射击策略和完整流程模板继续保留。
+- 新增不可变的 `IncreasingShootCycle`、`DecreasingShootCycle`，保留 `ShootCycleRule.cycle(int)` 和 `FixedShootCycle`。普通模式新增双策略构造注入，困难模式复用已有注入。默认双方周期仍为简单 24、普通 20、困难临时兼容 14。
+- 困难固定 14 不是最终动态规则。困难增量/上限、普通英雄是否递进、敌机最终递减数值及多人规则仍未批准；具体候选只在 M10 报告中。
+- Core clean test **374 项**全部通过：原 289 项保留，新增 85 项。桌面 29 项、几何 58 项重新通过；build、JDK21/Java11 major55、仅 java.base、范围和空白检查通过。
+- PR #7 已普通 merge 到 main（`71f6e7770f122d159a363a4a8729c491fc63380e`）；M10 追加在 PR #8 原分支 `feature/core-legacy-completion`，PR #8 面向 main，保持 Draft。
+- 仓库外日志及 XML：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/m10-20261111/`。最终 HEAD/远端和 PR 实际状态见其中 `final-git-state.txt`、`final-pr-state.json`。
+
+## 2026-11-11 M09 阶段验收状态（历史）
 
 完整实现、源码位置、API 兼容说明、文件清单及实际证据见 [M09 完成报告](M09_FINALIZATION_REPORT.md)。以下保留 M03–M08 和第一轮审计的历史记录。
 

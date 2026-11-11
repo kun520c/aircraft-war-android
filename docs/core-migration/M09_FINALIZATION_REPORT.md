@@ -160,3 +160,14 @@ A11 未借此次局部重构全面处理：CoreWorld 仍为 1083 行；普通敌
 主要证据为 `structure-plan.md`、`a09-targeted.log`、`a09-full.log`、`a09-full-xml/`、`a10-targeted.log`、`a10-full.log`、`a10-full-xml/`、`core-clean-test.log`、`core-build.log`、`core-final-xml/`、`desktop-geometry.log`、`desktop-regression-xml/`、`junit-counts.json`、`gradle-version.txt`、`java-version.txt`、`runtime-dependencies.txt`、`bytecode-check.json`、`jdeps-summary.txt`、`jdeps-classes.txt`、`template-bytecode.txt`、`public-api.txt`、`protected-paths.json`、`ancestry-check.json`、`final-git-state.txt`、`final-pr-state.json`。
 
 停止于现有 PR #8 的 Draft 交付，等待 ChatGPT 和开发人员最终审查；不自动开展多人开发或合并 PR。
+
+## 2026-11-11 M10 后续状态补充
+
+本节是后续状态，前文保留 M09 当时的 Git、批准状态和验证记录。详细实现与候选参数见 [M10 射击周期报告](M10_SHOOT_CYCLE_REPORT.md)。
+
+- PR #7 现已普通 Merge 合入 main，merge SHA 为 `71f6e7770f122d159a363a4a8729c491fc63380e`。PR #8 已面向 main，仍为 Draft；M10 在其原分支追加提交，未改写迁移和审计历史。
+- 火力到期在本步射击前检查已获明确批准，不再待确认。M10 新增 12 项明确边界测试，保留原 FireDurationTest 5 项、FireClockBoundaryTest 3 项；只更新流程注释和旧测试的批准状态注释，不改变 8 秒计时或阶段执行顺序。
+- 可配置递增/递减周期已实现；普通模式新增双策略构造，困难模式复用原构造。原无参兼容值 24/20/14 不变。困难英雄延长方向已批准，增长参数及上限、普通英雄是否递进、敌机最终数值仍待批准。
+- 最终 Core 374 项（原 289 + M10 新增 85）、桌面 29 项、几何 58 项全部通过。JDK21、release11、全部 51 个生产 class 的 major55、仅 java.base 均通过。
+- A11 的极长时间容量、Android API26 实机及多人规则限制仍保留；M10 不修改服务端、Android 或协议，不自动解除 Draft 或合并。
+- 本轮证据目录：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/m10-20261111/`，最终完整 SHA 与 PR 核实值在 `final-git-state.txt` 和 `final-pr-state.json`。
