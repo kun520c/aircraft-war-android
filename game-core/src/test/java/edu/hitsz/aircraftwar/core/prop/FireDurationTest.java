@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * 8 秒来自旧 {@code Game.FIRE_DURATION_NANOS}。
- * 射击和到期落在同一时刻时，当前实现先读时钟再射击。
- * 桌面回调没有这个顺序，测试锁定的是现在的可复现边界，不是已批准规则。
+ * M10 已批准射击和到期落在同一时刻时，先读时钟并恢复直射，再射击。
+ * 桌面回调未规定该顺序；本轮仅同步批准状态，保留原有8秒测试和断言。
  */
 class FireDurationTest {
     private static final long EIGHT_SECONDS = 8_000_000_000L;

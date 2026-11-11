@@ -46,7 +46,7 @@ public abstract class AbstractDifficultyRules {
                 frame.rollbackTick();
                 throw failure;
             }
-            // 先到期、后射击是现有确定性选择，尚未获批为最终玩法规则。
+            // M10 已批准：本步射击前读取火力时钟，到期先恢复直射；真实8秒及暂停续时不变。
             frame.expireFire();
             frame.spawnBoss();
             frame.spawnEnemies();
