@@ -12,7 +12,8 @@ import edu.hitsz.aircraftwar.core.Difficulty;
  * {@code max(8, 14 - step)} 是缩短，禁止当作新规则。
  * 敌机射击周期的动态公式也还没有批准。
  * 无参构造把两者都固定为 14，这只是旧公式在递进 0 时的正数，不是已批准的最终公式。
- * 调用方可以传入别的 {@link ShootCycleRule}，测试探针同样不算课程批准。
+ * 调用方可显式注入 {@link IncreasingShootCycle} 英雄规则和 {@link DecreasingShootCycle} 敌机规则。
+ * 两者的增减量和上下限仍须批准，测试样例不改变无参构造的临时兼容值。
  */
 public final class HardDifficultyRules extends AbstractDifficultyRules {
     private final ShootCycleRule heroShoot;

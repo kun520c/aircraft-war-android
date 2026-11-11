@@ -393,8 +393,8 @@ public final class CoreWorld {
 
     /**
      * 配置敌机自动射击周期。语义与英雄周期相同：先加 1，达到周期后清零并发射。
-     * 不读取 {@code HardGame.getShootCycle()}。敌机周期应缩短还是延长尚未批准，
-     * 所以这里不随时间改写这个数。
+     * 不读取 {@code HardGame.getShootCycle()}。难度模板可显式注入递减规则，
+     * 最终递减数值尚未批准；本入口只保存周期并保留累计计数。
      */
     public void setEnemyShootCycle(int cycle) {
         requireOpenWorld();
