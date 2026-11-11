@@ -37,6 +37,8 @@ public final class CoreWorld {
     private final List<Bullet> enemyBullets = new ArrayList<>();
     private boolean paused;
     private boolean gameOver;
+    /** 第一次活跃步后不再允许写入开局生命。暂停步不结束初始化。 */
+    private boolean started;
     /** 0 表示尚未配置，步进时不累计、不发射。正数才是英雄射击周期。 */
     private int heroShootCycle;
     /** 自上次发射以来已经累计的活跃逻辑步。暂停、结束和未配置期间不增加。 */
@@ -121,6 +123,9 @@ public final class CoreWorld {
      */
     public void setHeroHitPoints(int hp) {
         requireOpenWorld();
+        if (started) {
+            throw new IllegalStateException("initial hit points must precede play");
+        }
         hero.setHitPoints(hp);
     }
 
@@ -204,6 +209,7 @@ public final class CoreWorld {
      */
     public WorldView step() {
         if (!paused && !gameOver) {
+            started = true;
             shootHero();
             for (Bullet bullet : heroBullets) {
                 bullet.forward();

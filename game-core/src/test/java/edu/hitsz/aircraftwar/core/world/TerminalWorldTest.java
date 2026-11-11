@@ -7,6 +7,21 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 终局是只读边界；输入可忽略，配置或实体写入明确拒绝。 */
 class TerminalWorldTest {
     @Test
+    void hitPointsAreOnlyAnInitialConfiguration() {
+        CoreWorld world = new CoreWorld();
+        world.setPaused(true);
+        world.step();
+        world.setHeroHitPoints(100);
+        world.setPaused(false);
+        world.addEnemyBullet(256, 685, 0, 0, 20);
+        world.step();
+        assertThrows(IllegalStateException.class, () -> world.setHeroHitPoints(100));
+        world.setPaused(true);
+        assertThrows(IllegalStateException.class, () -> world.setHeroHitPoints(100));
+        assertEquals(80, world.view().getHero().getHp());
+    }
+
+    @Test
     void movementAndPauseCannotChangeTheTerminalState() {
         CoreWorld world = ended();
         EntityView dead = world.view().getHero();
