@@ -5,15 +5,16 @@ import edu.hitsz.aircraftwar.core.Difficulty;
 /**
  * 普通难度。数值来自 {@code MediumGame} 和 {@code Game} 的默认钩子。
  * 每 30 个逻辑秒，生成周期变为 {@code max(10, 20 - step)}，生命倍率 {@code 1 + step * 0.1}，
- * 速度倍率 {@code 1 + step * 0.05}。无参构造保留英雄和敌机固定 20 的旧版兼容行为。
- * 普通模式英雄周期是否递进及敌机动态数值尚未批准；仅显式注入时使用所选策略。
+ * 速度倍率 {@code 1 + step * 0.05}。M11 正式默认：英雄固定 20，敌机 {@code max(14, 20 - step)}。
+ * 英雄固定 20 是批准的工程配置，与 Lab1 部分表述有差异，课程验收仍须人工确认。
+ * 双策略构造继续允许调用方显式选择其他周期。
  */
 public final class MediumDifficultyRules extends AbstractDifficultyRules {
     private final ShootCycleRule heroShoot;
     private final ShootCycleRule enemyShoot;
 
     public MediumDifficultyRules() {
-        this(new FixedShootCycle(20), new FixedShootCycle(20));
+        this(new FixedShootCycle(20), new DecreasingShootCycle(20, 1, 14));
     }
 
     public MediumDifficultyRules(ShootCycleRule heroShoot, ShootCycleRule enemyShoot) {

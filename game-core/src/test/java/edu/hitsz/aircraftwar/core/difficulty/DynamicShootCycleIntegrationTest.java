@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.core.difficulty;
 
 import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import edu.hitsz.aircraftwar.core.world.CoreWorld;
 import edu.hitsz.aircraftwar.core.world.WorldView;
 import org.junit.jupiter.api.Test;
@@ -14,18 +15,147 @@ import java.lang.reflect.Modifier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 只用公开入口推进真实循环。样例参数用于边界探测，不是最终难度配置。 */
+/** 公开入口推进真实循环。区分 M11 正式默认值与显式注入的边界探针。 */
 class DynamicShootCycleIntegrationTest {
     @ParameterizedTest
     @EnumSource(Difficulty.class)
-    void defaultsRemainCompatibleThroughTwoProgressions(Difficulty difficulty) {
+    void defaultsFollowApprovedRulesThroughProgressionsAndSaturation(Difficulty difficulty) {
         AbstractDifficultyRules rules = defaults(difficulty);
         CoreWorld world = safeWorld(rules);
-        int expected = difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 20 : 14;
+        // 替换 M10 临时兼容断言，保留原边界并扩展到 s=6、10、20 及边界前后。
+        // tick、逻辑秒、普通英雄/敌机、困难英雄/敌机；简单始终 24/24。
+        int[][] expected = {
+                {0, 0, 20, 20, 14, 14}, {1, 0, 20, 20, 14, 14}, {749, 29, 20, 20, 14, 14},
+                {750, 30, 20, 19, 15, 13}, {751, 30, 20, 19, 15, 13}, {1499, 59, 20, 19, 15, 13},
+                {1500, 60, 20, 18, 16, 12}, {4499, 179, 20, 15, 19, 9},
+                {4500, 180, 20, 14, 20, 8}, {4501, 180, 20, 14, 20, 8},
+                {7499, 299, 20, 14, 23, 8}, {7500, 300, 20, 14, 24, 8},
+                {7501, 300, 20, 14, 24, 8}, {15000, 600, 20, 14, 24, 8}
+        };
+        for (int[] row : expected) {
+            advanceTo(world, row[0]);
+            assertEquals(row[1], AbstractDifficultyRules.elapsedSeconds(world.getElapsedTicks()));
+            int column = difficulty == Difficulty.MEDIUM ? 2 : 4;
+            assertCycles(world, difficulty == Difficulty.EASY ? 24 : row[column],
+                    difficulty == Difficulty.EASY ? 24 : row[column + 1]);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void explicitFixedRulesRetainTheMigrationCompatibilityScenario(boolean hard) {
+        int cycle = hard ? 14 : 20;
+        CoreWorld world = safeWorld(rules(hard, new FixedShootCycle(cycle), new FixedShootCycle(cycle)));
         for (int tick : new int[] {0, 749, 750, 751, 1499, 1500}) {
             advanceTo(world, tick);
-            assertCycles(world, expected, expected);
+            assertCycles(world, cycle, cycle);
         }
+    }
+
+    @Test
+    void defaultHardHeroKeepsAccumulatedCountWhenCycleLengthens() throws Exception {
+        CoreWorld world = safeWorld(new HardDifficultyRules());
+        advanceTo(world, 749); // 上一次射击是 tick742，已经累计7步。
+        assertEquals(7, counter(world, "heroShootCounter"));
+        assertEquals(750, world.step().getTick());
+        assertCycles(world, 15, 13);
+        assertEquals(8, counter(world, "heroShootCounter"));
+        advanceTo(world, 756); // 旧周期14已到，但新周期15尚未到。
+        assertEquals(14, counter(world, "heroShootCounter"));
+        assertTrue(world.view().getHeroBullets().stream().noneMatch(b -> b.getLocationY() == 678));
+        WorldView shot = world.step();
+        assertEquals(757, shot.getTick());
+        assertEquals(1, shot.getHeroBullets().stream().filter(b -> b.getLocationY() == 678).count());
+        assertEquals(0, counter(world, "heroShootCounter"));
+        world.step();
+        assertEquals(1, counter(world, "heroShootCounter"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"MEDIUM,749,9,759,207", "HARD,749,7,755,167", "MEDIUM,1499,18,1500,117"})
+    void defaultEnemyShorteningKeepsCountAndFiresOneMovedRound(
+            Difficulty difficulty, int beforeTick, int beforeCount, int shotTick, int bulletY) throws Exception {
+        CoreWorld world = safeWorld(defaults(difficulty));
+        advanceTo(world, beforeTick);
+        assertEquals(beforeCount, counter(world, "enemyShootCounter"));
+        world.placeEliteEnemy(100, 100, 10000);
+        while (world.getElapsedTicks() < shotTick - 1) {
+            assertTrue(world.step().getEnemyBullets().isEmpty());
+            assertEquals(beforeCount + world.getElapsedTicks() - beforeTick, counter(world, "enemyShootCounter"));
+        }
+        WorldView shot = world.step();
+        // tick1500 的累计19超过新周期18，仍仅发一轮，不补发或保留余数。
+        assertEquals(shotTick, shot.getTick());
+        assertEquals(1, shot.getEnemyBullets().size());
+        assertEquals(bulletY, shot.getEnemyBullets().get(0).getLocationY());
+        assertEquals(0, counter(world, "enemyShootCounter"));
+        assertEquals(1, world.step().getEnemyBullets().size());
+        assertEquals(1, counter(world, "enemyShootCounter"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Difficulty.class)
+    void defaultPauseAt749PreservesCyclesCountersAndBullets(Difficulty difficulty) throws Exception {
+        CoreWorld world = safeWorld(defaults(difficulty));
+        advanceTo(world, 749);
+        WorldView before = world.view();
+        int hero = counter(world, "heroShootCounter");
+        int enemy = counter(world, "enemyShootCounter");
+        int initial = difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 20 : 14;
+        world.setPaused(true);
+        for (int i = 0; i < 1000; i++) {
+            WorldView held = world.step();
+            assertEquals(749, held.getTick());
+            assertEquals(before.getHeroBullets(), held.getHeroBullets());
+            assertEquals(before.getEnemyBullets(), held.getEnemyBullets());
+            assertTrue(held.getEvents().isEmpty());
+        }
+        assertCycles(world, initial, initial);
+        assertCounters(world, hero, enemy);
+        world.setPaused(false);
+        assertEquals(750, world.step().getTick());
+        assertCycles(world, difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 20 : 15,
+                difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 19 : 13);
+        assertCounters(world, hero + 1, enemy + 1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Difficulty.class)
+    void defaultGameOverBefore750StopsCyclesCountersAndNewBullets(Difficulty difficulty) throws Exception {
+        CoreWorld world = safeWorld(defaults(difficulty));
+        advanceTo(world, 748);
+        world.addEnemyBullet(256, 685, 0, 0, Integer.MAX_VALUE);
+        WorldView ended = world.step();
+        assertTrue(ended.isGameOver());
+        int hero = counter(world, "heroShootCounter");
+        int enemy = counter(world, "enemyShootCounter");
+        int cycle = difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 20 : 14;
+        for (int i = 0; i < 1000; i++) {
+            WorldView stopped = world.step();
+            assertEquals(749, stopped.getTick());
+            assertEquals(ended.getHeroBullets(), stopped.getHeroBullets());
+            assertEquals(ended.getEnemyBullets(), stopped.getEnemyBullets());
+            assertTrue(stopped.getEvents().isEmpty());
+        }
+        assertCycles(world, cycle, cycle);
+        assertCounters(world, hero, enemy);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Difficulty.class)
+    void frozenEnemyDoesNotShootUnderDefaultCycles(Difficulty difficulty) throws Exception {
+        CoreWorld world = safeWorld(defaults(difficulty));
+        advanceTo(world, 748);
+        world.placeEliteEnemy(100, 100, 10000);
+        world.placeProp(PropSimpleFactory.Type.FROZEN, 256, 682);
+        WorldView pickup = world.step();
+        assertTrue(pickup.getEnemies().get(pickup.getEnemies().size() - 1).isFrozen());
+        advanceTo(world, 800); // 已跨过750边界及多轮射击，冰冻仍在。
+        assertTrue(world.view().getEnemyBullets().isEmpty());
+        assertTrue(world.view().getEnemies().get(world.view().getEnemies().size() - 1).isFrozen());
+        assertTrue(counter(world, "enemyShootCounter") < world.getEnemyShootCycle());
+        advanceTo(world, 869); // 冻结100步后，三档均至少迎来一次新的射击机会。
+        assertFalse(world.view().getEnemyBullets().isEmpty());
     }
 
     @ParameterizedTest

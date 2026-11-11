@@ -2,8 +2,7 @@ package edu.hitsz.aircraftwar.core.difficulty;
 
 /**
  * 不随递进变化的正数周期。
- * 旧 {@code EasyGame}、{@code MediumGame} 的常量周期用它表达。
- * 困难模式在公式批准前也先用它保住一个正数，而不是复制缩短公式。
+ * 普通模式默认英雄周期及调用方显式选择的固定周期用它表达。
  */
 public final class FixedShootCycle implements ShootCycleRule {
     private final int cycle;

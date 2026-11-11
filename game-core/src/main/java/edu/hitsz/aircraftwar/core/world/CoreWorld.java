@@ -66,7 +66,7 @@ public final class CoreWorld {
     private int heroShootCycle;
     /** 自上次发射以来已经累计的活跃逻辑步。暂停、结束和未配置期间不增加。 */
     private int heroShootCounter;
-    /** 0 表示尚未配置。敌机动态射击公式还没有批准，这里只保存正数周期。 */
+    /** 0 表示尚未配置。难度规则计算动态周期，这里只保存本步正数周期。 */
     private int enemyShootCycle;
     private int enemyShootCounter;
     /** 0 表示尚未按周期生成。难度曲线以后只替换这个正数，不在这里写缩短公式。 */
@@ -379,8 +379,8 @@ public final class CoreWorld {
      *
      * <p>不调用时周期保持 0，{@link #step()} 维持原来的手动实体测试，不自动生成子弹。
      * 配置后的计数方式对应 {@code Game.shootAction}：先把计数加 1，达到周期就清零并射击。
-     * 周期必须大于 0。合法修改只替换周期，已经累计的计数保留，方便以后的难度钩子接入。
-     * 这里不复制 {@code HardGame.getShootCycle()}。困难模式要延长英雄周期，公式还没有批准。
+     * 周期必须大于 0。合法修改只替换周期，已经累计的计数保留。
+     * M11 默认公式由难度规则提供，这里不复制旧 {@code HardGame.getShootCycle()}。
      * 非法数值抛出 {@link IllegalArgumentException}，周期和计数都保持调用前的值。
      */
     public void setHeroShootCycle(int cycle) {
@@ -393,8 +393,7 @@ public final class CoreWorld {
 
     /**
      * 配置敌机自动射击周期。语义与英雄周期相同：先加 1，达到周期后清零并发射。
-     * 不读取 {@code HardGame.getShootCycle()}。难度模板可显式注入递减规则，
-     * 最终递减数值尚未批准；本入口只保存周期并保留累计计数。
+     * 难度模板提供本步周期；本入口只保存周期并保留累计计数。
      */
     public void setEnemyShootCycle(int cycle) {
         requireOpenWorld();
@@ -529,7 +528,7 @@ public final class CoreWorld {
      * Boss 撞击即使处于无敌也致命。无敌计数在碰撞前递减，归零当步可以受到伤害。
      * Boss 被撞毁不记分、不掉道具。炸弹和冲刺击毁计分、给经验，但不掉落道具。
      * 绑定了难度模板时，活跃步加一后先刷新该档的周期和倍率，再生成 Boss 和敌机。
-     * 模板不会套用尚未批准的射击周期公式。
+     * 三档无参规则使用 M11 正式单机射击周期，显式注入可选择其他配置。
      * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
      * 英雄对象不会因为出界或死亡被移出世界。
      */

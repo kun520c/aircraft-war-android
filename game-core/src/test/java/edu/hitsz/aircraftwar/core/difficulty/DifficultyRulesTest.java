@@ -145,7 +145,8 @@ class DifficultyRulesTest {
         assertEquals(1.1, medium.getEnemyHpMultiplier(), 1.0e-9);
         assertEquals(1.05, medium.getEnemySpeedMultiplier(), 1.0e-9);
         assertEquals(20, medium.getHeroShootCycle());
-        assertEquals(20, medium.getEnemyShootCycle());
+        // M11 替换迁移期固定默认值；生成、生命、速度及暂停断言保留。
+        assertEquals(19, medium.getEnemyShootCycle());
         assertEquals(33, scaled.getEnemies().get(0).getHp());
 
         CoreWorld hard = bind(6L, new HardDifficultyRules());
@@ -153,8 +154,8 @@ class DifficultyRulesTest {
         setInt(hard, "enemySpawnCounter", 9);
         WorldView hardScaled = hard.step();
         assertEquals(10, hard.getEnemySpawnCycle());
-        assertEquals(14, hard.getHeroShootCycle());
-        assertEquals(14, hard.getEnemyShootCycle());
+        assertEquals(15, hard.getHeroShootCycle());
+        assertEquals(13, hard.getEnemyShootCycle());
         assertEquals(1.15, hard.getEnemyHpMultiplier(), 1.0e-9);
         assertEquals(1.10, hard.getEnemySpeedMultiplier(), 1.0e-9);
         assertEquals((int) (expectedHardBaseHp(6L) * 1.15), hardScaled.getEnemies().get(0).getHp());
@@ -165,8 +166,8 @@ class DifficultyRulesTest {
         CoreWorld held = bind(2L, new HardDifficultyRules());
         setInt(held, "elapsedTicks", 750);
         held.step();
-        assertEquals(14, held.getHeroShootCycle());
-        assertEquals(14, held.getEnemyShootCycle());
+        assertEquals(15, held.getHeroShootCycle());
+        assertEquals(13, held.getEnemyShootCycle());
         assertEquals(10, held.getEnemySpawnCycle());
 
         ShootCycleRule lengtheningProbe = new ShootCycleRule() {
