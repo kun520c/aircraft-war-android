@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 直射。英雄默认弹道和精英敌机使用它；精锐敌机以后传入非 0 的横向间隔。
+ * 直射。英雄默认弹道和精英敌机使用单发；精锐敌机传入非零横向间隔发射两发。
  *
  * <p>对应桌面 {@code StraightShootStrategy}。子弹纵坐标是 {@code y + direction * 2}，
  * 纵向速度是 {@code speedY + direction * 5}，横向速度是 0。

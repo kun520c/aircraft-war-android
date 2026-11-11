@@ -3,7 +3,6 @@ package edu.hitsz.aircraftwar.core.world;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.FlyingObject;
 import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
-import edu.hitsz.aircraftwar.core.entity.MobEnemy;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -24,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CoreWorldViewTest {
     @Test
-    void viewListsUseAnUnmodifiableCopyAndRejectModification() throws Exception {
+    void viewListsUseAnUnmodifiableCopyAndRejectModification() {
         CoreWorld world = new CoreWorld();
         world.addMobEnemy(10, 20, 0, 0);
         world.addMobEnemy(30, 40, 0, 0);
@@ -32,10 +31,6 @@ class CoreWorldViewTest {
         world.addEnemyBullet(70, 80, 0, 0);
         WorldView view = world.view();
 
-        Class<?> unmodifiableList = Collections.unmodifiableList(new ArrayList<EntityView>()).getClass();
-        assertEquals(unmodifiableList, view.getMobEnemies().getClass());
-        assertEquals(unmodifiableList, view.getHeroBullets().getClass());
-        assertEquals(unmodifiableList, view.getEnemyBullets().getClass());
         assertEquals(EntityKind.MOB_ENEMY, view.getMobEnemies().get(0).getKind());
         assertEquals(10, view.getMobEnemies().get(0).getLocationX());
         assertEquals(30, view.getMobEnemies().get(1).getLocationX());
@@ -51,12 +46,12 @@ class CoreWorldViewTest {
         assertEquals(1, world.view().getHeroBullets().size());
         assertEquals(1, world.view().getEnemyBullets().size());
 
-        @SuppressWarnings("unchecked")
-        List<MobEnemy> internal = (List<MobEnemy>) field("mobEnemies").get(world);
-        assertNotSame(internal, view.getMobEnemies());
-        internal.add(new MobEnemy(9, 9, 1, 1));
+        world.addMobEnemy(9, 9, 1, 1);
+        WorldView updated = world.view();
         assertEquals(2, view.getMobEnemies().size());
-        assertEquals(3, world.view().getMobEnemies().size());
+        assertEquals(3, updated.getMobEnemies().size());
+        assertEquals(9, updated.getMobEnemies().get(2).getLocationX());
+        assertEquals(updated.getMobEnemies(), updated.getEnemies());
     }
 
     @Test
@@ -123,6 +118,38 @@ class CoreWorldViewTest {
         assertTrue(view.getHeroBullets().isEmpty());
         assertFalse(view.isGameOver());
         assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().add(hero));
+    }
+
+    @Test
+    void legacyConstructorAcceptsImmutableEntityLists() {
+        CoreWorld world = new CoreWorld(1L);
+        world.addMobEnemy(20, 30, 0, 0);
+        WorldView source = world.view();
+        List<EntityView> mobs = List.copyOf(source.getMobEnemies());
+        WorldView view = new WorldView(source.getHero(), mobs, List.of(), List.of());
+
+        assertEquals(mobs, view.getMobEnemies());
+        assertTrue(view.getHeroBullets().isEmpty());
+        assertTrue(view.getEnemyBullets().isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().clear());
+        assertThrows(IllegalArgumentException.class,
+                () -> new WorldView(source.getHero(), Collections.singletonList(null), List.of(), List.of()));
+    }
+
+    @Test
+    void completeConstructorAcceptsImmutableEventListsInOrder() {
+        WorldView source = new CoreWorld(1L).view();
+        List<EntityView> empty = Collections.emptyList();
+        List<WorldEvent> events = List.of(new WorldEvent(1, 1, WorldEventType.BOMB),
+                new WorldEvent(2, 1, WorldEventType.PROP_COLLECTED));
+        WorldView view = new WorldView(source.getHero(), empty, empty, empty, false, empty, 0, 1,
+                events, null, empty, source.getHeroStatus());
+
+        assertEquals(events, view.getEvents());
+        assertThrows(UnsupportedOperationException.class, () -> view.getEvents().clear());
+        assertThrows(IllegalArgumentException.class,
+                () -> new WorldView(source.getHero(), empty, empty, empty, false, empty, 0, 1,
+                        Collections.singletonList(null), null, empty, source.getHeroStatus()));
     }
 
     @Test

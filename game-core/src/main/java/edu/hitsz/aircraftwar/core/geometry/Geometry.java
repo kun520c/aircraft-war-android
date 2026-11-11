@@ -24,6 +24,7 @@ public final class Geometry {
      *
      * <p>横向先把两个宽度相加，再整数除以 2。纵向先按各自除数做整数除法，
      * 飞机的除数是 2，子弹和道具的除数是 1；然后再把两个结果相加并整数除以 2。
+     * 两轴的尺寸和边界在 long 范围内计算，避免较大尺寸或极端坐标使中间值回绕。
      * 四个比较都使用严格不等号，距离等于阈值时不算命中。
      */
     public static boolean overlaps(
@@ -37,10 +38,10 @@ public final class Geometry {
             int otherWidth,
             int otherHeight,
             boolean otherAircraft) {
-        int ownHeightDivisor = ownAircraft ? 2 : 1;
-        int otherHeightDivisor = otherAircraft ? 2 : 1;
-        int widthTerm = (otherWidth + ownWidth) / 2;
-        int heightTerm = (otherHeight / otherHeightDivisor + ownHeight / ownHeightDivisor) / 2;
+        int ownCollisionHeight = ownAircraft ? ownHeight / 2 : ownHeight;
+        int otherCollisionHeight = otherAircraft ? otherHeight / 2 : otherHeight;
+        long widthTerm = ((long) otherWidth + ownWidth) / 2;
+        long heightTerm = ((long) otherCollisionHeight + ownCollisionHeight) / 2;
         return otherX + widthTerm > ownX
                 && otherX - widthTerm < ownX
                 && otherY + heightTerm > ownY

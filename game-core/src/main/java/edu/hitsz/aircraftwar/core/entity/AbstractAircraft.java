@@ -9,7 +9,7 @@ import java.util.List;
  * 飞机共有的生命值和射击委托。
  *
  * <p>对应桌面 {@code AbstractAircraft} 的 {@code hp}、{@code maxHp}、{@code decreaseHp} 和 {@code shoot()}。
- * 英雄机和普通敌机继承本类。子弹、道具和其他尚未迁移的敌机仍直接使用 {@link FlyingObject}。
+ * 英雄和五类敌机继承本类；子弹、道具使用 {@link FlyingObject}。
  * 回血、经验和难度倍率不在这里。射击策略由具体飞机在构造时组合进来；没有策略时返回空列表。
  */
 public abstract class AbstractAircraft extends FlyingObject {
@@ -69,6 +69,26 @@ public abstract class AbstractAircraft extends FlyingObject {
         int initial = requirePositiveHitPoints(hp);
         this.maxHp = initial;
         this.hp = initial;
+    }
+
+    /**
+     * 按倍数缩放最大生命和当前生命。
+     * 截断方式与旧 {@code AbstractAircraft.scaleHp} 相同，是向零的 {@code (int)}。
+     * 非有限、非正或把活体生命截断到 0 的倍率拒绝，防止出现仍可射击的零生命飞机。
+     */
+    public void scaleHp(double factor) {
+        int scaledMax = scaledPositiveHitPoints(maxHp, factor);
+        int scaledHp = hp == 0 ? 0 : scaledPositiveHitPoints(hp, factor);
+        this.maxHp = scaledMax;
+        this.hp = scaledHp;
+    }
+
+    /** 校验生成配置时也复用同一截断规则，不创建或修改实体。 */
+    public static int scaledPositiveHitPoints(int hp, double factor) {
+        if (hp <= 0 || !Double.isFinite(factor) || factor <= 0 || (int) (hp * factor) <= 0) {
+            throw new IllegalArgumentException("scaled hit points must remain positive");
+        }
+        return (int) (hp * factor);
     }
 
     public void setShootStrategy(ShootStrategy strategy) {
