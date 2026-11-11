@@ -1,17 +1,31 @@
 package edu.hitsz.aircraftwar.core.entity;
 
+import edu.hitsz.aircraftwar.core.strategy.ShootStrategy;
+
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 飞机共有的生命值。
+ * 飞机共有的生命值和射击委托。
  *
- * <p>对应桌面 {@code AbstractAircraft} 的 {@code hp}、{@code maxHp} 和 {@code decreaseHp}。
- * 英雄机和普通敌机继承本类。子弹、道具和其他尚未迁移的敌机仍直接使用 {@link FlyingObject}，
- * 不把射击、回血、经验和难度倍率提前放进这个父类。
+ * <p>对应桌面 {@code AbstractAircraft} 的 {@code hp}、{@code maxHp}、{@code decreaseHp} 和 {@code shoot()}。
+ * 英雄机和普通敌机继承本类。子弹、道具和其他尚未迁移的敌机仍直接使用 {@link FlyingObject}。
+ * 回血、经验和难度倍率不在这里。射击策略由具体飞机在构造时组合进来；没有策略时返回空列表。
  */
 public abstract class AbstractAircraft extends FlyingObject {
     /** 最大生命。扣血不改变它。 */
     protected int maxHp;
     /** 当前生命。归零时保持为 0。 */
     protected int hp;
+    /**
+     * 当前弹道。为空时 {@link #shoot()} 返回空列表。
+     * 普通敌机不设置它，因此不会射击。
+     */
+    protected ShootStrategy shootStrategy;
+    /** 1 表示向下，-1 表示向上。没有单独声明时沿用旧父类初值 1。 */
+    protected int direction = 1;
+    /** 没有单独声明时沿用旧父类初值 10。英雄构造时改成 30。 */
+    protected int power = 10;
 
     protected AbstractAircraft(EntityKind kind, int locationX, int locationY, int speedX, int speedY, int hp) {
         super(kind, locationX, locationY, speedX, speedY);
@@ -55,6 +69,32 @@ public abstract class AbstractAircraft extends FlyingObject {
         int initial = requirePositiveHitPoints(hp);
         this.maxHp = initial;
         this.hp = initial;
+    }
+
+    public void setShootStrategy(ShootStrategy strategy) {
+        this.shootStrategy = strategy;
+    }
+
+    public int getDirection() {
+        return direction;
+    }
+
+    public int getPower() {
+        return power;
+    }
+
+    /**
+     * 把本机中心、有效纵速、方向和威力交给当前策略。
+     *
+     * <p>对应桌面 {@code AbstractAircraft.shoot()}。纵速使用 {@link #getSpeedY()}，
+     * 冻结时是 0。没有策略时返回新的空列表，不返回 {@code null}。
+     * 这里不切换火力，也不在一段时间后恢复直射。
+     */
+    public List<Bullet> shoot() {
+        if (shootStrategy == null) {
+            return new ArrayList<>();
+        }
+        return shootStrategy.shoot(getLocationX(), getLocationY(), getSpeedY(), direction, power);
     }
 
     private static int requirePositiveHitPoints(int hp) {

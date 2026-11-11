@@ -1,11 +1,14 @@
 package edu.hitsz.aircraftwar.core.world;
 
 import edu.hitsz.aircraftwar.core.LogicField;
+import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.entity.Bullet;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.FlyingObject;
 import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
 import edu.hitsz.aircraftwar.core.entity.MobEnemy;
+import edu.hitsz.aircraftwar.core.factory.AircraftFactory;
+import edu.hitsz.aircraftwar.core.factory.MobEnemyFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,12 +21,14 @@ import java.util.List;
  * 取出类加载时就存在的唯一对象，后一个 {@code Game} 调用 {@code resetForGame} 会改掉前一局的血量、
  * 坐标和弹道。服务端一个进程里会同时有多局，所以英雄和列表都放在这个实例上，不再使用静态战场。
  *
- * <p>敌机和子弹只在本对象内部创建。调用方传入的是坐标和速度，不是已经存在的可变实体，
- * 因此不能把同一个对象放进两个世界。这些入口只接受已经确定的实体，不负责随机刷怪。
+ * <p>敌机和子弹只在本对象内部创建。调用方传入的是坐标、速度或工厂用的生命值，
+ * 不是已经存在的可变实体，因此不能把同一个对象放进两个世界。
+ * 这些入口不负责随机刷怪，也不返回内部实体。
  *
- * <p>{@link #step()} 推进移动、基础碰撞、清理和对局结束，不是完整的 {@code Game.step()}。
- * 没有输入队列、射击、道具、Boss、难度参数、计分或经验，也不启动线程和计时器。
- * 读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，不是内部实体。
+ * <p>{@link #step()} 在配置了英雄射击周期后先自动射击，再推进移动、基础碰撞、清理和对局结束。
+ * 未配置周期时不生成子弹。没有玩家手动射击指令、道具、Boss、难度公式、计分或经验，
+ * 也不启动线程和计时器。读取状态使用 {@link #view()}。返回的是复制出来的 {@link WorldView}，
+ * 不是内部实体。
  */
 public final class CoreWorld {
     private final HeroAircraft hero;
@@ -32,6 +37,12 @@ public final class CoreWorld {
     private final List<Bullet> enemyBullets = new ArrayList<>();
     private boolean paused;
     private boolean gameOver;
+    /** 第一次活跃步后不再允许写入开局生命。暂停步不结束初始化。 */
+    private boolean started;
+    /** 0 表示尚未配置，步进时不累计、不发射。正数才是英雄射击周期。 */
+    private int heroShootCycle;
+    /** 自上次发射以来已经累计的活跃逻辑步。暂停、结束和未配置期间不增加。 */
+    private int heroShootCounter;
 
     /**
      * 创建本局英雄。出生中心沿用 {@code HeroAircraft.resetForGame}：
@@ -50,6 +61,7 @@ public final class CoreWorld {
      * 血量使用敌机四参数构造的兼容初值，不代表某一档难度。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY) {
+        requireOpenWorld();
         mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY));
     }
 
@@ -59,7 +71,24 @@ public final class CoreWorld {
      * 0 或负数在对象进入列表前被拒绝。
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
+        requireOpenWorld();
         mobEnemies.add(new MobEnemy(locationX, locationY, speedX, speedY, hp));
+    }
+
+    /**
+     * 用普通敌机工厂在本世界创建一架敌机。
+     *
+     * <p>调用方给出出生中心和正数生命。工厂固定速度为 {@code (0, 10)}，
+     * 这是旧 {@code MobEnemyFactory} 的创建参数，不是某一档难度的最终血量或速度。
+     * 对象在方法内部创建后进入本局列表，不把引用交回调用方。
+     * 生命不合法时工厂直接拒绝，列表保持调用前的内容。
+     * 这里不随机选机型，也不按难度缩放。
+     */
+    public void addMobEnemyFromFactory(int locationX, int locationY, int hp) {
+        requireOpenWorld();
+        AircraftFactory factory = new MobEnemyFactory(hp);
+        AbstractAircraft enemy = factory.createAircraft(locationX, locationY);
+        mobEnemies.add((MobEnemy) enemy);
     }
 
     /** 在本世界内创建一发威力为 0 的英雄弹。尺寸来自 {@link EntityKind#HERO_BULLET}。 */
@@ -69,6 +98,7 @@ public final class CoreWorld {
 
     /** 创建一发保存实际威力的英雄弹。威力为 0 或正数；负数不会进入列表。 */
     public void addHeroBullet(int locationX, int locationY, int speedX, int speedY, int power) {
+        requireOpenWorld();
         heroBullets.add(new Bullet(EntityKind.HERO_BULLET, locationX, locationY, speedX, speedY, power));
     }
 
@@ -79,6 +109,7 @@ public final class CoreWorld {
 
     /** 创建一发保存实际威力的敌弹。威力为 0 或正数；负数不会进入列表。 */
     public void addEnemyBullet(int locationX, int locationY, int speedX, int speedY, int power) {
+        requireOpenWorld();
         enemyBullets.add(new Bullet(EntityKind.ENEMY_BULLET, locationX, locationY, speedX, speedY, power));
     }
 
@@ -91,6 +122,10 @@ public final class CoreWorld {
      * 非法数值抛出 {@link IllegalArgumentException}，英雄保持调用前的生命和有效状态。
      */
     public void setHeroHitPoints(int hp) {
+        requireOpenWorld();
+        if (started) {
+            throw new IllegalStateException("initial hit points must precede play");
+        }
         hero.setHitPoints(hp);
     }
 
@@ -105,10 +140,27 @@ public final class CoreWorld {
      * 写入是同步的，发生在 {@link #step()} 之外，和旧鼠标事件位于两次 Timer 回调之间一致。
      */
     public void moveHero(double x, double y) {
-        if (paused || !acceptsPointer(x, y)) {
+        if (paused || gameOver || !acceptsPointer(x, y)) {
             return;
         }
         hero.setLocation(x, y);
+    }
+
+    /**
+     * 配置本局英雄的自动射击周期，单位是逻辑步。
+     *
+     * <p>不调用时周期保持 0，{@link #step()} 维持原来的手动实体测试，不自动生成子弹。
+     * 配置后的计数方式对应 {@code Game.shootAction}：先把计数加 1，达到周期就清零并射击。
+     * 周期必须大于 0。合法修改只替换周期，已经累计的计数保留，方便以后的难度钩子接入。
+     * 这里不复制 {@code HardGame.getShootCycle()}。困难模式要延长英雄周期，公式还没有批准。
+     * 非法数值抛出 {@link IllegalArgumentException}，周期和计数都保持调用前的值。
+     */
+    public void setHeroShootCycle(int cycle) {
+        requireOpenWorld();
+        if (cycle <= 0) {
+            throw new IllegalArgumentException("hero shoot cycle must be positive: " + cycle);
+        }
+        this.heroShootCycle = cycle;
     }
 
     /**
@@ -116,10 +168,13 @@ public final class CoreWorld {
      *
      * <p>对应 {@code Game.setPaused} 中保存 {@code paused} 标志的部分。旧方法还会停止
      * Swing {@code Timer}、音效和火力倒计时；那些属于桌面调度，不放进核心。
-     * 暂停后 {@link #step()} 不移动、不碰撞也不清理，{@link #moveHero} 也不改坐标。
-     * 恢复后下一次 {@code step()} 才继续推进。
+     * 暂停后 {@link #step()} 不累计射击计数，不生成子弹，也不移动、碰撞或清理，
+     * {@link #moveHero} 也不改坐标。恢复后下一次 {@code step()} 才继续推进。
      */
     public void setPaused(boolean paused) {
+        if (gameOver) {
+            return;
+        }
         this.paused = paused;
     }
 
@@ -135,24 +190,27 @@ public final class CoreWorld {
     /**
      * 按旧顺序推进已经迁移的阶段，并在结束时复制视图。
      *
-     * <p>顺序对应 {@code Game.bulletsMoveAction}、{@code aircraftsMoveAction}、
-     * {@code crashCheckAction}、{@code postProcessAction} 和 {@code checkResultAction}
-     * 中现在有实体可以承接的部分：英雄弹、敌弹、英雄、普通敌机，然后敌弹命中、英雄弹命中、
-     * 机身碰撞，再移除失效子弹和普通敌机，最后在英雄生命不大于 0 时标记对局结束。
+     * <p>配置了正数射击周期时，先执行旧 {@code shootAction} 里英雄的那一段，
+     * 再进入 {@code bulletsMoveAction}。因此本步新生成的子弹会立刻 {@code forward} 一次。
+     * 随后仍是英雄弹、敌弹、英雄、普通敌机，然后敌弹命中、英雄弹命中、机身碰撞，
+     * 再移除失效子弹和普通敌机，最后在英雄生命不大于 0 时标记对局结束。
      * 调用一次只让每个实体 {@code forward} 一次，不在内部循环补步。
-     * 暂停或已经结束时不移动、不碰撞、不清理，坐标和生命都保持调用前的值。
+     * 未配置周期、暂停或已经结束时不累计射击计数，也不生成子弹。
+     * 暂停或结束时也不移动、不碰撞、不清理，坐标和生命都保持调用前的值。
      *
      * <p>敌弹先于英雄弹和机身。一发敌弹打死英雄后，本步不再结算后面两种碰撞，
      * 但清理和结束判断仍然执行。英雄弹按列表顺序，每发只伤害第一架仍有效且重叠的普通敌机。
      * 命中使用移动之后的中心，并调用已经验收的 {@code FlyingObject.crash}。
      * 当前没有冲刺和无敌，机身碰撞只走旧代码里英雄没有无敌时的那一支：敌机失效，
      * 英雄受到 {@code Integer.MAX_VALUE} 伤害。这里不增加恒为 false 的无敌判断。
-     * 射击、生成、道具、Boss、计分和经验不在这一步里，也没有这些阶段的空方法。
-     * 新英雄尚未覆盖 {@code forward}，速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
+     * 敌机射击、随机生成、道具、Boss、计分和经验仍不在这一步里，也没有这些阶段的空方法。
+     * 英雄速度为 0，因此不会改掉 {@link #moveHero} 写下的中心。
      * 英雄对象不会因为出界或死亡被移出世界。
      */
     public WorldView step() {
         if (!paused && !gameOver) {
+            started = true;
+            shootHero();
             for (Bullet bullet : heroBullets) {
                 bullet.forward();
             }
@@ -175,6 +233,20 @@ public final class CoreWorld {
             }
         }
         return view();
+    }
+
+    /**
+     * 对应 {@code Game.shootAction} 中英雄计数的那一段。敌机射击留到其他机型迁移之后。
+     * 先加计数，达到当前周期后清零，再把英雄策略产生的子弹放进本局列表。
+     */
+    private void shootHero() {
+        if (heroShootCycle <= 0) {
+            return;
+        }
+        if (++heroShootCounter >= heroShootCycle) {
+            heroShootCounter = 0;
+            heroBullets.addAll(hero.shoot());
+        }
     }
 
     /**
@@ -249,6 +321,13 @@ public final class CoreWorld {
             enemyBulletViews.add(EntityView.of(bullet));
         }
         return new WorldView(EntityView.of(hero), mobViews, heroBulletViews, enemyBulletViews, gameOver);
+    }
+
+    /** 终局只允许读取；实体创建和配置不能再改变结束快照。 */
+    private void requireOpenWorld() {
+        if (gameOver) {
+            throw new IllegalStateException("world has ended");
+        }
     }
 
     private static boolean acceptsPointer(double x, double y) {
