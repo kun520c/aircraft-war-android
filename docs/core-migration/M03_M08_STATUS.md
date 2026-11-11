@@ -2,6 +2,16 @@
 
 本文件记录 `feature/core-legacy-completion` 相对 PR #7（`feature/core-02b2-shoot-factory`）补上的单机规则。服务端、Android 界面和 `docs/PROTOCOL.md` 没有改。
 
+## 2026-11-11 独立审计更新
+
+本节为最新验收状态；下文保留原迁移记录。完整发现、旧新映射、修复提交与证据见 [Astra 独立审计](ASTRA_CORE_AUDIT_20261111.md)。
+
+- PR #7 已在自身分支补终局/开局生命边界，169 项通过；PR #8 通过普通 merge 同步，原8次迁移提交和PR历史保留。
+- PR #8 修复难度配置部分提交、重复Boss、局中重设初始HP、火力时钟边界、生命/经验/积分及生成计数溢出、非法概率/生命倍率。新增33项回归，最终Core共253项，0失败/错误/跳过；桌面29项、几何58项重新执行通过，旧M08的220项XML也已逐suite/case核对。
+- **PR #8 继续Draft。** 参数更新的`AbstractDifficultyRules.apply`确实是模板方法，但完整游戏阶段仍在`CoreWorld.step`，尚未满足M00B要求的完整主流程模板；此架构偏差未未经评审重写。公开快照缺少等级/经验/冲刺冷却等HUD状态，留待接口评审。
+- 困难/普通/敌机动态射击公式与火力到期相对射击顺序仍未批准。JDK21、Java11字节码major55和java.base依赖检查通过，不代表Android API26设备运行通过。
+- 本次证据在仓库外`aircraft-war-core-migration-evidence/astra-20261111`。没有自动合并或解除Draft，也没有改动服务端、Android和协议。
+
 ## 设计模式
 
 - 工厂方法：`AircraftFactory`，以及 `MobEnemyFactory`、`EliteEnemyFactory`、`EliteEnemyPLUSFactory`、`SuperEliteEnemyFactory`、`BossEnemyFactory` 的 `createAircraft`。
@@ -12,7 +22,7 @@
 
 ## 已按旧代码迁入
 
-- 五类敌机的生命、速度、出生和互不相同的移动。精锐、王牌钳制，精英反弹，Boss 不走 `forward()`。
+- 五类敌机的生命、速度、出生和互不相同的移动。精锐、王牌钳制，精英反弹，Boss 不走基类共享 `move()`。
 - 敌机生成顺序：王牌、精锐、精英、普通。中心点出生，`(int)` 向零截断。
 - Boss 按分数间隔出场、子弹击毁记分并掉三件道具、机身相撞不记分。
 - 三档难度的生成周期、敌机上限、基础生命、阈值、掉率、Boss 资格和随活跃时间变化的生命/速度倍率。30 秒等于 750 个 40 毫秒活跃步。暂停不加步。
