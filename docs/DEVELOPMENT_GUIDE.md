@@ -12,17 +12,17 @@ cd aircraft-war-android
 已登记 GitHub SSH 密钥且网络限制 22 端口时，可将 Clone 地址换成 `ssh://git@ssh.github.com:443/kun520c/aircraft-war-android.git`。
 
 - macOS、Windows 和 Linux 都需 Git、JDK 21，以及能访问 Gradle、Maven Central 和对应插件仓库的网络。用 `java -version` 检查命令行 JDK，IDE 中将 Gradle JVM 设为 JDK 21。三个模块均自带 Gradle Wrapper。
-- 后端在 IntelliJ IDEA 选择 **Open**，打开 `game-server/` 并按 Gradle 工程导入。启动类是 `GameServerApplication`。B02-A1 的测试需要 Docker，运行服务需要显式配置专用 MySQL 与迁移凭据，见 [A1 配置与学习导航](server/B02_A1_ACCOUNT_PERSISTENCE.md)。
+- 后端在 IntelliJ IDEA 选择 **Open**，打开 `game-server/` 并按 Gradle 工程导入。启动类是 `GameServerApplication`。账号持久化与认证测试需要 Docker，运行服务需要显式配置专用 MySQL 与迁移凭据，见 [A1 配置与学习导航](server/B02_A1_ACCOUNT_PERSISTENCE.md)。
 - Android 在 Android Studio 打开 `android-app/`。在 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0 和 Platform Tools；按需配置 API 26 或以上的模拟器或真机。IDE 会生成本机 `local.properties`，也可通过 `ANDROID_HOME` 指向 SDK。
 - 保留相邻的 `game-core/`。首次同步须下载 Gradle 和依赖，服务端与核心构建无需 Android SDK。
 
-后端业务数据库访问统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 `mybatis-spring-boot-starter` 固定 3.0.5，适配当前 Boot 3.5.16。SQL 按业务放在 Mapper XML，明确参数和字段映射；生产业务不直接使用 JdbcTemplate，不引入 MyBatis-Plus。测试可保留 JDBC 对数据库约束、原始时间和事务可见性的独立检查。IDEA 独立学习目录的安全更新步骤见 [A1 Mapper 导航](server/B02_A1_ACCOUNT_PERSISTENCE.md#7-intellij-idea-独立学习目录安全同步)。
+后端业务数据库访问统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 `mybatis-spring-boot-starter` 固定 3.0.5，适配当前 Boot 3.5.16。SQL 按业务放在 Mapper XML，明确参数和字段映射；生产业务不直接使用 JdbcTemplate，不引入 MyBatis-Plus。测试可保留 JDBC 对数据库约束、原始时间和事务可见性的独立检查。本轮直接在已打开的固定 Local 目录开发：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android`，分支 `feature/server-account-auth`。IDEA Reload Gradle 后即可阅读源码，不需要另建或覆盖学习目录；[A2/A3 导航](server/B02_A2_A3_AUTH_GUIDE.md) 给出阅读顺序。
 
 ## 构建、运行和测试
 
 从仓库根目录运行。服务端命令会保持运行，用另一终端发起健康检查。
 
-服务端测试通过 Testcontainers 自动创建临时 MySQL，不读取开发者业务库；没有 Docker 时测试应失败，不能以跳过或 H2 替代。执行 `bootRun` 前按 A1 导航完成 `ACCOUNT_DB_*` 配置。数据库可用时健康检查仍返回 200/UP，数据库不可用时返回 503/DOWN；数据库初始化失败则服务启动失败。
+服务端测试通过 Testcontainers 自动创建临时 MySQL，不读取开发者业务库；没有 Docker 时测试应失败，不能以跳过或 H2 替代。执行 `bootRun` 前按 A1 导航完成 `ACCOUNT_DB_*` 配置。V1 保持不变，Flyway 追加 V2 创建认证表；应用 DML 账号需对三张业务表拥有 SELECT/INSERT/UPDATE/DELETE，迁移账号单独拥有 DDL 权限。不要对不明来源的业务库试运行。数据库可用时健康检查仍返回 200/UP，数据库不可用时返回 503/DOWN；数据库初始化失败则服务启动失败。
 
 ```sh
 (cd game-core && ./gradlew clean build)
@@ -56,6 +56,58 @@ cp -R "$LEGACY_DIR/src" "$LEGACY_TEST_DIR/src"
   --class-path "classes:tests" --scan-class-path --fail-if-no-tests)
 ```
 
+## 正式账号 HTTP 联调
+
+完整契约和 JSON 样例见 [认证设计](server/ACCOUNT_AUTH_REDESIGN.md#3-已实现-http-契约)。注册不自动登录；后登录替换旧会话；refresh 必须串行轮换，响应丢失后用密码登录恢复。同名昵称不能认领账号。
+
+在已启动的本机专用开发库上，可以在交互式 Python 中粘贴以下代码，输入一个新的测试 username 和符合 15–64 码点规则的测试密码。凭据只保存在进程内，不出现在命令参数、终端输出或文件中。不要在公开/共享网络明文使用此样例；共享服务使用已配置证书的 HTTPS。
+
+```python
+import getpass
+import json
+import urllib.error
+import urllib.request
+
+base = "http://127.0.0.1:8080/api/v1"
+username = input("新测试 username: ")
+nickname = input("nickname: ")
+password = getpass.getpass("测试密码（15–64 码点）: ")
+
+def call(method, path, payload=None, access=None, expected=200):
+    headers = {}
+    body = None
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=True).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if access is not None:
+        headers["Authorization"] = "Bearer " + access
+    request = urllib.request.Request(base + path, data=body, headers=headers, method=method)
+    try:
+        response = urllib.request.urlopen(request, timeout=10)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        content = response.read()
+        result = json.loads(content) if content else None
+        if response.status != expected:
+            code = result.get("code", "UNKNOWN") if isinstance(result, dict) else "UNKNOWN"
+            raise RuntimeError(f"HTTP {response.status}: {code}")
+        print(method, path, response.status)
+        return result
+
+player = call("POST", "/auth/register", {"username": username, "password": password, "nickname": nickname}, expected=201)
+tokens = call("POST", "/auth/login", {"username": username, "password": password})
+assert call("GET", "/me", access=tokens["accessToken"])["playerId"] == player["playerId"]
+tokens = call("POST", "/auth/refresh", {"refreshToken": tokens["refreshToken"]})
+call("POST", "/auth/logout", {"refreshToken": tokens["refreshToken"]}, expected=204)
+call("GET", "/me", access=tokens["accessToken"], expected=401)
+del password, tokens
+```
+
+相同 username 重复注册为 409，换新测试名或单独用原密码登录；不要通过改 nickname 创建“同一个玩家”。该手工样例不替代自动化测试。本轮自动化实际使用随机端口嵌入式 Tomcat 与 MySQL 8.4.7 Testcontainers，详见导航中的测试结果。
+
+服务默认开启单进程 IP/账号失败/session 限流和密码运算队列。测试主闭环为隔离并发场景提高部分限额，但 `AuthRateLimitHttpTest` 使用全部默认限额验证真实 HTTP 429、Retry-After 和冷却边界。生产配置没有测试旁路。服务器只信任真实 TCP 对端地址，代理接入应另做明确设计。
+
 ## 分支与 Pull Request
 
 ```sh
@@ -65,6 +117,8 @@ git switch -c feature/server-room-lifecycle
 # 修改后运行对应模块的测试并提交
 git push -u origin HEAD
 ```
+
+本轮是明确授权的 stacked PR 例外：`feature/server-account-auth` 以 `feature/server-account-persistence` 为 base，避免重复 A1 差异；不自动合并或关闭 #11/#12。其他任务仍按下面的一般流程。
 
 Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 base 的 PR，填写任务编号、变更范围和实际测试结果，由另一位组员审核后合并。两位成员分别验证仓库访问权限。暂时无法访问私有仓库时，可在双方认可的私密渠道交接 Git bundle，保留各自提交与分支。合并后回到 `main` 执行 `git pull --ff-only origin main`，再开始下一项任务。长分支可在当前任务分支执行 `git fetch origin` 和 `git merge origin/main` 同步。
 
@@ -83,11 +137,11 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-双方评审 C05 的会话、信封和房间样例后，后端可以先用 WebSocket 工具测试 B02–B04，Android 可以用样例独立开发 A08、A09。第一轮真实联调在这些接口及 Android 客户端就绪、设备能访问健康检查后开始。通过两次 `POST /api/v1/sessions` 分别获取会话，打开两个支持自定义 Header 的 WebSocket 测试客户端，每个客户端使用自己的 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享测试服务器使用 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
+双方评审 C05 的会话、信封和房间样例后，后端可以先用 WebSocket 工具测试 B02–B04，Android 可以用样例独立开发 A08、A09。第一轮真实联调在这些接口及 Android 客户端就绪、设备能访问健康检查后开始。本轮只提供账号 HTTP。待 B02.2 实现后，分别注册并登录两个不同 username，打开两个支持自定义 Header 的 WebSocket 测试客户端，每个客户端使用自己的 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享测试服务器使用 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
 
 1. 客户端一发送 `CREATE_ROOM` 并从 `ROOM_STATE` 读取房间码，客户端二以该房间码发送 `JOIN_ROOM`。
 2. 两端分别发送 `READY`，房主发送 `START_GAME`。每条连接按本连接的上行 `seq` 递增。
 3. B06 就绪后，用 `GAME_STARTED` 给出的 `matchId` 发送移动输入，比对同一 `matchId`、`tick` 的玩家状态及结束结果。B07 就绪后再验证冲刺、共享 Boss、伤害和个人得分。
 4. B09 就绪后断开其中一个客户端，用其原会话重连并发送 `RESUME`。确认进行中对局收到房间状态、对局元数据和全量快照，已结束对局收到同一份结算。
 
-初始化阶段可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。仓库尚处于工程骨架阶段，联网测试按上述任务完成情况逐项启用。
+初始化阶段可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。账号 HTTP 已完成本轮自动化验证，WebSocket/房间联调仍按上述任务完成情况逐项启用。

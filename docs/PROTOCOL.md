@@ -1,10 +1,44 @@
 # 联机与排行榜协议草案
 
-协议版本为 `1`，尚待双方评审。按会话与房间、战场与恢复、成绩三批确认后再实现对应部分。初始化服务只提供 `GET /actuator/health`。
+协议版本为 `1`，尚待双方评审。按会话与房间、战场与恢复、成绩三批确认后再实现对应部分。本分支 A2/A3 已实现下述正式账号 HTTP 与健康检查；WebSocket/房间/战绩仍未实现。
+
+## 正式账号 HTTP（A2/A3 已实现，Draft 待跨端审核）
+
+所有字段、样例与错误顺序以 [认证设计第 3 节](server/ACCOUNT_AUTH_REDESIGN.md#3-已实现-http-契约) 为准，共同前缀 `/api/v1`：
+
+- `POST /auth/register`：username/password/nickname，成功 201 返回 playerId/username/nickname/createdAt，username 冲突 409。
+- `POST /auth/login`：username/password，成功 200 返回稳定身份与 tokenType/accessToken/expiresAt/refreshToken/refreshExpiresAt。未知、禁用、错误密码同为 401 INVALID_CREDENTIALS。
+- `POST /auth/refresh`：只传 refreshToken，成功 200 同登录响应；access 与 refresh 同时轮换，绝对期限不延长。无效/过期/重放 401 INVALID_REFRESH_TOKEN。
+- `POST /auth/logout`：只传 refreshToken，幂等 204，无实体；匹配的已消费或到期 refresh 也可撤销保留会话，不删除账号。
+- `GET /me`：只接受有效 Access Bearer，成功 200 同注册四字段；匿名或无效 token 返回 401 UNAUTHENTICATED 并带 WWW-Authenticate: Bearer。
+
+只接受 UTF-8 application/json 字符串字段，拒绝未知/重复字段、null、强制类型转换、多个根对象、畸形编码和压缩。请求上限按实际字节：register 4096、login 2048、refresh/logout 512。全部账号响应 no-store，错误仅 code/message；403 FORBIDDEN、413 REQUEST_TOO_LARGE、415 UNSUPPORTED_MEDIA_TYPE、429 RATE_LIMITED、503 AUTH_SERVICE_UNAVAILABLE/AUTH_BUSY 见设计。限流 429 带 Retry-After。
+
+Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希。初始 Access 15 分钟、session/refresh 7 天。后登录替换旧会话；旧 refresh 重放撤销整个当前会话，包括并发刷新赢家的新凭据。客户端必须 single-flight 刷新，响应丢失后密码登录，不重复旧 refresh。退出仅清本地凭据时，不能宣称服务端撤销已完成。
+
+### HTTP 联调样例
+
+```json
+{"username":"Pilot_01","password":"ExampleOnly_password_2026","nickname":"飞行员_A01"}
+```
+
+注册后登录请求：
+
+```json
+{"username":"pilot_01","password":"ExampleOnly_password_2026"}
+```
+
+刷新和退出的结构示例（此 token 固定且无效）：
+
+```json
+{"refreshToken":"aw_rt_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"}
+```
+
+完整成功/错误响应样例见设计文件，安全的本机 HTTP 操作示例见开发指南。
 
 ## 连接与房间
 
-1. 客户端通过 `POST /api/v1/sessions` 提交 `nickname`，服务端返回 `playerId`、短期 `accessToken` 和 `expiresAt`。两名玩家分别建立会话，服务端以 `playerId` 识别玩家。在线成绩接入前，双方须确认同一安装跨重启恢复原身份的凭据保存、续签及过期策略，保障个人历史和补传仍属于原玩家。
+1. 客户端先通过 `POST /api/v1/auth/register` 建立长期账号，再通过 `/auth/login` 获取 Access/Refresh Token。注册不自动登录；两名玩家使用不同 username，可同 nickname。playerId 跨登录保持不变；旧 `/api/v1/sessions` 统一 404，不作为兼容入口。
 2. 客户端连接 `/ws/v1/battle`，握手带 `Authorization: Bearer <accessToken>`。服务端从会话确定身份，再校验房间成员资格。共享环境使用 HTTPS/WSS，令牌放请求头并从日志脱敏。
 3. 房间码 `roomId` 是服务端生成的不透明字符串，容量为 2。创建者是房主。房间按 `WAITING → RUNNING → FINISHED → CLOSED` 推进，等待阶段可直接关闭。仅 `WAITING` 接收新成员，双方在线且准备后仅房主可开始。等待时房主离开则关闭，另一人离开则释放名额并重置房主的准备状态。掉线超过保留期按离开处理。
 4. 每次开局生成唯一 `matchId`，一房一局。主动离开或掉线超时由房间执行者结束正在进行的对局；`FINISHED` 在结果保留期后关闭并回收。心跳间隔、超时、重连与结果保留期由双方在实现前确定，前三项通过 `ROOM_STATE` 下发。
@@ -45,7 +79,7 @@
 
 ## 重连和去重
 
-- 保留期内使用同一玩家身份建立新连接并发送 `RESUME`。C05 须明确令牌在保留期内过期时的同身份续签路径。服务端在房间循环中核验身份、接管成员连接并使旧连接及其待处理输入失效。掉线期间战场继续推进，离线玩家保留飞机与分数，停止采纳其输入及自动射击。
+- 保留期内使用同一玩家身份建立新连接并发送 `RESUME`。Access 过期先刷新，refresh 失效则密码登录原账号；WS 恢复行为待 B02.2/B09 实现。服务端在房间循环中核验身份、接管成员连接并使旧连接及其待处理输入失效。掉线期间战场继续推进，离线玩家保留飞机与分数，停止采纳其输入及自动射击。
 - 恢复方依次收到 `ROOM_STATE`，若在 `RUNNING` 再收到该局的 `GAME_STARTED` 和当前全量 `SNAPSHOT`，若已 `FINISHED` 则收到保留的 `GAME_ENDED`。过期或房间回收返回 `RESUME_EXPIRED`。客户端接管新连接后清除旧快照及插值缓存，以全量快照重建渲染，随后发送新的操作意图；旧连接的输入和音画事件无需重放。
 - 房间执行者在应用输入时复核连接归属、当前 `matchId` 和可操作状态。连接 `seq` 只用于同一连接的去重，比分和成绩由对局标识关联。
 
@@ -161,6 +195,8 @@
 ```
 
 ## 版本记录
+
+- `v1 / B02-A2-A3`（2026-11-11，Draft）：正式账号替代未冻结的访客提案，五个 HTTP 入口及安全/轮换语义已实现。协议仍须 Android 审核；没有发布或实现后续 WebSocket/房间能力。
 
 - `v1` 初始草案定义身份、房间、输入、快照、事件、重连和榜单边界。开始实现前双方确认坐标、节奏、长度限制和错误语义。协议变更与 JSON 样例同 PR 审核；冻结后的不兼容变更递增协议版本。
 - `v1` 任务书同步草案（2026-11-09）拟新增输入 `matchId`、玩家实体 `entityId`、房间 `matchId`、事件对局标识和结算 `ranked`，并明确重连接管及成绩归属。变更会影响旧草案的模拟客户端。双方须评审字段、示例和结算规则后再冻结首版。

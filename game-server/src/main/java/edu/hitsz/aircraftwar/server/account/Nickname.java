@@ -2,7 +2,7 @@ package edu.hitsz.aircraftwar.server.account;
 
 import java.util.regex.Pattern;
 
-final class Nickname {
+public final class Nickname {
 
     // Han 还包含部首和迭代符号；只取 Lo 文字，避免将这些符号当作汉字放行。
     private static final Pattern ALLOWED = Pattern.compile("[[\\p{IsHan}&&\\p{Lo}]A-Za-z0-9_]+");
@@ -10,7 +10,7 @@ final class Nickname {
     private Nickname() {
     }
 
-    static String normalize(String raw) {
+    public static String normalize(String raw) {
         // 首尾换行和制表符也不能作为可去除空白被忽略。
         if (raw == null || raw.codePoints().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("昵称不能包含控制字符");
