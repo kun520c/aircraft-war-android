@@ -4,7 +4,7 @@
 
 - `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移及 M12 终审已随 PR #8 合入 `main`，包含实体、碰撞、弹道、道具、三档难度、Boss、冲刺、成长、完整循环及不可变视图；详见 [M12 报告](core-migration/M12_FINAL_CORE_AUDIT.md)。多人状态与归属、Android 接入仍需各自验收。
 - `android-app` 负责输入、渲染、生命周期、音频和 Room 本地存储。单机由本地循环调用共享规则；联机将操作提交服务端，按已收到的快照做渲染插值。
-- `game-server` 使用 Java 21 和 Spring Boot。当前只提供 HTTP 健康检查；[C05a 访客会话契约](PROTOCOL.md#c05a-访客会话契约提案)待双方审核，B02.1 据此实现会话签发与校验，随后再做 WebSocket、房间及 REST 排行榜。MySQL 接入在 B10 完成，基础启动无需数据库。
+- `game-server` 使用 Java 21 和 Spring Boot。当前 B02.1 分支提供 HTTP 健康检查和访客会话签发、内部 token 校验；[C05a 契约](PROTOCOL.md#c05a-访客会话契约提案)仍待 Android 审核，后端按授权先行实现。[会话接入说明](server/B02_1_INTEGRATION.md)记录本地用法；WebSocket、房间及 REST 排行榜尚未实现。MySQL 接入在 B10 完成，基础启动无需数据库。
 - `legacy-desktop` 独立保留。三个新工程的 Gradle 源集及运行时均与该目录隔离。
 
 ## 单机与联机的规则边界
