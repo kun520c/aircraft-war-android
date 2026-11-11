@@ -99,7 +99,7 @@ public final class CoreWorld {
     private final long fireDurationNanos = 8_000_000_000L;
     private LongSupplier clock = System::nanoTime;
     private long fireRemainingNanos;
-    private long fireDeadlineNanos;
+    private long fireLastReadNanos;
     private boolean fireScheduled;
 
     /**
@@ -462,13 +462,10 @@ public final class CoreWorld {
         }
         if (paused) {
             if (fireScheduled) {
-                fireRemainingNanos = Math.max(0L, fireDeadlineNanos - clock.getAsLong());
-                if (fireRemainingNanos == 0L) {
-                    restoreStraightFire();
-                }
+                expireFireIfDue();
             }
         } else if (fireScheduled && fireRemainingNanos > 0L) {
-            fireDeadlineNanos = clock.getAsLong() + fireRemainingNanos;
+            fireLastReadNanos = clock.getAsLong();
         }
         this.paused = paused;
     }
@@ -481,6 +478,9 @@ public final class CoreWorld {
         requireOpenWorld();
         if (clock == null) {
             throw new IllegalArgumentException("clock");
+        }
+        if (elapsedTicks != 0) {
+            throw new IllegalStateException("time source must be configured before play");
         }
         this.clock = clock;
     }
@@ -863,20 +863,33 @@ public final class CoreWorld {
     /** 再次拾取普通或超级火力都把剩余时间重新写成 8 秒。 */
     private void armFire() {
         fireRemainingNanos = fireDurationNanos;
-        fireDeadlineNanos = clock.getAsLong() + fireRemainingNanos;
+        fireLastReadNanos = clock.getAsLong();
         fireScheduled = true;
     }
 
     private void expireFireIfDue() {
-        if (fireScheduled && clock.getAsLong() >= fireDeadlineNanos) {
+        if (!fireScheduled) {
+            return;
+        }
+        long now = clock.getAsLong();
+        // nanoTime 只比较差值，允许有符号 long 回绕。回拨读数忽略，不能增加剩余时间。
+        // 与 nanoTime 契约一样，相邻有效采样的跨度必须小于 2^63 纳秒。
+        long elapsed = now - fireLastReadNanos;
+        if (elapsed < 0) {
+            return;
+        }
+        fireLastReadNanos = now;
+        if (elapsed >= fireRemainingNanos) {
             restoreStraightFire();
+        } else {
+            fireRemainingNanos -= elapsed;
         }
     }
 
     private void restoreStraightFire() {
         fireScheduled = false;
         fireRemainingNanos = 0L;
-        fireDeadlineNanos = 0L;
+        fireLastReadNanos = 0L;
         hero.setShootStrategy(new StraightShootStrategy(true));
     }
 
