@@ -57,7 +57,8 @@ class EnemyWorldRandomTest {
             control.step();
         }
         assertEquals(signature(right.view()), signature(control.view()));
-        left.placeBossEnemy(30, 90, 180);
+        // 多消耗本局随机数，但保持单局最多一个活跃 Boss 的不变量。
+        left.placeElitePlusEnemy(30, 90, 180);
         for (int i = 0; i < 25; i++) {
             left.step();
             right.step();
