@@ -1020,7 +1020,7 @@ public final class CoreWorld {
     }
 
     /**
-     * 复制当前英雄、普通敌机和两类子弹。
+     * 复制当前全部实体、英雄 HUD 和世界状态；不返回内部实体或策略。
      * 失效对象若还留在列表里会带着无效标记出现；{@link #step()} 会先把已经失效的敌机和子弹移除。
      */
     public WorldView view() {
@@ -1060,7 +1060,8 @@ public final class CoreWorld {
                 elapsedTicks,
                 events,
                 bossView,
-                propViews);
+                propViews,
+                HeroStatusView.of(hero));
     }
 
     /** 终局只允许读取；实体创建和配置不能再改变结束快照。 */

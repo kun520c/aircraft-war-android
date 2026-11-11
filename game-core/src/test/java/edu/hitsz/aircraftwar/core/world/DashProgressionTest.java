@@ -5,7 +5,6 @@ import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
 import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -14,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DashProgressionTest {
     @Test
-    void dashMovesUpThenRestoresAndStartsCooldownAfterInvulnerability() throws Exception {
+    void dashMovesUpThenRestoresAndStartsCooldownAfterInvulnerability() {
         CoreWorld world = new CoreWorld(1L);
         world.startDash();
         int[] dashY = {660, 635, 610, 585, 560, 535};
@@ -29,11 +28,10 @@ class DashProgressionTest {
                 assertEquals(dashY[i], world.view().getHero().getLocationY());
             }
         }
-        HeroAircraft hero = hero(world);
-        assertFalse(hero.isDashing());
-        assertEquals(0, hero.getDashTicks());
-        assertTrue(hero.isInvincible());
-        assertTrue(hero.isPreRestoreInvincible());
+        assertFalse(world.view().getHeroStatus().isDashing());
+        assertEquals(0, world.view().getHeroStatus().getDashTicks());
+        assertTrue(world.view().getHeroStatus().isInvincible());
+        assertTrue(world.view().getHeroStatus().isPreRestoreInvincible());
         world.moveHero(100, 535);
         assertEquals(100, world.view().getHero().getLocationX());
         world.startDash();
@@ -43,24 +41,24 @@ class DashProgressionTest {
         WorldView restored = world.step();
         assertEquals(256, restored.getHero().getLocationX());
         assertEquals(685, restored.getHero().getLocationY());
-        assertTrue(hero.isInvincible());
-        assertFalse(hero.isPreRestoreInvincible());
+        assertTrue(world.view().getHeroStatus().isInvincible());
+        assertFalse(world.view().getHeroStatus().isPreRestoreInvincible());
         for (int i = 0; i < 3; i++) {
             world.step();
         }
         WorldView cooldownStarted = world.step();
         assertEquals(685, cooldownStarted.getHero().getLocationY());
-        assertFalse(hero.isInvincible());
-        assertEquals(125, hero.getCooldownTicks());
+        assertFalse(world.view().getHeroStatus().isInvincible());
+        assertEquals(125, world.view().getHeroStatus().getCooldownTicks());
         world.step();
-        assertEquals(124, hero.getCooldownTicks());
+        assertEquals(124, world.view().getHeroStatus().getCooldownTicks());
         world.startDash();
-        assertEquals(0, hero.getDashTicks());
+        assertEquals(0, world.view().getHeroStatus().getDashTicks());
         world.setPaused(true);
         for (int i = 0; i < 10; i++) {
             world.step();
         }
-        assertEquals(124, hero.getCooldownTicks());
+        assertEquals(124, world.view().getHeroStatus().getCooldownTicks());
         world.setPaused(false);
 
         CoreWorld low = new CoreWorld(1L);
@@ -74,11 +72,11 @@ class DashProgressionTest {
         assertTrue(death.isGameOver());
         dead.startDash();
         assertEquals(685, dead.step().getHero().getLocationY());
-        assertEquals(0, hero(dead).getDashTicks());
+        assertEquals(0, dead.view().getHeroStatus().getDashTicks());
     }
 
     @Test
-    void invulnerabilityDestroysOrdinaryEnemiesAndStillBlocksBoss() throws Exception {
+    void invulnerabilityDestroysOrdinaryEnemiesAndStillBlocksBoss() {
         CoreWorld ram = new CoreWorld(2L);
         ram.setPropDropProbability(1);
         ram.addMobEnemy(256, 660, 0, 0, 30);
@@ -121,7 +119,7 @@ class DashProgressionTest {
     }
 
     @Test
-    void shotKillsScoreOnceDropByPoolAndLevelUpKeepsTheBloodCap() throws Exception {
+    void shotKillsScoreOnceDropByPoolAndLevelUpKeepsTheBloodCap() {
         HeroAircraft hero = new HeroAircraft(0, 0, 1000);
         hero.decreaseHp(100);
         assertEquals(1, hero.addExperience(20));
@@ -148,7 +146,7 @@ class DashProgressionTest {
         WorldView once = mob.step();
         assertEquals(10, once.getScore());
         assertTrue(once.getProps().isEmpty());
-        assertEquals(2, hero(mob).getExperience());
+        assertEquals(2, mob.view().getHeroStatus().getExperience());
 
         CoreWorld elite = new CoreWorld(8L);
         elite.setPropDropProbability(1);
@@ -179,18 +177,12 @@ class DashProgressionTest {
         boss.addHeroBullet(256, 100, 0, 0, 30);
         WorldView defeated = boss.step();
         assertEquals(300, defeated.getScore());
-        assertEquals(1, hero(boss).getLevel());
-        assertEquals(33, hero(boss).getPower());
+        assertEquals(1, boss.view().getHeroStatus().getLevel());
+        assertEquals(33, boss.view().getHeroStatus().getPower());
         assertEquals(1060, defeated.getHero().getMaxHp());
         assertEquals(1060, defeated.getHero().getHp());
-        assertEquals(1000, hero(boss).getBloodCap());
+        assertEquals(1000, boss.view().getHeroStatus().getBloodCap());
         assertEquals(3, defeated.getProps().size());
-    }
-
-    private static HeroAircraft hero(CoreWorld world) throws Exception {
-        Field field = CoreWorld.class.getDeclaredField("hero");
-        field.setAccessible(true);
-        return (HeroAircraft) field.get(world);
     }
 
     private static EntityKind kind(PropSimpleFactory.Type type) {

@@ -5,10 +5,10 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 一局在某一时刻的只读实体视图。
+ * 一局在某一时刻的深不可变实体、英雄 HUD 和当步事件视图。
  *
  * <p>英雄固定有一架。普通敌机、英雄弹和敌弹按创建顺序分别存放。
- * 三个列表都先复制到新的 {@link ArrayList}，再用
+ * 所有列表都先复制到新的 {@link ArrayList}，再用
  * {@code Collections.unmodifiableList} 包装。这里不用 {@code List.copyOf}：
  * 核心按 Java 11 编译，但项目选择的 Android API 26 上不一定有这个方法。
  * 列表元素是 {@link EntityView}，不是仍在模拟中的实体。
@@ -16,6 +16,7 @@ import java.util.List;
  */
 public final class WorldView {
     private final EntityView hero;
+    private final HeroStatusView heroStatus;
     private final List<EntityView> mobEnemies;
     private final List<EntityView> heroBullets;
     private final List<EntityView> enemyBullets;
@@ -67,6 +68,24 @@ public final class WorldView {
             List<WorldEvent> events,
             EntityView boss,
             List<EntityView> props) {
+        this(hero, mobEnemies, heroBullets, enemyBullets, gameOver, enemies,
+                score, tick, events, boss, props, null);
+    }
+
+    /** 完整快照构造；旧构造函数没有 HUD 数据，沿用 null 表示缺失而不推测等级/技能状态。 */
+    public WorldView(
+            EntityView hero,
+            List<EntityView> mobEnemies,
+            List<EntityView> heroBullets,
+            List<EntityView> enemyBullets,
+            boolean gameOver,
+            List<EntityView> enemies,
+            int score,
+            int tick,
+            List<WorldEvent> events,
+            EntityView boss,
+            List<EntityView> props,
+            HeroStatusView heroStatus) {
         if (hero == null) {
             throw new IllegalArgumentException("hero");
         }
@@ -74,6 +93,7 @@ public final class WorldView {
             throw new IllegalArgumentException("score or tick");
         }
         this.hero = hero;
+        this.heroStatus = heroStatus;
         this.mobEnemies = copy(mobEnemies);
         this.heroBullets = copy(heroBullets);
         this.enemyBullets = copy(enemyBullets);
@@ -102,6 +122,14 @@ public final class WorldView {
 
     public EntityView getHero() {
         return hero;
+    }
+
+    /**
+     * 英雄领域状态。CoreWorld.view()/step() 始终提供完整值，包括未配置难度的世界。
+     * 仅使用旧构造函数或显式传 null 手工构造的快照没有此数据，返回 null。
+     */
+    public HeroStatusView getHeroStatus() {
+        return heroStatus;
     }
 
     public List<EntityView> getMobEnemies() {

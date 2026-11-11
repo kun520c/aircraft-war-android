@@ -12,8 +12,8 @@ import java.util.Objects;
  *
  * <p>保存种类、中心、逻辑宽高、有效、冻结、减速，以及已经迁移的生命和子弹威力。
  * 飞机的 {@code hp}/{@code maxHp} 是复制出来的整数；子弹没有生命，这两个值是 {@code null}。
- * 子弹的威力同样复制；飞机没有威力，该值是 {@code null}。不用 0 充当另一种实体的占位。
- * 分数、等级、玩家编号和事件编号还没有迁移，不在这里放字段。
+ * 子弹的威力同样复制；飞机的威力不放在本视图，该值是 {@code null}。不用 0 充当另一种实体的占位。
+ * 分数和事件读取 WorldView，英雄等级/经验/射击威力/技能读取 HeroStatusView；玩家编号尚未迁移。
  * 构造时把值复制出来，不保留 {@link FlyingObject}，因此之后扣血或失效不会改到这张视图。
  */
 public final class EntityView {
