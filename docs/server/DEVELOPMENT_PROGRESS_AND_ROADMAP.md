@@ -62,8 +62,8 @@
 
 ### B04 · 房间状态机（本轮实际完成范围）
 
-- **实现** 2026-11-12 完成规则与兼容回归，Draft PR 创建中。`WAITING → RUNNING → FINISHED → CLOSED` 及 `WAITING → CLOSED`，非法/重复转换拒绝；开局检查房主、绑定连接、恰好两人、在线和准备，校验内部对局标识；结束校验同一 matchId。关闭前保留成员 ID 和收件人，之后清理双索引。
-- **Git** `feature/server-room-state-machine`，base 为 `feature/server-room-lobby`。文档基线 [1f33205](https://github.com/kun520c/aircraft-war-android/commit/1f3320540e915b54049d2358ea2b99f5ab42c0ce) 已先提交并推送至 B03。B04 实现提交与 Draft PR 在创建后回填；未合并。
+- **实现** `DONE_DRAFT`，2026-11-12 完成规则与兼容回归。`WAITING → RUNNING → FINISHED → CLOSED` 及 `WAITING → CLOSED`，非法/重复转换拒绝；开局检查房主、绑定连接、恰好两人、在线和准备，校验内部对局标识；结束校验同一 matchId。关闭前保留成员 ID 和收件人，之后清理双索引。
+- **Git** `feature/server-room-state-machine`，base 为 `feature/server-room-lobby`。文档基线 [1f33205](https://github.com/kun520c/aircraft-war-android/commit/1f3320540e915b54049d2358ea2b99f5ab42c0ce) 已先提交并推送至 B03。实现提交 [31993ba](https://github.com/kun520c/aircraft-war-android/commit/31993ba951ab30656d617c5fa4bf4b265cb2d0c8) 已推送，[PR #16](https://github.com/kun520c/aircraft-war-android/pull/16) 为 OPEN / Draft，base/head 均已核对；未合并。
 - **真实业务边界** 状态机规则已准备，真实 RUNNING/FINISHED 业务接入尚未完成。当前仅 WAITING 关闭和大厅门禁在生产路径执行。开局/结束方法没有生产调用者；START_GAME 仍返回 INVALID_INPUT，不生成 GAME_STARTED、假 matchId/tick、快照或结算。未修改 game-core 单机实现。
 - **源码学习** [B04 中文指南](B04_ROOM_STATE_MACHINE_GUIDE.md) 已提供，本人独立解释/修改能力待验收。**联调** 原真实 HTTP/MySQL/WebSocket 测试已重跑，Android 真机与双方协议审核未完成。
 - **下一步** B05 实现有界输入和串行循环；B06 准备真实双人世界、初始化失败清理与原子提交，再接本轮规则。运行中断线/退出/异常的最小清理必须随首次开放完成；B09 后续补保留与恢复。FINISHED 结果保留时间尚未冻结。
@@ -87,7 +87,7 @@ cd game-server
 
 | 任务 | 当前状态与依赖 | 完成门槛 |
 | --- | --- | --- |
-| B04 房间状态机 | 规则实现及回归完成，Draft PR 创建中；真实业务接入 `BLOCKED`（待 B05/B06）。基于 B03-A，沿用 C05 房间契约。 | 四态规则及非法/重复转换、权限与并发测试通过，WAITING 关闭接入生产并通过兼容回归。模型同步保护状态转换，RoomManager 仍保护成员和双索引，ConnectionRegistry 仍保护当前连接归属。真实 RUNNING/FINISHED 事件待 B05/B06 接入。 |
+| B04 房间状态机 | `DONE_DRAFT`（状态规则及大厅兼容）；真实业务接入 `BLOCKED`（待 B05/B06）。基于 B03-A，沿用 C05 房间契约。 | 四态规则及非法/重复转换、权限与并发测试通过，WAITING 关闭接入生产并通过兼容回归。模型同步保护状态转换，RoomManager 仍保护成员和双索引，ConnectionRegistry 仍保护当前连接归属。真实 RUNNING/FINISHED 事件待 B05/B06 接入。 |
 | B03 后续 · START_GAME | `BLOCKED`。依赖 B04 规则和 B05/B06 的真实战场初始化。 | 房主、两名在线且已准备的成员通过校验后，只启动一场权威对局。真实初始化成功才发布 GAME_STARTED，失败仍留在 WAITING。 |
 | B05 房间循环与输入队列 | `PLANNED`。依赖 B03-A、B04 与 C03/C04 的玩家 ID、输入和固定步约定。 | 房间内按步串行应用有界队列，拒绝非法/过期输入和已替换连接，两房间独立，队列有过载策略。 |
 | B06 双人权威状态与快照 | `PLANNED`。依赖 B05、C02/C03 多人状态与 C05 战场契约。 | 两人独立移动并看到同一 `matchId/tick` 下的状态，可真实开局、结束。开放 RUNNING 前覆盖运行中断线、主动退出和异常结束的最小清理，不能沿用 WAITING 超时删除规则。完整保留和恢复由 B09 补齐。测试慢连接和发送异常不阻塞房间步进。 |
@@ -122,7 +122,7 @@ B09 与 B10 日期重叠时共享同一人的每日工时，只把不依赖战�
 
 ## 6. 更新记录与维护
 
-- **2026-11-12 · B04 规则与兼容验证。** 完成四态、条件和门禁；本轮服务端 292/Core 403 全绿。工程档案沿用 H-008、P-014、P-015、D-009 补充状态转换边界，H-010 的压力与精确调度验证缺口保留。计划窗口暂不调整，后续仍先 B05；真实业务接入和本人源码学习分别待验收。
+- **2026-11-12 · B04 规则与兼容验证。** 完成四态、条件和门禁；实现提交 [31993ba](https://github.com/kun520c/aircraft-war-android/commit/31993ba951ab30656d617c5fa4bf4b265cb2d0c8)、[Draft #16](https://github.com/kun520c/aircraft-war-android/pull/16) 已推送且未合并。本轮服务端 292/Core 403 全绿。工程档案沿用 H-008、P-014、P-015、D-009 补充状态转换边界，H-010 的压力与精确调度验证缺口保留。计划窗口暂不调整，后续仍先 B05；真实业务接入和本人源码学习分别待验收。
 
 - **2026-11-12 · 建立基线。** 核对主线、分支、PR 与历史验证，记录 B03-A 的发送设计复核。工程档案更新 H-010、P-016、D-008、D-010，状态分别保留在原条目。下阶段先做 B04 状态规则和兼容验证，实际开局继续等待 B05/B06。
 

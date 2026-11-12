@@ -2,7 +2,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-主线已合入单机 game-core 迁移；当前后端开发链已实现账号认证、原生 WebSocket 和双人 WAITING 大厅，PR #12–#15 仍为 Draft。双人权威战场、共享 Boss 战和在线排行榜尚未实现。持续更新的证据、学习/联调状态与预计安排见[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
+主线已合入单机 game-core 迁移；当前后端开发链已实现账号认证、原生 WebSocket、双人 WAITING 大厅和 B04 状态规则，PR #12–#16 仍为 Draft。双人权威战场、共享 Boss 战和在线排行榜尚未实现。持续更新的证据、学习/联调状态与预计安排见[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
 
 ## 工程目录
 

@@ -1,6 +1,6 @@
 # B04 房间状态机｜生产源码学习指南
 
-日期：2026-11-12。基于 B03-A 业务提交 `88267e4` 和文档提交 `1f33205`。本轮新增状态规则，当前网络仍只提供 WAITING 大厅及关闭通知。完成状态与实际测试见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，线上消息见[协议](../PROTOCOL.md)。
+日期：2026-11-12。实现提交 `31993ba`，[Draft PR #16](https://github.com/kun520c/aircraft-war-android/pull/16)。基于 B03-A 业务提交 `88267e4` 和文档提交 `1f33205`。本轮新增状态规则，当前网络仍只提供 WAITING 大厅及关闭通知。完成状态与实际测试见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，线上消息见[协议](../PROTOCOL.md)。
 
 ## 1. 状态机解决什么问题
 
@@ -36,7 +36,7 @@ RoomManager 的同步方法使用同一实例锁，保护成员、容量和两�
 
 当前没有双人权威世界、固定步循环、有效输入消费与战场快照。修改 phase 不能创造这些业务事实，所以 Handler 没有 START_GAME 分支，仍返回 ERROR/INVALID_INPUT。双方准备后继续收到 WAITING，matchId/tick 为 null，不生成 GAME_STARTED、快照或结算。
 
-`finish()` 仅校验 RUNNING 和同一 matchId 后进入 FINISHED，未来由权威结束事件触发；客户端没有宣布胜利的入口。`close()` 只允许从 WAITING 或 FINISHED 进入 CLOSED，清空成员，已存在的 matchId 保留用于关联最终通知；当前 WAITING 关闭的 matchId 始终为 null，房间对象立即从 Manager 移除。
+`finish()` 仅校验 RUNNING 和同一 matchId 后进入 FINISHED，未来由权威结束事件触发；客户端没有宣布胜利的入口。`close()` 只允许从 WAITING 或 FINISHED 进入 CLOSED，清空成员，已存在的 matchId 保留，供未来最终通知关联；当前 WAITING 关闭的 matchId 始终为 null，房间对象立即从 Manager 移除。
 
 运行中断线、主动退出、异常结束、FINISHED 结果保留时长都未接入。等待房间的断线扫描会跳过其他状态，不能套用等待规则销毁战斗。B06 开放真实 RUNNING 前必须先补最小运行中结束/清理，完整保留恢复再由 B09 实现。
 
