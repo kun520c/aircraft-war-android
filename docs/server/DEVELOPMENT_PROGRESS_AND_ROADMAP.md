@@ -88,7 +88,7 @@ cd game-server
 
 - **审查结论**：用户源码学习时发现不同 Monitor 风险。旧 ready() 的 phase 检查只短暂取得 GameRoom 锁；在其通过门禁后，未来直接按 GameRoom 锁开局仍可能与成员写入交错。旧文档约定额外持 Manager 锁，但没有强制入口；当前未开放 START_GAME，所以记录为设计风险，沿用工程档案 P-014。
 - **实际修改**：`fix/server-room-phase-lock-boundary` 基于 `be7cab1`；RoomManager 新增包内 synchronized commitStart/finishMatch，与大厅操作同锁。GameRoom 去除自身同步，用所属 Manager 引用及 Thread.holdsLock 检查生命周期调用的锁约定。可变房间仍只留在私有索引中，网络仍只接收快照。
-- **修复状态**：已修复并通过完整回归，待创建 Draft PR 后回填引用；本轮不合并。
+- **修复状态**：`DONE_DRAFT`，已修复并通过完整回归；提交 [5d56c79](https://github.com/kun520c/aircraft-war-android/commit/5d56c792cc7902290c3b2acd88a089ec39016450) 已推送，[Draft PR #17](https://github.com/kun520c/aircraft-war-android/pull/17) 的 base 为 `feature/server-room-state-machine`，未合并。
 - **实际验证**：本次在 game-server 与 game-core 分别执行 `./gradlew clean test build --no-daemon --console=plain`，两者 BUILD SUCCESSFUL。服务端 23 suites / 299 项通过，Core 38 suites / 403 项通过，失败 0、错误 0、跳过 0。报告仍位于各模块 `build/test-results/test/`，suite 属性与 testcase 数核对一致。
 - **用例变化**：新增 RoomManagerConcurrencyTest 7 项，覆盖取消先完成、检查中阻塞取消、双启动、关闭/启动两种已完成顺序及同时竞争、内部入口身份/结束标识。原 GameRoom 独立双启动用例迁移至 Manager 真实入口；原规则断言保留，模型套件增加无锁/错误锁拒绝测试后仍为 15 项，ManagerPhaseTest 5 项改用内部入口准备状态。原账号认证、CREATE/JOIN/READY/LEAVE/RESUME/ROOM_STATE、等待超时、连接替换、PING/PONG 和发送队列回归通过。
 - **验证层次**：暂停检查并观测真实 Manager Monitor 的竞争，避免只测 GameRoom 或靠 sleep 猜测；仍属于内部状态提交测试，没有真实战场。旧版本风险由源码交错审查确认，未进行旧版本并发复现，未验证 Android、真实网络压力或性能提升。
@@ -135,7 +135,7 @@ B09 与 B10 日期重叠时共享同一人的每日工时，只把不依赖战�
 
 ## 6. 更新记录与维护
 
-- **2026-11-12 · B04 锁边界修复。** 用户源码学习发现不同 Monitor 风险；已统一 Manager 锁并完成服务端 299/Core 403 全绿验证。工程档案沿用 P-014、H-008、D-006，真实初始化/提交失败清理仍为 B05/B06 待办；时间安排不调整。
+- **2026-11-12 · B04 锁边界修复。** 用户源码学习发现不同 Monitor 风险；[修复提交 5d56c79](https://github.com/kun520c/aircraft-war-android/commit/5d56c792cc7902290c3b2acd88a089ec39016450) / [Draft #17](https://github.com/kun520c/aircraft-war-android/pull/17) 已推送未合并，已统一 Manager 锁并完成服务端 299/Core 403 全绿验证。工程档案沿用 P-014、H-008、D-006，真实初始化/提交失败清理仍为 B05/B06 待办；时间安排不调整。
 
 - **2026-11-12 · B04 规则与兼容验证。** 完成四态、条件和门禁；实现提交 [31993ba](https://github.com/kun520c/aircraft-war-android/commit/31993ba951ab30656d617c5fa4bf4b265cb2d0c8)、[Draft #16](https://github.com/kun520c/aircraft-war-android/pull/16) 已推送且未合并。本轮服务端 292/Core 403 全绿。工程档案沿用 H-008、P-014、P-015、D-009 补充状态转换边界，H-010 的压力与精确调度验证缺口保留。计划窗口暂不调整，后续仍先 B05；真实业务接入和本人源码学习分别待验收。
 

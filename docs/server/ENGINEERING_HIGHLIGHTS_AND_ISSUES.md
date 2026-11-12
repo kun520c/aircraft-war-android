@@ -556,9 +556,9 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **原有锁**：[初始 GameRoom][b04-room] 的同步方法锁房间实例；[初始 RoomManager.ready][b04-manager] 锁 Manager 实例。相同 synchronized 关键字不代表相同 Monitor，模型独立单赢家测试不能证明成员写入也受保护。
 - **发生条件与准确交错**：若开局已持 GameRoom 锁，随后进入的 ready 会在 phase() 处等待，不能直接套用“此时立刻取消成功”的时间线。但 ready 可先短暂取得 GameRoom 锁读出 WAITING，释放后仍持 Manager 锁；随后未来直接调用的开局线程取得 GameRoom 锁并检查 ready，成员线程在其检查后写入 false，开局线程仍可能提交 RUNNING。也可能先提交 RUNNING，先前已通过门禁的 ready 才写入。两次检查之间或最后检查之后都存在错误接线下的交错窗口。
 - **方案与取舍**：沿用 RoomManager 的同一 Monitor。新增包内同步 `commitStart()` 与 `finishMatch()`，将归属、状态、最终资格检查、phase/matchId 和快照一起处理；原 ready/leave/resume/断线/到期及双 Map 更新不改同步边界。GameRoom 去掉自身 synchronized，用 `Thread.holdsLock(owner)` 拒绝未持所属 Manager 锁的生命周期调用；不向 Handler 暴露可变对象。相比继续要求调用者同时拿两把锁，职责更清楚且少一层锁；所有房间仍共享 Manager 临界区，不能声称提升吞吐。
-- **修复后关键源码**：[RoomManager](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java) 的 commitStart/finishMatch、[GameRoom](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java) 的 requireOwnerLock。锁顺序为 connections → RoomManager；锁内不发送网络消息，也不调用未来初始化器。
-- **验证设计**：[RoomManagerConcurrencyTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomManagerConcurrencyTest.java) 通过真实 Manager 内部入口覆盖取消先完成、提交先完成、双启动及关闭竞争。CountDownLatch 暂停资格检查，断言持 Manager Monitor，并用 ThreadMXBean 观察取消线程阻塞的锁确为该 Manager；随后验证错误码、phase/matchId 与两个索引。模型误用测试另验证无锁、GameRoom 锁和其他 Manager 锁都不能提交。
-- **处理状态**：本次锁边界已修复并验证，待 Draft 审核/合并；不表示真实战场已接入。服务端完整构建 23 suites / 299 tests、Core 38 suites / 403 tests，失败/错误/跳过均为 0。新增 Manager 入口竞争测试 7 项；原模型双启动用例迁移到 Manager 入口，模型套件保留规则断言并新增错误锁拒绝用例，仍为 15 项。旧版本交错依据源码审查，未运行旧版本并发复现。
+- **修复后关键源码**：[RoomManager][lockfix-manager] 的 commitStart/finishMatch、[GameRoom][lockfix-room] 的 requireOwnerLock。锁顺序为 connections → RoomManager；锁内不发送网络消息，也不调用未来初始化器。
+- **验证设计**：[RoomManagerConcurrencyTest][lockfix-tests] 通过真实 Manager 内部入口覆盖取消先完成、提交先完成、双启动及关闭竞争。CountDownLatch 暂停资格检查，断言持 Manager Monitor，并用 ThreadMXBean 观察取消线程阻塞的锁确为该 Manager；随后验证错误码、phase/matchId 与两个索引。模型误用测试另验证无锁、GameRoom 锁和其他 Manager 锁都不能提交。
+- **处理状态**：本次锁边界已在 [5d56c79](https://github.com/kun520c/aircraft-war-android/commit/5d56c792cc7902290c3b2acd88a089ec39016450) 修复并验证，[Draft #17](https://github.com/kun520c/aircraft-war-android/pull/17) 待审核/合并；不表示真实战场已接入。服务端完整构建 23 suites / 299 tests、Core 38 suites / 403 tests，失败/错误/跳过均为 0。新增 Manager 入口竞争测试 7 项；原模型双启动用例迁移到 Manager 入口，模型套件保留规则断言并新增错误锁拒绝用例，仍为 15 项。旧版本交错依据源码审查，未运行旧版本并发复现。
 - **未完成边界**：这些是内部状态提交测试，没有真实初始化或对局。未来先在锁外初始化，再依连接锁→Manager 锁复核当前连接、成员/难度与候选战场一致性，提交失败在锁外释放候选资源。此轮不实现初始化、初始化去重、候选版本/成员绑定、回收或 GAME_STARTED。
 
 ### P-015｜离开、断线、恢复与房主生命周期不能混为一谈
@@ -1069,3 +1069,7 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 [b04-manager]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java
 [b04-model-tests]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/GameRoomLifecycleTest.java
 [b04-manager-tests]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomManagerPhaseTest.java
+
+[lockfix-manager]: https://github.com/kun520c/aircraft-war-android/blob/5d56c792cc7902290c3b2acd88a089ec39016450/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java
+[lockfix-room]: https://github.com/kun520c/aircraft-war-android/blob/5d56c792cc7902290c3b2acd88a089ec39016450/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java
+[lockfix-tests]: https://github.com/kun520c/aircraft-war-android/blob/5d56c792cc7902290c3b2acd88a089ec39016450/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomManagerConcurrencyTest.java

@@ -1,6 +1,6 @@
 # B04 房间状态机｜生产源码学习指南
 
-日期：2026-11-12。初始规则提交 `31993ba`，[Draft PR #16](https://github.com/kun520c/aircraft-war-android/pull/16)。基于 B03-A 业务提交 `88267e4` 和文档提交 `1f33205`。本次在 `be7cab1` 基线上统一锁边界，当前网络仍只提供 WAITING 大厅及关闭通知。完成状态与实际测试见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，线上消息见[协议](../PROTOCOL.md)。
+日期：2026-11-12。初始规则提交 `31993ba`，[Draft PR #16](https://github.com/kun520c/aircraft-war-android/pull/16)。基于 B03-A 业务提交 `88267e4` 和文档提交 `1f33205`。本次在 `be7cab1` 基线上统一锁边界，修复提交 [5d56c79](https://github.com/kun520c/aircraft-war-android/commit/5d56c792cc7902290c3b2acd88a089ec39016450) / [Draft PR #17](https://github.com/kun520c/aircraft-war-android/pull/17)。当前网络仍只提供 WAITING 大厅及关闭通知。完成状态与实际测试见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，线上消息见[协议](../PROTOCOL.md)。
 
 ## 1. 状态机解决什么问题
 
