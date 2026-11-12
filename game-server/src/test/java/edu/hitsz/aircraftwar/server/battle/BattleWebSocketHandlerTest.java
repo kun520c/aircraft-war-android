@@ -27,7 +27,7 @@ class BattleWebSocketHandlerTest {
     private final UUID playerId = UUID.randomUUID();
     private final ConnectionRegistry registry = new ConnectionRegistry();
     private final BattleWebSocketHandler handler =
-            new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC());
+            new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC(), new RoomManager(Clock.systemUTC()));
 
     @Test
     void missingOrWrongPrincipalFailsClosed() throws Exception {

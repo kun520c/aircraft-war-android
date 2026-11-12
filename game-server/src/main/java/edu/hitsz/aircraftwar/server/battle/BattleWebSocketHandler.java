@@ -13,6 +13,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -24,17 +28,22 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 public class BattleWebSocketHandler extends TextWebSocketHandler {
 
     public static final int MAX_TEXT_BYTES = 4096;
+    static final int MAX_PENDING_MESSAGES = 256;
+    private static final CloseStatus SEND_QUEUE_FULL = new CloseStatus(1013, "Send queue full");
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
     private static final String STATE_KEY = BattleWebSocketHandler.class.getName() + ".state";
     private final ConnectionRegistry connections;
     private final ObjectMapper json;
     private final ObjectReader reader;
     private final Clock clock;
+    private final RoomManager rooms;
+    private final ConcurrentLinkedQueue<WebSocketSession> pendingSends = new ConcurrentLinkedQueue<>();
 
-    public BattleWebSocketHandler(ConnectionRegistry connections, ObjectMapper json, Clock clock) {
+    public BattleWebSocketHandler(ConnectionRegistry connections, ObjectMapper json, Clock clock, RoomManager rooms) {
         this.connections = connections;
         this.json = json;
         this.clock = clock;
+        this.rooms = rooms;
         // 只收紧 WS 解析器，不改变已有 HTTP 认证的 ObjectMapper。
         ObjectMapper strictJson = json.copy();
         strictJson.getFactory().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION.mappedFeature());
@@ -54,8 +63,22 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
         }
 
         session.setTextMessageSizeLimit(MAX_TEXT_BYTES);
-        session.getAttributes().put(STATE_KEY, new ConnectionState(player.playerId()));
-        connections.register(player.playerId(), session);
+        session.getAttributes().put(STATE_KEY, new ConnectionState(player));
+        WebSocketSession previous;
+        synchronized (connections) {
+            expireRooms();
+            previous = connections.replace(player.playerId(), session);
+            if (previous != null && previous != session) {
+                broadcast(rooms.disconnected(player.playerId(), previous));
+            }
+        }
+        if (previous != null && previous != session) {
+            ConnectionRegistry.close(previous, ConnectionRegistry.REPLACED);
+        }
+        if (!session.isOpen()) {
+            afterConnectionClosed(session, CloseStatus.NORMAL);
+        }
+        flushPending();
     }
 
     @Override
@@ -66,25 +89,26 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
-        // 单条连接内顺序校验、分配下行序号和发送必须串行；不同玩家互不阻塞。
-        synchronized (state) {
-            if (!connections.isCurrent(state.playerId, session)) {
-                ConnectionRegistry.close(session, ConnectionRegistry.REPLACED);
-                return;
-            }
-            if (message.getPayload().getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
-                disconnect(session, CloseStatus.TOO_BIG_TO_PROCESS);
-                return;
-            }
-            try {
-                processMessage(session, state, message.getPayload());
-            } catch (IOException | IllegalStateException failure) {
-                disconnect(session, CloseStatus.SERVER_ERROR);
+        boolean current;
+        // 锁内只校验、修改状态和排队。连接替换也用这把锁，旧连接不能通过校验后再修改房间。
+        synchronized (connections) {
+            current = connections.isCurrent(state.player.playerId(), session);
+            if (current && session.isOpen() && !state.closing) {
+                expireRooms();
+                if (message.getPayload().getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+                    enqueueClose(session, state, CloseStatus.TOO_BIG_TO_PROCESS);
+                } else {
+                    processMessage(session, state, message.getPayload());
+                }
             }
         }
+        if (!current) {
+            ConnectionRegistry.close(session, ConnectionRegistry.REPLACED);
+        }
+        flushPending();
     }
 
-    private void processMessage(WebSocketSession session, ConnectionState state, String text) throws IOException {
+    private void processMessage(WebSocketSession session, ConnectionState state, String text) {
         JsonNode request;
         try {
             request = reader.readTree(text);
@@ -100,7 +124,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
         }
         if (!request.path("version").canConvertToInt() || request.path("version").intValue() != 1) {
             sendError(session, state, "UNSUPPORTED_VERSION", "仅支持协议版本 1", requestSeq);
-            disconnect(session, CloseStatus.POLICY_VIOLATION);
+            enqueueClose(session, state, CloseStatus.POLICY_VIOLATION);
             return;
         }
         if (requestSeq <= state.lastClientSeq) {
@@ -114,15 +138,54 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
 
         // 合法信封占用序号，即使业务类型尚未支持，也不能反复重放同一请求。
         state.lastClientSeq = requestSeq;
-        if (!request.path("type").asText().equals("PING") || !request.path("payload").isEmpty()) {
-            sendError(session, state, "INVALID_INPUT", "本阶段仅支持空 payload 的 PING", requestSeq);
-            return;
+        try {
+            processBusiness(session, state, request, requestSeq);
+        } catch (RoomManager.RoomException invalid) {
+            sendError(session, state, invalid.code, invalid.getMessage(), requestSeq);
         }
+    }
 
-        ObjectNode payload = json.createObjectNode();
-        payload.put("requestSeq", requestSeq);
-        payload.put("serverTimeMs", clock.millis());
-        send(session, state, "PONG", payload);
+    private void processBusiness(WebSocketSession session, ConnectionState state, JsonNode request, long requestSeq) {
+        String type = request.path("type").asText();
+        JsonNode payload = request.path("payload");
+        String roomId = request.path("roomId").isNull() ? null : request.path("roomId").asText();
+        UUID playerId = state.player.playerId();
+        switch (type) {
+            case "PING" -> {
+                require(roomId == null && payload.isEmpty(), "PING 使用 null roomId 和空 payload");
+                ObjectNode pong = json.createObjectNode();
+                pong.put("requestSeq", requestSeq);
+                pong.put("serverTimeMs", clock.millis());
+                enqueue(session, state, "PONG", null, pong);
+            }
+            case "CREATE_ROOM" -> {
+                require(roomId == null && payload.size() == 1 && payload.path("difficulty").isTextual(),
+                        "CREATE_ROOM 需要 null roomId 和 difficulty 字符串");
+                broadcast(rooms.create(state.player, session, payload.path("difficulty").asText()));
+            }
+            case "JOIN_ROOM", "LEAVE_ROOM", "RESUME", "READY" -> {
+                require(roomId != null && roomId.matches("[A-Za-z0-9_-]{12}"), "需要有效的 12 位房间码");
+                if (type.equals("READY")) {
+                    require(payload.size() == 1 && payload.path("ready").isBoolean(), "ready 必须是布尔值");
+                    broadcast(rooms.ready(playerId, session, roomId, payload.path("ready").booleanValue()));
+                } else {
+                    require(payload.isEmpty(), "此消息的 payload 必须为空对象");
+                    switch (type) {
+                        case "JOIN_ROOM" -> broadcast(rooms.join(state.player, session, roomId));
+                        case "LEAVE_ROOM" -> broadcast(rooms.leave(playerId, session, roomId));
+                        case "RESUME" -> broadcast(rooms.resume(playerId, session, roomId));
+                        default -> throw new IllegalStateException("Unexpected room command");
+                    }
+                }
+            }
+            default -> throw RoomManager.error("INVALID_INPUT", "消息类型未知或尚未实现");
+        }
+    }
+
+    private void require(boolean condition, String message) {
+        if (!condition) {
+            throw RoomManager.error("INVALID_INPUT", message);
+        }
     }
 
     private boolean validEnvelope(JsonNode request) {
@@ -131,7 +194,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
         }
         return request.path("version").isIntegralNumber()
                 && request.path("type").isTextual()
-                && request.path("roomId").isNull()
+                && (request.path("roomId").isNull() || request.path("roomId").isTextual())
                 && request.path("playerId").isNull()
                 && request.path("tick").isNull()
                 && request.path("payload").isObject();
@@ -150,7 +213,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
     }
 
     private void sendError(WebSocketSession session, ConnectionState state, String code, String message,
-            Long requestSeq) throws IOException {
+            Long requestSeq) {
         ObjectNode payload = json.createObjectNode();
         payload.put("code", code);
         payload.put("message", message);
@@ -159,32 +222,122 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
         } else {
             payload.put("requestSeq", requestSeq);
         }
-        send(session, state, "ERROR", payload);
+        enqueue(session, state, "ERROR", null, payload);
     }
 
-    private void send(WebSocketSession session, ConnectionState state, String type, ObjectNode payload)
-            throws IOException {
+    private void send(WebSocketSession session, ConnectionState state, Outbound outbound) throws IOException {
         if (state.serverSeq == MAX_SAFE_INTEGER) {
             disconnect(session, CloseStatus.POLICY_VIOLATION);
             return;
         }
         ObjectNode response = json.createObjectNode();
         response.put("version", 1);
-        response.put("type", type);
-        response.putNull("roomId");
+        response.put("type", outbound.type());
+        response.put("roomId", outbound.roomId());
         response.putNull("playerId");
         response.put("seq", ++state.serverSeq);
         response.putNull("tick");
-        response.set("payload", payload);
+        response.set("payload", outbound.payload());
         session.sendMessage(new TextMessage(json.writeValueAsString(response)));
+    }
+
+    private void broadcast(RoomManager.Update update) {
+        if (update == null) {
+            return;
+        }
+        ObjectNode payload = json.valueToTree(update.state());
+        for (WebSocketSession recipient : update.recipients()) {
+            ConnectionState state = state(recipient);
+            if (state != null && !state.closing) {
+                enqueue(recipient, state, "ROOM_STATE", update.roomId(), payload);
+            }
+        }
+    }
+
+    private void enqueue(WebSocketSession session, ConnectionState state, String type, String roomId, ObjectNode payload) {
+        if (!state.outbox.offer(new Outbound(type, roomId, payload, null))) {
+            // 慢连接不能无限积压快照。当前发送结束后关闭，客户端再恢复获取最新状态。
+            state.outbox.clear();
+            enqueueClose(session, state, SEND_QUEUE_FULL);
+            return;
+        }
+        pendingSends.add(session);
+    }
+
+    private void enqueueClose(WebSocketSession session, ConnectionState state, CloseStatus status) {
+        state.closing = true;
+        Outbound close = new Outbound(null, null, null, status);
+        if (!state.outbox.offer(close)) {
+            state.outbox.clear();
+            state.outbox.offer(close);
+        }
+        pendingSends.add(session);
+    }
+
+    private void flushPending() {
+        WebSocketSession session;
+        while ((session = pendingSends.poll()) != null) {
+            flush(session, state(session));
+        }
+    }
+
+    private void flush(WebSocketSession session, ConnectionState state) {
+        // 每条连接最多一个发送者；遇到正在发送的连接直接返回，不等待、更不嵌套连接锁。
+        do {
+            if (!state.sending.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                Outbound outbound;
+                while ((outbound = state.outbox.poll()) != null) {
+                    if (!connections.isCurrent(state.player.playerId(), session)) {
+                        state.outbox.clear();
+                        break;
+                    }
+                    if (!session.isOpen()) {
+                        afterConnectionClosed(session, CloseStatus.NORMAL);
+                        state.outbox.clear();
+                        break;
+                    }
+                    if (outbound.closeStatus() != null) {
+                        disconnect(session, outbound.closeStatus());
+                    } else {
+                        send(session, state, outbound);
+                    }
+                }
+            } catch (IOException | IllegalStateException failure) {
+                disconnect(session, CloseStatus.SERVER_ERROR);
+                state.outbox.clear();
+            } finally {
+                state.sending.set(false);
+            }
+            // 入队可能发生在最后一次 poll 和释放发送权之间，必须再次检查，不能漏掉通知。
+        } while (!state.outbox.isEmpty());
+    }
+
+    @Scheduled(fixedDelay = 1000)
+    public void cleanExpiredRooms() {
+        synchronized (connections) {
+            expireRooms();
+        }
+        flushPending();
+    }
+
+    private void expireRooms() {
+        for (RoomManager.Update update : rooms.expireDisconnected()) {
+            broadcast(update);
+        }
     }
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         ConnectionState state = state(session);
-        if (state != null) {
-            connections.remove(state.playerId, session);
+        synchronized (connections) {
+            if (state != null && connections.remove(state.player.playerId(), session)) {
+                broadcast(rooms.disconnected(state.player.playerId(), session));
+            }
         }
+        flushPending();
     }
 
     @Override
@@ -203,12 +356,17 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
     }
 
     private static final class ConnectionState {
-        private final UUID playerId;
+        private final AuthenticatedPlayer player;
+        private final ArrayBlockingQueue<Outbound> outbox = new ArrayBlockingQueue<>(MAX_PENDING_MESSAGES);
+        private final AtomicBoolean sending = new AtomicBoolean();
+        private boolean closing;
         private long lastClientSeq;
         private long serverSeq;
 
-        private ConnectionState(UUID playerId) {
-            this.playerId = playerId;
+        private ConnectionState(AuthenticatedPlayer player) {
+            this.player = player;
         }
     }
+
+    private record Outbound(String type, String roomId, ObjectNode payload, CloseStatus closeStatus) { }
 }

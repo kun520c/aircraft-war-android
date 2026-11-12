@@ -1,6 +1,6 @@
 # 联机与排行榜协议草案
 
-协议版本为 `1`，尚待双方评审。按会话与房间、战场与恢复、成绩三批确认后再实现对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。房间、战场、恢复和战绩仍未实现。
+协议版本为 `1`，尚待双方评审。按会话与房间、战场与恢复、成绩三批确认后再实现对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；战场、战斗恢复和战绩仍未实现。
 
 ## 正式账号 HTTP（A2/A3 已实现，Draft 待跨端审核）
 
@@ -41,8 +41,8 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 入口为 `GET /ws/v1/battle` 的原生 WebSocket Upgrade；只从一个 `Authorization: Bearer <accessToken>` 请求头认证。复用 HTTP 安全链与数据库 Access 校验，无/无效/过期/撤销凭据返回 HTTP 401、`UNAUTHENTICATED` 和 `WWW-Authenticate: Bearer`，不会升级连接。数据库不可用沿用 HTTP 503。
 - 不接受 Query、Cookie、Basic 或 Refresh Token 作为认证来源。客户端不得把 Token 放入 URL；Query 中的 playerId 也不影响身份。握手路径要求 authenticated，保留默认同源检查，未开放跨域浏览器客户端。
 - Spring 默认握手把 HTTP `Authentication` 作为 WebSocket principal；Handler 从其内部 `AuthenticatedPlayer` 取得真实 playerId。每个玩家只登记当前连接，新连接替换后关闭旧连接（1008）。旧关闭/错误回调只能条件删除自己的映射，不影响新连接。
-- 本阶段只校验握手时的身份；已经建立的连接不逐消息查库。后续 Token 到期、刷新、退出、禁用或重新密码登录，不主动推送撤销到已有连接；失效凭据不能再握手。主动撤销在线连接、心跳超时、房间恢复另行实现。仅通信基础阶段不可据此宣称房间权限生命周期已经完成。
-- 当前唯一成功业务消息是房间外 `PING`，payload 必须为 `{}`，roomId/playerId/tick 必须为 null；PONG 的这三个字段也为 null。PONG 只带 requestSeq/serverTimeMs。其他业务消息（包括 CREATE_ROOM、RESUME）返回 INVALID_INPUT，不创建业务状态。
+- 本阶段只校验握手时的身份；已经建立的连接不逐消息查库。后续 Token 到期、刷新、退出、禁用或重新密码登录，不主动推送撤销到已有连接；失效凭据不能再握手。主动撤销在线连接和心跳超时尚未实现；B03-A 的恢复只针对 WAITING 成员身份。
+- B02.2-A 基线只实现 `PING`；B03-A 在此基础上增加下节房间消息。`PING` 的 payload 仍必须为 `{}`，roomId/playerId/tick 仍必须为 null（即使玩家已在房间内）；PONG 的这三个字段也为 null，只带 requestSeq/serverTimeMs。
 
 ### B02.2-A 输入、序号与错误细则
 
@@ -50,7 +50,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 
 - 每条完整文本消息上限 **4096 UTF-8 字节**，包含空白与转义；分片合并后同样受限。同时设置容器会话的文本缓冲上限；超限关闭 1009，不保证 ERROR 回包。二进制应用消息不支持，关闭 1003。PING/PONG 是 JSON 消息类型，不是 WebSocket 控制帧。
 - JSON 必须恰有信封的七个字段；拒绝缺失/额外/重复字段、多个根值、类型强转及深度超过 4 的输入。畸形 JSON、未知/未实现消息、非法字段或序号返回 ERROR/INVALID_INPUT，连接可继续使用；不回显原始报文。
-- 上行 seq 必须为 1 至 9007199254740991 的整数。首个合法信封从 1 开始，之后严格增大，允许跳号；重复或倒退返回 STALE_SEQ。结构或首序号无效不占用序号；通过信封与序号校验后即占用序号，即使业务类型/内容未支持。下行 PONG/ERROR 共用另一组从 1 开始的序号，新连接双方都重新计数。
+- 上行 seq 必须为 1 至 9007199254740991 的整数。首个合法信封从 1 开始，之后严格增大，允许跳号；重复或倒退返回 STALE_SEQ。结构或首序号无效不占用序号；通过信封与序号校验后即占用序号，即使业务类型/内容未支持。下行 PONG/ERROR/ROOM_STATE 共用另一组从 1 开始的序号，新连接双方都重新计数。
 - ERROR.payload.requestSeq 在可可靠提取合法整数时回传，否则为 null；畸形 JSON 不尝试猜测序号。整数 version 不等于 1 时返回 UNSUPPORTED_VERSION，再关闭 1008；非整数 version 作为 INVALID_INPUT。信封结构校验先于版本检查，版本检查先于连接序号顺序检查。
 - 发生传输或发送错误时先条件清理映射，再尝试关闭（1011）；不依赖错误连接一定触发关闭回调。下行序号达到安全整数上限后关闭 1008，避免溢出。
 
@@ -70,14 +70,80 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 {"version":1,"type":"ERROR","roomId":null,"playerId":null,"seq":2,"tick":null,"payload":{"code":"STALE_SEQ","message":"消息序号已处理或过期","requestSeq":1}}
 ```
 
-源码阅读及真实双客户端联调入口见 [B02.2-A 学习指南](server/B02_2_A_WEBSOCKET_GUIDE.md)。下文房间及战场相关条目仍是未来提案。
+握手基础见 [B02.2-A 学习指南](server/B02_2_A_WEBSOCKET_GUIDE.md)，当前房间实现见 [B03-A 生产源码学习指南](server/B03_A_ROOM_LOBBY_GUIDE.md)。
 
-## 连接与房间
+## B03-A 已实现的 WAITING 大厅（Draft 待跨端审核）
+
+继续使用 v1 七字段信封、4096 字节上限和原有认证。身份只取握手中的 `AuthenticatedPlayer`，所有上行 `playerId`、`tick` 必须为 null。每个账号最多属于一个房间，每房最多两人，断线保留成员也占容量。
+
+### 请求与响应
+
+- `CREATE_ROOM`：信封 `roomId=null`；payload 仅含 difficulty 字符串，值取 `EASY`、`MEDIUM`、`HARD` 之一，大小写敏感。服务器用 SecureRandom 生成 9 字节随机值，编码为 12 位无填充 Base64URL 房间码（72 位随机空间），碰撞重试。房主初始未准备、在线。
+- `JOIN_ROOM`：信封填目标 roomId，payload 为 `{}`。房间码须匹配 `[A-Za-z0-9_-]{12}`；同一成员重复加入也拒绝。只保存可加入的 WAITING 房间，已关闭的房间码失效。
+- `READY`：信封填自己的 roomId，payload 恰为 `{"ready":true}` 或 `{"ready":false}`。字符串、数字、null 不能替代布尔值。双方准备成功仍为 WAITING，不产生 matchId 或 GAME_STARTED。
+- `LEAVE_ROOM`：信封填自己的 roomId，payload 为 `{}`。普通成员离开后，从成员和玩家索引中移除，房主 ready 重置；原在线成员（含离开者）收到只剩房主的 WAITING 快照。离开者根据自己的 playerId 已不在 members 中确认离开。
+- 房主主动离开或恢复超时：删除房间和全部玩家索引，原在线成员收到 `state=CLOSED`、`members=[]` 的最终 ROOM_STATE。CLOSED 只是销毁通知，服务器不保留关闭房间对象；双方 WebSocket 继续可用，可创建/加入其他房间。
+- `RESUME`：信封填原 roomId，payload 为 `{}`。必须是已保留的成员且未超时；恢复绑定当前连接并广播完整 ROOM_STATE。同一当前连接重复 RESUME 可幂等同步状态。
+- 所有房间操作成功都使用 ROOM_STATE 同步，信封 roomId 为对应房间码，playerId/tick 为 null，payload 使用下文列出的字段。无需 PLAYER_JOINED/PLAYER_LEFT。离线成员不接收广播；已断开或被替换的连接不继续发送队列中的消息。
+- 每条连接最多排队 256 条下行消息。慢连接队列满时停止接受其请求，丢弃积压消息，待当前网络发送返回后关闭 1013；过载时不保证 ERROR 回包。客户端可按正常断线恢复流程取得最新状态。这是队列容量保护，不是网络写超时或心跳检测。
+- 房间消息的 ERROR 信封 roomId 统一为 null，不回显未验证的房间；payload.requestSeq 仍关联原请求。广播 ROOM_STATE 不带 requestSeq，客户端依据本连接递增 seq 应用完整状态。
+
+### 断线、替换与到期
+
+传输错误、发送失败、关闭回调或同账号连接替换会把原成员标为 `connected=false`、`ready=false`，从服务器识别离线时开始保留 **30 秒**，不关闭队友连接。新连接建立本身不会恢复成员在线状态，先发 RESUME；恢复前 READY/LEAVE_ROOM 返回 INVALID_STATE，CREATE_ROOM/JOIN_ROOM 也不能绕过保留归属。
+
+恢复成功后 ready 仍为 false，需要重新准备。旧连接迟到关闭或错误回调不会删除当前连接，不会把已恢复成员再次标离线。反复建立新连接但不 RESUME 不延长原截止时间。
+
+`now >= reconnectDeadline` 就不可恢复；处理新请求和建立新连接前会先清理到期成员。另有 Spring 每轮完成后间隔 1 秒的定时扫描，无请求时也清理，通知时间可能受调度和网络发送延迟影响。房主到期关闭房间，普通成员到期释放名额并重置房主准备。
+
+ROOM_STATE 中 `heartbeatIntervalMs=10000` 只是建议客户端发送 JSON PING 的间隔；`heartbeatTimeoutMs=null` 明确表示**未实现心跳超时检测**，`reconnectGraceMs=30000` 是已实现的恢复窗口。无关闭/传输错误回调的静默网络黑洞不会因未收到 PING 自动离线，30 秒也不会从客户端实际掉网时间开始计算。不能把心跳建议值当作故障检测能力。
+
+### 业务错误码
+
+- `ROOM_FULL`：目标 WAITING 房间已占满两个位置。
+- `NOT_IN_ROOM`：READY/LEAVE_ROOM 的目标不是发送者所属房间。
+- `INVALID_STATE`：已有房间却又创建/加入、重复加入、目标房间不存在/已关闭，或新连接尚未 RESUME 就操作保留成员。
+- `RESUME_EXPIRED`：指定房间没有该账号可恢复的成员身份，或窗口已到期；不泄露其他玩家的归属。
+- `INVALID_INPUT`：未知或尚未实现消息、无效房间码、错误的 payload 字段/类型。非法身份字段、版本及序号继续遵守前节校验顺序。
+
+未实现 START_GAME、MOVE_INPUT、ACTION_INPUT、SNAPSHOT、GAME_STARTED、PLAYER_JOINED/PLAYER_LEFT、战斗重连、排行榜、持久化房间和多实例共享。重启会丢失全部房间，客户端旧 RESUME 返回 RESUME_EXPIRED。已有连接仍沿用 B02.2-A 的握手认证边界，不逐消息查库，也不因账号退出或 Token 到期主动撤销。
+
+### 可执行的双客户端顺序
+
+A/B 使用各自真实登录 Token 建立连接，各自上行 seq 从 1 开始。房间码使用 A 第一次 ROOM_STATE 的真实 roomId，下面代码中的 `K7P2XZ4gT9_q` 仅为结构示例。
+
+A 创建：
+
+```json
+{"version":1,"type":"CREATE_ROOM","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"difficulty":"MEDIUM"}}
+```
+
+B 加入：
+
+```json
+{"version":1,"type":"JOIN_ROOM","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":1,"tick":null,"payload":{}}
+```
+
+A/B 分别准备（各自发送 seq=2）：
+
+```json
+{"version":1,"type":"READY","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":2,"tick":null,"payload":{"ready":true}}
+```
+
+B 主动离开使用 seq=3、type=LEAVE_ROOM、payload={}；A/B 都收到只剩 A 的状态。若改为关闭 B 的网络连接，A 收到 B 离线且仍占位的状态；B 重新认证连接后发送：
+
+```json
+{"version":1,"type":"RESUME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":1,"tick":null,"payload":{}}
+```
+
+两端得到最新 ROOM_STATE。再由 A 使用尚未用过的 seq 发送 LEAVE_ROOM，可观察 CLOSED 通知。自动化的真实 HTTP/MySQL/WebSocket 样例位于 `BattleWebSocketIntegrationTest`。
+
+## 连接与房间（当前大厅与后续战场约定）
 
 1. 客户端先通过 `POST /api/v1/auth/register` 建立长期账号，再通过 `/auth/login` 获取 Access/Refresh Token。注册不自动登录；两名玩家使用不同 username，可同 nickname。playerId 跨登录保持不变；旧 `/api/v1/sessions` 统一 404，不作为兼容入口。
 2. 客户端连接 `/ws/v1/battle`，握手带 `Authorization: Bearer <accessToken>`。服务端从会话确定身份，再校验房间成员资格。共享环境使用 HTTPS/WSS，令牌放请求头并从日志脱敏。
-3. 房间码 `roomId` 是服务端生成的不透明字符串，容量为 2。创建者是房主。房间按 `WAITING → RUNNING → FINISHED → CLOSED` 推进，等待阶段可直接关闭。仅 `WAITING` 接收新成员，双方在线且准备后仅房主可开始。等待时房主离开则关闭，另一人离开则释放名额并重置房主的准备状态。掉线超过保留期按离开处理。
-4. 每次开局生成唯一 `matchId`，一房一局。主动离开或掉线超时由房间执行者结束正在进行的对局；`FINISHED` 在结果保留期后关闭并回收。心跳间隔、超时、重连与结果保留期由双方在实现前确定，前三项通过 `ROOM_STATE` 下发。
+3. 房间码 `roomId` 是服务端生成的不透明字符串，容量为 2。创建者是房主。后续计划按 `WAITING → RUNNING → FINISHED → CLOSED` 推进；当前只实现 WAITING 及其关闭通知。仅 WAITING 接收新成员，双方在线且准备后的房主开局能力尚未实现。等待时房主离开则关闭，另一人离开则释放名额并重置房主的准备状态。掉线超过保留期按离开处理。
+4. **以下战斗规则尚未实现：**每次开局生成唯一 `matchId`，一房一局。主动离开或掉线超时由房间执行者结束正在进行的对局；`FINISHED` 在结果保留期后关闭并回收。心跳间隔、超时、重连与结果保留期由双方在实现前确定，前三项通过 `ROOM_STATE` 下发。
 
 ## WebSocket 消息信封
 
@@ -92,16 +158,16 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 
 ## 上行消息
 
-- `CREATE_ROOM` 的 `difficulty` 取 `EASY`、`MEDIUM`、`HARD`。初始难度随房间建立，协作 Boss 联调用 `MEDIUM` 或 `HARD`。
-- `JOIN_ROOM` 使用信封中的房间码，`READY` 的 `ready` 为布尔值，`START_GAME` 和 `LEAVE_ROOM` 无业务字段。
-- `MOVE_INPUT` 携带当前 `matchId` 与有限数值 `targetX`、`targetY`，表示目标逻辑坐标。服务端校验范围、移动速度及消息频率，按逻辑步应用输入。射击随共享规则自动推进。
-- `ACTION_INPUT` 携带当前 `matchId` 与 `action` 字符串。初版为 `DASH`，服务端按玩家当前状态与冷却决定是否执行。
+- **已实现：**`CREATE_ROOM` 的 `difficulty` 取 `EASY`、`MEDIUM`、`HARD`。初始难度随房间建立，协作 Boss 联调用 `MEDIUM` 或 `HARD`。
+- `JOIN_ROOM` 使用信封中的房间码，`READY` 的 `ready` 为布尔值，`LEAVE_ROOM` 无业务字段；`START_GAME` 无业务字段但尚未实现。
+- **未实现：**`MOVE_INPUT` 携带当前 `matchId` 与有限数值 `targetX`、`targetY`，表示目标逻辑坐标。服务端校验范围、移动速度及消息频率，按逻辑步应用输入。射击随共享规则自动推进。
+- **未实现：**`ACTION_INPUT` 携带当前 `matchId` 与 `action` 字符串。初版为 `DASH`，服务端按玩家当前状态与冷却决定是否执行。
 - `PING` 无业务字段，服务端以 `PONG` 回传 `requestSeq` 和 `serverTimeMs`。`RESUME` 携带信封房间码，无业务字段。
 
 ## 下行消息
 
 - `ROOM_STATE` 携带 `state`、`difficulty`、`hostPlayerId`、`matchId`（开局前为 `null`）、`members`、`heartbeatIntervalMs`、`heartbeatTimeoutMs` 和 `reconnectGraceMs`。成员项包含 `playerId`、`nickname`、`ready` 和 `connected`。房间状态或成员状态变化时发送。
-- `PLAYER_JOINED` / `PLAYER_LEFT` 携带 `nickname`，信封标记成员身份。`GAME_STARTED` 携带 `matchId`、`worldWidth`、`worldHeight` 和 `tickMs`，重连时可作为当前对局的元数据再次发送。
+- **以下战斗/辅助下行尚未实现：**`PLAYER_JOINED` / `PLAYER_LEFT` 携带 `nickname`，信封标记成员身份。`GAME_STARTED` 携带 `matchId`、`worldWidth`、`worldHeight` 和 `tickMs`，重连时可作为当前对局的元数据再次发送。
 - `SNAPSHOT` 是完整战场状态，携带 `matchId`、`players`、`enemies`、`bullets`、`props` 和 `boss`。每个实体有稳定的 `entityId` 与中心坐标 `x`、`y`，ID 在同一对局内唯一且不复用。玩家项另含 `playerId`、`hp`、`maxHp`、`score`；同一玩家可用 `playerId` 跨连接识别。其余实体含 `kind`，敌机与 Boss 含 `hp`、`maxHp`。子弹携带创建它的 `ownerEntityId`，即使发射者已销毁也保留归属，`ownerPlayerId` 在敌弹上为 `null`。Boss 单独列出，无 Boss 时为 `null`。客户端按当前 `matchId` 及递增的 `tick` 应用快照。
 - `GAME_EVENT` 携带 `matchId`、`eventId`、`eventType`、`entityId`，用于命中、Boss 出场或击毁、道具等音画效果。客户端按 `matchId + eventId` 去重；血量、得分与 Boss 状态以快照为准。
 - `GAME_ENDED` 携带 `matchId`、`reason`、`ranked`、`results`（每项含 `playerId`、`score`）和 `endedAtMs`。客户端按 `matchId` 幂等展示。结果表示权威结算完成，榜单以数据库提交后的查询结果为准。
@@ -113,9 +179,9 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 服务端按造成最后一次有效伤害的玩家归属击毁分数。同一步两人命中按核心定义的稳定处理顺序结算，敌机和 Boss 的死亡仅触发一次；同一玩家的击毁分数、升级分数等按对应规则累加。拟以两人累计分数触发协作 Boss，Android 可实时展示各自的分数与最终结果。团队成败和个人贡献由同一权威对局产生。
 - 联机结束条件拟为普通/困难击毁首个 Boss（`BOSS_DEFEATED`）、两人均失去战斗能力（`ALL_PLAYERS_DOWN`）、简单模式达到约定时限（`TIME_LIMIT`）、主动离开（`PLAYER_LEFT`）或掉线超期（`RECONNECT_TIMEOUT`）。前两类与正常时限结束可进入榜单，退出/超期保留历史但不计排名。条件、分数归属、时限及异常场次资格须在 B07 前评审，单机沿用原结算规则。
 
-## 重连和去重
+## 战斗重连和去重提案（未实现）
 
-- 保留期内使用同一玩家身份建立新连接并发送 `RESUME`。Access 过期先刷新，refresh 失效则密码登录原账号；WS 恢复行为待 B02.2/B09 实现。服务端在房间循环中核验身份、接管成员连接并使旧连接及其待处理输入失效。掉线期间战场继续推进，离线玩家保留飞机与分数，停止采纳其输入及自动射击。
+- 保留期内使用同一玩家身份建立新连接并发送 `RESUME`。Access 过期先刷新，refresh 失效则密码登录原账号；WAITING 恢复已由 B03-A 实现，下述战场恢复待 B09 实现。服务端在房间循环中核验身份、接管成员连接并使旧连接及其待处理输入失效。掉线期间战场继续推进，离线玩家保留飞机与分数，停止采纳其输入及自动射击。
 - 恢复方依次收到 `ROOM_STATE`，若在 `RUNNING` 再收到该局的 `GAME_STARTED` 和当前全量 `SNAPSHOT`，若已 `FINISHED` 则收到保留的 `GAME_ENDED`。过期或房间回收返回 `RESUME_EXPIRED`。客户端接管新连接后清除旧快照及插值缓存，以全量快照重建渲染，随后发送新的操作意图；旧连接的输入和音画事件无需重放。
 - 房间执行者在应用输入时复核连接归属、当前 `matchId` 和可操作状态。连接 `seq` 只用于同一连接的去重，比分和成绩由对局标识关联。
 
@@ -127,15 +193,15 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 {"version":1,"type":"CREATE_ROOM","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"difficulty":"MEDIUM"}}
 ```
 
-双方准备后服务端广播房间状态，以下为其中一条连接的消息。示例中的时间值用于联调。
+双方准备后服务端广播房间状态，以下为 A 连接的第 4 条下行消息（无其他请求插入）。示例玩家 ID 是占位值，实际为账号 UUID；本阶段双方准备后仍保持 WAITING。
 
 ```json
 {
   "version": 1,
   "type": "ROOM_STATE",
-  "roomId": "K7P2XZ",
+  "roomId": "K7P2XZ4gT9_q",
   "playerId": null,
-  "seq": 5,
+  "seq": 4,
   "tick": null,
   "payload": {
     "state": "WAITING",
@@ -146,23 +212,23 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
       {"playerId":"player-1","nickname":"Pilot A","ready":true,"connected":true},
       {"playerId":"player-2","nickname":"Pilot B","ready":true,"connected":true}
     ],
-    "heartbeatIntervalMs": 5000,
-    "heartbeatTimeoutMs": 15000,
+    "heartbeatIntervalMs": 10000,
+    "heartbeatTimeoutMs": null,
     "reconnectGraceMs": 30000
   }
 }
 ```
 
-房主开局后服务端广播对局元数据。
+以下均为未来战场提案样例，本阶段不会产生这些消息。房主开局后拟广播对局元数据。
 
 ```json
-{"version":1,"type":"GAME_STARTED","roomId":"K7P2XZ","playerId":null,"seq":7,"tick":null,"payload":{"matchId":"match-42","worldWidth":512,"worldHeight":768,"tickMs":40}}
+{"version":1,"type":"GAME_STARTED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":7,"tick":null,"payload":{"matchId":"match-42","worldWidth":512,"worldHeight":768,"tickMs":40}}
 ```
 
 开局后发送移动意图，服务端决定实际位置。
 
 ```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"match-42","targetX":280.5,"targetY":620}}
+{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"match-42","targetX":280.5,"targetY":620}}
 ```
 
 服务端广播逻辑步 184 的状态，两名玩家共享同一 Boss。
@@ -171,7 +237,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 {
   "version": 1,
   "type": "SNAPSHOT",
-  "roomId": "K7P2XZ",
+  "roomId": "K7P2XZ4gT9_q",
   "playerId": null,
   "seq": 99,
   "tick": 184,
@@ -191,10 +257,10 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 }
 ```
 
-重连后用新连接的序号请求恢复。联机操作仍以服务端返回的当前对局为准。
+以下 RESUME 信封与当前 WAITING 恢复相同，但战斗中恢复当前对局和战场快照尚未实现。
 
 ```json
-{"version":1,"type":"RESUME","roomId":"K7P2XZ","playerId":null,"seq":1,"tick":null,"payload":{}}
+{"version":1,"type":"RESUME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":1,"tick":null,"payload":{}}
 ```
 
 两端收到同一份结算，以下为其中一条连接的消息。
@@ -203,7 +269,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 {
   "version": 1,
   "type": "GAME_ENDED",
-  "roomId": "K7P2XZ",
+  "roomId": "K7P2XZ4gT9_q",
   "playerId": null,
   "seq": 122,
   "tick": 230,
@@ -217,7 +283,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 }
 ```
 
-## 在线成绩 REST 边界
+## 在线成绩 REST 边界（未实现）
 
 - `GET /api/v1/leaderboards?mode=COOP&difficulty=MEDIUM&page=0&size=20` 查询榜单。模式取 `SOLO` 或 `COOP`，按得分降序、完成时间升序和记录 ID 稳定排序，仅包含可排名记录。
 - `GET /api/v1/me/matches?page=0&size=20` 查询已鉴权玩家的历史战绩。记录含对局 ID、难度、模式、得分、完成时间及成绩来源。跨设备比较通过共同榜单完成。
@@ -231,6 +297,8 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 ```
 
 ## 版本记录
+
+- `v1 / B03-A`（2026-11-12，Draft）：实现 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME 和 ROOM_STATE；细化 12 位随机房间码、离开确认、CLOSED 销毁通知、30 秒恢复及错误码。heartbeatTimeoutMs 明确为 null（未实现检测），heartbeatIntervalMs=10000 只作建议。补充双客户端样例；保持七字段信封，尚待 Android 评审，未实现战场。
 
 - `v1 / B02.2-A`（2026-11-12，Draft）：实现原生 WebSocket 安全握手、单玩家连接登记/替换及 PING/PONG；补充 4096 字节上限、序号与错误细则、关闭码和可执行联调样例。未实现房间、在线认证撤销推送或战场恢复，不宣称完成整个 B02.2。
 

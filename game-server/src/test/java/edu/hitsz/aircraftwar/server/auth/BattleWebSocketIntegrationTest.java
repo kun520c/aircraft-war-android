@@ -244,6 +244,172 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         assertThat(client.listener.closed.get(5, TimeUnit.SECONDS)).isEqualTo(1003);
     }
 
+    @Test
+    void roomLobbySupportsCreateJoinReadyLeaveAndCloseWithRealAccounts() throws Exception {
+        Client host = connect(account("RoomHost"), "");
+        Client guest = connect(account("RoomGuest"), "");
+        Client third = connect(account("RoomThird"), "");
+        JsonNode created = exchange(host, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"MEDIUM\"}"));
+        String room = created.path("roomId").asText();
+        assertRoom(created, "WAITING", 1);
+        assertThat(created.path("payload").path("hostPlayerId").asText()).isEqualTo(players.getFirst().toString());
+        assertThat(created.path("payload").path("members").get(0).path("nickname").asText()).isEqualTo("同名玩家");
+        assertRoom(exchange(guest, command("JOIN_ROOM", room, 1, "{}")), "WAITING", 2);
+        assertRoom(receive(host), "WAITING", 2);
+        assertError(exchange(third, command("JOIN_ROOM", room, 1, "{}")), "ROOM_FULL", 1L, 1);
+        assertError(exchange(third, command("READY", room, 2, "{\"ready\":true}")), "NOT_IN_ROOM", 2L, 2);
+        assertError(exchange(third, command("LEAVE_ROOM", room, 3, "{}")), "NOT_IN_ROOM", 3L, 3);
+        assertError(exchange(guest, command("CREATE_ROOM", null, 2, "{\"difficulty\":\"EASY\"}")),
+                "INVALID_STATE", 2L, 2);
+        assertRoom(exchange(host, command("READY", room, 2, "{\"ready\":true}")), "WAITING", 2);
+        receive(guest);
+        JsonNode bothReady = exchange(guest, command("READY", room, 3, "{\"ready\":true}"));
+        assertRoom(bothReady, "WAITING", 2);
+        assertThat(bothReady.path("payload").path("members")).allMatch(member -> member.path("ready").asBoolean());
+        assertRoom(receive(host), "WAITING", 2);
+        assertError(exchange(host, command("START_GAME", room, 3, "{}")), "INVALID_INPUT", 3L, 5);
+        assertRoom(exchange(guest, command("LEAVE_ROOM", room, 4, "{}")), "WAITING", 1);
+        JsonNode hostAlone = receive(host);
+        assertThat(hostAlone.path("payload").path("members").get(0).path("ready").asBoolean()).isFalse();
+        assertRoom(exchange(third, command("JOIN_ROOM", room, 4, "{}")), "WAITING", 2);
+        receive(host);
+        assertRoom(exchange(host, command("LEAVE_ROOM", room, 4, "{}")), "CLOSED", 0);
+        assertRoom(receive(third), "CLOSED", 0);
+        assertError(exchange(third, command("JOIN_ROOM", room, 5, "{}")), "INVALID_STATE", 5L, 6);
+        assertRoom(exchange(third, command("CREATE_ROOM", null, 6, "{\"difficulty\":\"HARD\"}")), "WAITING", 1);
+        assertPong(exchange(guest, ping(5)), 5, 6);
+    }
+
+    @Test
+    void disconnectedRoomMemberResumesAndDelayedOldCallbacksAreHarmless() throws Exception {
+        Client host = connect(account("ResumeHost"), "");
+        JsonNode guestLogin = account("ResumeGuest");
+        Client guest = connect(guestLogin, "");
+        String room = exchange(host, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}"))
+                .path("roomId").asText();
+        exchange(guest, command("JOIN_ROOM", room, 1, "{}"));
+        receive(host);
+        UUID guestId = players.get(1);
+        WebSocketSession old = registry.find(guestId);
+        guest.socket.sendClose(WebSocket.NORMAL_CLOSURE, "network gone").get(5, TimeUnit.SECONDS);
+        guest.listener.closed.get(5, TimeUnit.SECONDS);
+        JsonNode offline = receive(host);
+        assertThat(offline.path("payload").path("members").get(1).path("connected").asBoolean()).isFalse();
+        assertPong(exchange(host, ping(2)), 2, 4);
+        Client replacement = connect(guestLogin, "");
+        JsonNode resumed = exchange(replacement, command("RESUME", room, 1, "{}"));
+        assertRoom(resumed, "WAITING", 2);
+        assertThat(resumed.path("seq").asLong()).isEqualTo(1);
+        assertThat(resumed.path("payload").path("members")).allMatch(member -> member.path("connected").asBoolean());
+        receive(host);
+        handler.afterConnectionClosed(old, CloseStatus.NORMAL);
+        handler.handleTransportError(old, new java.io.IOException("delayed"));
+        assertRoom(exchange(replacement, command("READY", room, 2, "{\"ready\":true}")), "WAITING", 2);
+        JsonNode ready = receive(host);
+        assertThat(ready.path("payload").path("members").get(1).path("connected").asBoolean()).isTrue();
+        assertPong(exchange(replacement, ping(3)), 3, 3);
+    }
+
+    @Test
+    void liveConnectionReplacementRequiresResumeAndOldMessageCannotChangeRoom() throws Exception {
+        JsonNode hostLogin = account("ReplaceHost");
+        Client host = connect(hostLogin, "");
+        Client guest = connect(account("ReplaceGuest"), "");
+        String room = exchange(host, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"MEDIUM\"}"))
+                .path("roomId").asText();
+        exchange(guest, command("JOIN_ROOM", room, 1, "{}"));
+        receive(host);
+        WebSocketSession old = registry.find(players.getFirst());
+        Client replacement = connect(hostLogin, "");
+        assertThat(host.listener.closed.get(5, TimeUnit.SECONDS)).isEqualTo(1008);
+        assertThat(receive(guest).path("payload").path("members").get(0).path("connected").asBoolean()).isFalse();
+        assertError(exchange(replacement, command("READY", room, 1, "{\"ready\":true}")), "INVALID_STATE", 1L, 1);
+        assertRoom(exchange(replacement, command("RESUME", room, 2, "{}")), "WAITING", 2);
+        receive(guest);
+        handler.handleMessage(old, new org.springframework.web.socket.TextMessage(command("LEAVE_ROOM", room, 2, "{}")));
+        handler.afterConnectionClosed(old, CloseStatus.NORMAL);
+        assertRoom(exchange(guest, command("READY", room, 2, "{\"ready\":true}")), "WAITING", 2);
+        assertThat(receive(replacement).path("payload").path("members").get(0).path("connected").asBoolean()).isTrue();
+    }
+
+    @Test
+    void scheduledGuestExpiryReleasesSeatWithoutAnyIncomingRequest() throws Exception {
+        Client host = connect(account("ExpiryRoomHost"), "");
+        JsonNode guestLogin = account("ExpiryRoomGuest");
+        Client guest = connect(guestLogin, "");
+        String room = exchange(host, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}"))
+                .path("roomId").asText();
+        exchange(guest, command("JOIN_ROOM", room, 1, "{}"));
+        receive(host);
+        exchange(host, command("READY", room, 2, "{\"ready\":true}"));
+        receive(guest);
+        guest.socket.sendClose(WebSocket.NORMAL_CLOSURE, "gone").get(5, TimeUnit.SECONDS);
+        receive(host);
+        clock.advance(Duration.ofSeconds(30));
+        JsonNode expired = receive(host); // 等待真正的 @Scheduled 回调，而不是手动调用清理方法。
+        assertRoom(expired, "WAITING", 1);
+        assertThat(expired.path("payload").path("members").get(0).path("ready").asBoolean()).isFalse();
+        Client replacement = connect(guestLogin, "");
+        assertError(exchange(replacement, command("RESUME", room, 1, "{}")), "RESUME_EXPIRED", 1L, 1);
+        assertRoom(exchange(replacement, command("JOIN_ROOM", room, 2, "{}")), "WAITING", 2);
+        receive(host);
+    }
+
+    @Test
+    void scheduledHostExpiryClosesRoomAndReleasesOnlineGuest() throws Exception {
+        JsonNode hostLogin = account("ExpiryHostOwner");
+        Client host = connect(hostLogin, "");
+        Client guest = connect(account("ExpiryHostGuest"), "");
+        String room = exchange(host, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"HARD\"}"))
+                .path("roomId").asText();
+        exchange(guest, command("JOIN_ROOM", room, 1, "{}"));
+        receive(host);
+        host.socket.sendClose(WebSocket.NORMAL_CLOSURE, "gone").get(5, TimeUnit.SECONDS);
+        receive(guest);
+        clock.advance(Duration.ofSeconds(30));
+        assertRoom(receive(guest), "CLOSED", 0);
+        assertRoom(exchange(guest, command("CREATE_ROOM", null, 2, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
+        Client replacement = connect(hostLogin, "");
+        assertError(exchange(replacement, command("RESUME", room, 1, "{}")), "RESUME_EXPIRED", 1L, 1);
+    }
+
+    @Test
+    void roomCommandsRejectWrongTypesFieldsAndRoomTargets() throws Exception {
+        Client host = connect(account("StrictRoomHost"), "");
+        String room = exchange(host, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}"))
+                .path("roomId").asText();
+        long seq = 2;
+        for (String payload : List.of("{}", "{\"ready\":null}", "{\"ready\":\"true\"}",
+                "{\"ready\":1}", "{\"ready\":true,\"playerId\":\"forged\"}")) {
+            assertError(exchange(host, command("READY", room, seq, payload)), "INVALID_INPUT", seq, seq);
+            seq++;
+        }
+        assertError(exchange(host, command("READY", "AAAAAAAAAAAA", seq, "{\"ready\":true}")), "NOT_IN_ROOM", seq, seq);
+        seq++;
+        assertError(exchange(host, command("JOIN_ROOM", room, seq, "{}")), "INVALID_STATE", seq, seq);
+        seq++;
+        assertRoom(exchange(host, command("READY", room, seq, "{\"ready\":true}")), "WAITING", 1);
+    }
+
+    private void assertRoom(JsonNode message, String state, int members) {
+        assertThat(message.size()).isEqualTo(7);
+        assertThat(message.path("type").asText()).isEqualTo("ROOM_STATE");
+        assertThat(message.path("playerId").isNull()).isTrue();
+        assertThat(message.path("tick").isNull()).isTrue();
+        assertThat(message.path("roomId").asText()).matches("[A-Za-z0-9_-]{12}");
+        assertThat(message.path("payload").path("state").asText()).isEqualTo(state);
+        assertThat(message.path("payload").path("members").size()).isEqualTo(members);
+        assertThat(message.path("payload").path("matchId").isNull()).isTrue();
+        assertThat(message.path("payload").path("heartbeatTimeoutMs").isNull()).isTrue();
+        assertThat(message.path("payload").path("reconnectGraceMs").asLong()).isEqualTo(30_000);
+    }
+
+    private static String command(String type, String roomId, long seq, String payload) {
+        return "{\"version\":1,\"type\":\"" + type + "\",\"roomId\":"
+                + (roomId == null ? "null" : "\"" + roomId + "\"")
+                + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}";
+    }
+
     private JsonNode account(String username) throws Exception {
         JsonNode registered = register(username);
         players.add(UUID.fromString(value(registered, "playerId")));
