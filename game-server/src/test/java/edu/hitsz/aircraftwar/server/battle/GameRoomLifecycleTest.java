@@ -1,10 +1,8 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -17,9 +15,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-// 独立房间模型测试。对局 ID 仅用于验证状态，不经过 WebSocket 或战场初始化。
+// 单线程规则测试均遵守所属 Manager 锁约定；真实 Manager 入口的竞争另见 RoomManagerConcurrencyTest。
 class GameRoomLifecycleTest {
     private static final String MATCH_ID = "lifecycle-test-match";
+    private final RoomManager owner = new RoomManager(Clock.systemUTC());
     private final UUID hostId = UUID.randomUUID();
     private final UUID guestId = UUID.randomUUID();
     private final WebSocketSession hostSession = openSession();
@@ -35,208 +34,222 @@ class GameRoomLifecycleTest {
 
     @Test
     void startCheckDoesNotReserveAMatchOrChangeReadiness() {
-        GameRoom room = readyRoom();
-        room.checkStartConditions(hostId, hostSession);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            room.checkStartConditions(hostId, hostSession);
 
-        assertWaitingWithoutMatch(room);
-        assertThat(room.members).containsOnlyKeys(hostId, guestId);
-        assertThat(room.members.get(hostId).ready).isTrue();
-        assertThat(room.members.get(guestId).ready).isTrue();
+            assertWaitingWithoutMatch(room);
+            assertThat(room.members).containsOnlyKeys(hostId, guestId);
+            assertThat(room.members.get(hostId).ready).isTrue();
+            assertThat(room.members.get(guestId).ready).isTrue();
+        }
     }
 
     @Test
     void rejectsOutsiderAndNonHostEvenWhenBothMembersAreReady() {
-        GameRoom room = readyRoom();
-        assertStartRejected(room, "NOT_IN_ROOM", UUID.randomUUID(), hostSession);
-        assertStartRejected(room, "INVALID_STATE", guestId, guestSession);
-        assertThat(room.members.get(hostId).ready).isTrue();
-        assertThat(room.members.get(guestId).ready).isTrue();
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            assertStartRejected(room, "NOT_IN_ROOM", UUID.randomUUID(), hostSession);
+            assertStartRejected(room, "INVALID_STATE", guestId, guestSession);
+            assertThat(room.members.get(hostId).ready).isTrue();
+            assertThat(room.members.get(guestId).ready).isTrue();
+        }
     }
 
     @Test
     void rejectsMissingSessionAndOldBinding() {
-        GameRoom room = readyRoom();
-        assertStartRejected(room, "INVALID_STATE", hostId, null);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            assertStartRejected(room, "INVALID_STATE", hostId, null);
 
-        WebSocketSession replacement = openSession();
-        room.members.get(hostId).session = replacement;
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+            WebSocketSession replacement = openSession();
+            room.members.get(hostId).session = replacement;
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
-        room.members.get(hostId).session = null;
-        assertStartRejected(room, "INVALID_STATE", hostId, null);
+            room.members.get(hostId).session = null;
+            assertStartRejected(room, "INVALID_STATE", hostId, null);
+        }
     }
 
     @Test
     void requiresExactlyTwoMembers() {
-        GameRoom room = new GameRoom("test-room", hostId, "MEDIUM");
-        assertStartRejected(room, "NOT_IN_ROOM", hostId, hostSession);
+        synchronized (owner) {
+            GameRoom room = new GameRoom(owner, "test-room", hostId, "MEDIUM");
+            assertStartRejected(room, "NOT_IN_ROOM", hostId, hostSession);
 
-        addReadyMember(room, hostId, "房主", hostSession);
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+            addReadyMember(room, hostId, "房主", hostSession);
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
-        addReadyMember(room, guestId, "队友", guestSession);
-        addReadyMember(room, UUID.randomUUID(), "第三人", openSession());
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+            addReadyMember(room, guestId, "队友", guestSession);
+            addReadyMember(room, UUID.randomUUID(), "第三人", openSession());
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+        }
     }
 
     @Test
     void rejectsMissingAndClosedMemberConnections() {
-        GameRoom room = readyRoom();
-        GameRoom.Member guest = room.members.get(guestId);
-        guest.session = null;
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            GameRoom.Member guest = room.members.get(guestId);
+            guest.session = null;
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
-        guest.session = guestSession;
-        when(guestSession.isOpen()).thenReturn(false);
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+            guest.session = guestSession;
+            when(guestSession.isOpen()).thenReturn(false);
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
-        when(guestSession.isOpen()).thenReturn(true);
-        when(hostSession.isOpen()).thenReturn(false);
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+            when(guestSession.isOpen()).thenReturn(true);
+            when(hostSession.isOpen()).thenReturn(false);
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+        }
     }
 
     @Test
     void rechecksReadinessEvenAfterAnEarlierSuccessfulCheck() {
-        GameRoom room = readyRoom();
-        room.checkStartConditions(hostId, hostSession);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            room.checkStartConditions(hostId, hostSession);
 
-        room.members.get(guestId).ready = false;
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+            room.members.get(guestId).ready = false;
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
-        room.members.get(guestId).ready = true;
-        room.members.get(hostId).ready = false;
-        assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+            room.members.get(guestId).ready = true;
+            room.members.get(hostId).ready = false;
+            assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
+        }
     }
 
     @Test
     void rejectsMissingOrBlankInitializedMatchId() {
-        GameRoom room = readyRoom();
-        rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, null));
-        rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, ""));
-        rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, " \t "));
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, null));
+            rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, ""));
+            rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, " \t "));
 
-        assertWaitingWithoutMatch(room);
-        assertThat(room.members.get(hostId).ready).isTrue();
-        assertThat(room.members.get(guestId).ready).isTrue();
+            assertWaitingWithoutMatch(room);
+            assertThat(room.members.get(hostId).ready).isTrue();
+            assertThat(room.members.get(guestId).ready).isTrue();
+        }
     }
 
     @Test
     void startsFinishesAndClosesOneMatch() {
-        GameRoom room = readyRoom();
-        room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
 
-        assertThat(room.phase()).isEqualTo(RUNNING);
-        assertThat(room.matchId()).isEqualTo(MATCH_ID);
-        assertThat(room.members).containsOnlyKeys(hostId, guestId);
-        assertThat(room.members.get(hostId).ready).isFalse();
-        assertThat(room.members.get(guestId).ready).isFalse();
+            assertThat(room.phase()).isEqualTo(RUNNING);
+            assertThat(room.matchId()).isEqualTo(MATCH_ID);
+            assertThat(room.members).containsOnlyKeys(hostId, guestId);
+            assertThat(room.members.get(hostId).ready).isFalse();
+            assertThat(room.members.get(guestId).ready).isFalse();
 
-        room.finish(MATCH_ID);
-        assertThat(room.phase()).isEqualTo(FINISHED);
-        assertThat(room.matchId()).isEqualTo(MATCH_ID);
-        assertThat(room.members).containsOnlyKeys(hostId, guestId);
+            room.finish(MATCH_ID);
+            assertThat(room.phase()).isEqualTo(FINISHED);
+            assertThat(room.matchId()).isEqualTo(MATCH_ID);
+            assertThat(room.members).containsOnlyKeys(hostId, guestId);
 
-        room.close();
-        assertThat(room.phase()).isEqualTo(CLOSED);
-        assertThat(room.matchId()).isEqualTo(MATCH_ID);
-        assertThat(room.members).isEmpty();
+            room.close();
+            assertThat(room.phase()).isEqualTo(CLOSED);
+            assertThat(room.matchId()).isEqualTo(MATCH_ID);
+            assertThat(room.members).isEmpty();
+        }
     }
 
     @Test
     void closesWaitingRoomAndRejectsFurtherTransitions() {
-        GameRoom room = readyRoom();
-        room.close();
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            room.close();
 
-        rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, MATCH_ID));
-        rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
-        rejected("INVALID_STATE", room::close);
-        assertThat(room.phase()).isEqualTo(CLOSED);
-        assertThat(room.matchId()).isNull();
-        assertThat(room.members).isEmpty();
+            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, MATCH_ID));
+            rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
+            rejected("INVALID_STATE", room::close);
+            assertThat(room.phase()).isEqualTo(CLOSED);
+            assertThat(room.matchId()).isNull();
+            assertThat(room.members).isEmpty();
+        }
     }
 
     @Test
     void cannotFinishBeforeStart() {
-        GameRoom room = readyRoom();
-        rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
 
-        assertWaitingWithoutMatch(room);
-        assertThat(room.members).containsOnlyKeys(hostId, guestId);
+            assertWaitingWithoutMatch(room);
+            assertThat(room.members).containsOnlyKeys(hostId, guestId);
+        }
     }
 
     @Test
     void rejectsRepeatStartAndEarlyCloseDuringMatch() {
-        GameRoom room = readyRoom();
-        room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
 
-        rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, MATCH_ID));
-        rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, "second-match"));
-        rejected("INVALID_STATE", room::close);
-        assertThat(room.phase()).isEqualTo(RUNNING);
-        assertThat(room.matchId()).isEqualTo(MATCH_ID);
-        assertThat(room.members).containsOnlyKeys(hostId, guestId);
+            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, MATCH_ID));
+            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, "second-match"));
+            rejected("INVALID_STATE", room::close);
+            assertThat(room.phase()).isEqualTo(RUNNING);
+            assertThat(room.matchId()).isEqualTo(MATCH_ID);
+            assertThat(room.members).containsOnlyKeys(hostId, guestId);
+        }
     }
 
     @Test
     void rejectsMissingAndStaleFinishAndCanStillFinishTheCurrentMatch() {
-        GameRoom room = readyRoom();
-        room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
 
-        rejected("INVALID_STATE", () -> room.finish(null));
-        rejected("INVALID_STATE", () -> room.finish("stale-match"));
-        assertThat(room.phase()).isEqualTo(RUNNING);
-        assertThat(room.matchId()).isEqualTo(MATCH_ID);
+            rejected("INVALID_STATE", () -> room.finish(null));
+            rejected("INVALID_STATE", () -> room.finish("stale-match"));
+            assertThat(room.phase()).isEqualTo(RUNNING);
+            assertThat(room.matchId()).isEqualTo(MATCH_ID);
 
-        room.finish(MATCH_ID);
-        assertThat(room.phase()).isEqualTo(FINISHED);
+            room.finish(MATCH_ID);
+            assertThat(room.phase()).isEqualTo(FINISHED);
+        }
     }
 
     @Test
     void finishedRoomRejectsRestartAndRepeatFinish() {
-        GameRoom room = readyRoom();
-        room.startAfterInitialization(hostId, hostSession, MATCH_ID);
-        room.finish(MATCH_ID);
+        synchronized (owner) {
+            GameRoom room = readyRoom();
+            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+            room.finish(MATCH_ID);
 
-        rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, "second-match"));
-        rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
-        assertThat(room.phase()).isEqualTo(FINISHED);
-        assertThat(room.matchId()).isEqualTo(MATCH_ID);
-        assertThat(room.members).containsOnlyKeys(hostId, guestId);
-    }
-
-    @Test
-    void concurrentStartsKeepExactlyOneMatchId() throws Exception {
-        GameRoom room = readyRoom();
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch start = new CountDownLatch(1);
-        var executor = Executors.newFixedThreadPool(2);
-        try {
-            var first = executor.submit(() -> attemptStart(room, "first-match", ready, start));
-            var second = executor.submit(() -> attemptStart(room, "second-match", ready, start));
-            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
-            start.countDown();
-
-            String firstResult = first.get(5, TimeUnit.SECONDS);
-            String secondResult = second.get(5, TimeUnit.SECONDS);
-            assertThat(List.of(firstResult, secondResult)).containsExactlyInAnyOrder("OK", "INVALID_STATE");
-            String winningMatchId = firstResult.equals("OK") ? "first-match" : "second-match";
-            assertThat(room.phase()).isEqualTo(RUNNING);
-            assertThat(room.matchId()).isEqualTo(winningMatchId);
-        } finally {
-            start.countDown();
-            executor.shutdownNow();
+            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, "second-match"));
+            rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
+            assertThat(room.phase()).isEqualTo(FINISHED);
+            assertThat(room.matchId()).isEqualTo(MATCH_ID);
+            assertThat(room.members).containsOnlyKeys(hostId, guestId);
         }
     }
 
-    private String attemptStart(GameRoom room, String matchId, CountDownLatch ready, CountDownLatch start)
-            throws InterruptedException {
-        ready.countDown();
-        assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-        try {
-            room.startAfterInitialization(hostId, hostSession, matchId);
-            return "OK";
-        } catch (RoomManager.RoomException failure) {
-            return failure.code;
+    @Test
+    void lifecycleRulesRejectMissingOrWrongOwnerMonitor() {
+        GameRoom room = readyRoom();
+        assertThatThrownBy(() -> room.checkStartConditions(hostId, hostSession))
+                .isInstanceOf(IllegalStateException.class).hasMessage("RoomManager monitor required");
+        assertThatThrownBy(() -> room.startAfterInitialization(hostId, hostSession, MATCH_ID))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> room.finish(MATCH_ID)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(room::close).isInstanceOf(IllegalStateException.class);
+        synchronized (room) {
+            assertThatThrownBy(() -> room.startAfterInitialization(hostId, hostSession, MATCH_ID))
+                    .isInstanceOf(IllegalStateException.class);
+        }
+        RoomManager otherManager = new RoomManager(Clock.systemUTC());
+        synchronized (otherManager) {
+            assertThatThrownBy(room::close).isInstanceOf(IllegalStateException.class);
+        }
+        synchronized (owner) {
+            assertWaitingWithoutMatch(room);
+            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+            assertThat(room.phase()).isEqualTo(RUNNING);
         }
     }
 
@@ -267,7 +280,7 @@ class GameRoomLifecycleTest {
     }
 
     private GameRoom readyRoom() {
-        GameRoom room = new GameRoom("test-room", hostId, "MEDIUM");
+        GameRoom room = new GameRoom(owner, "test-room", hostId, "MEDIUM");
         addReadyMember(room, hostId, "房主", hostSession);
         addReadyMember(room, guestId, "队友", guestSession);
         return room;

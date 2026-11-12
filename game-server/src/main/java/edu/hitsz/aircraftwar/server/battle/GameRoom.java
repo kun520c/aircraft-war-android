@@ -6,8 +6,9 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.web.socket.WebSocketSession;
 
-// 受管对象只由 RoomManager 在锁内访问；不向 Handler 暴露，网络只发送独立快照。
+// 成员和生命周期统一由所属 RoomManager 的 Monitor 保护；不向 Handler 暴露可变对象。
 final class GameRoom {
+    private final RoomManager owner;
     final String roomId;
     final UUID hostPlayerId;
     final String difficulty;
@@ -15,22 +16,24 @@ final class GameRoom {
     private RoomPhase phase = RoomPhase.WAITING;
     private String matchId;
 
-    GameRoom(String roomId, UUID hostPlayerId, String difficulty) {
+    GameRoom(RoomManager owner, String roomId, UUID hostPlayerId, String difficulty) {
+        this.owner = owner;
         this.roomId = roomId;
         this.hostPlayerId = hostPlayerId;
         this.difficulty = difficulty;
     }
 
-    synchronized RoomPhase phase() {
+    RoomPhase phase() {
         return phase;
     }
 
-    synchronized String matchId() {
+    String matchId() {
         return matchId;
     }
 
     // 只检查此刻的开局资格，不预占房间；真正提交转换时必须再检查。
-    synchronized void checkStartConditions(UUID requesterId, WebSocketSession session) {
+    void checkStartConditions(UUID requesterId, WebSocketSession session) {
+        requireOwnerLock();
         requireTransition(RoomPhase.RUNNING);
         Member requester = members.get(requesterId);
         if (requester == null) {
@@ -55,9 +58,8 @@ final class GameRoom {
         }
     }
 
-    // 仅为内部状态规则，当前没有生产调用者。matchId 本身不能证明战场存在。
-    // B05/B06 须在真实初始化成功后，经连接校验和 RoomManager 锁内复核再接入。
-    synchronized void startAfterInitialization(UUID requesterId, WebSocketSession session,
+    // 只能由 Manager 的提交入口调用；初始化必须在业务锁外完成，matchId 本身不证明战场存在。
+    void startAfterInitialization(UUID requesterId, WebSocketSession session,
             String initializedMatchId) {
         checkStartConditions(requesterId, session);
         if (initializedMatchId == null || initializedMatchId.isBlank()) {
@@ -71,7 +73,8 @@ final class GameRoom {
     }
 
     // 仅供未来权威战场的结束事件调用，客户端没有此入口。
-    synchronized void finish(String expectedMatchId) {
+    void finish(String expectedMatchId) {
+        requireOwnerLock();
         requireTransition(RoomPhase.FINISHED);
         if (!matchId.equals(expectedMatchId)) {
             throw RoomManager.error("INVALID_STATE", "结束事件不属于当前对局");
@@ -79,7 +82,8 @@ final class GameRoom {
         phase = RoomPhase.FINISHED;
     }
 
-    synchronized void close() {
+    void close() {
+        requireOwnerLock();
         requireTransition(RoomPhase.CLOSED);
         phase = RoomPhase.CLOSED;
         members.clear();
@@ -88,6 +92,13 @@ final class GameRoom {
     private void requireTransition(RoomPhase next) {
         if (!phase.canTransitionTo(next)) {
             throw RoomManager.error("INVALID_STATE", "当前房间状态不允许此转换");
+        }
+    }
+
+    private void requireOwnerLock() {
+        // 只检查已持有的锁，不获取新锁；防止未来误以为锁住 GameRoom 就足够。
+        if (!Thread.holdsLock(owner)) {
+            throw new IllegalStateException("RoomManager monitor required");
         }
     }
 

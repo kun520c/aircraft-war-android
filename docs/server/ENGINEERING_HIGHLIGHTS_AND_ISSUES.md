@@ -210,7 +210,9 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **是否适合 Java 后端实习简历**：NEEDS_LEARNING；适合并发不变量和有限状态管理，勿写完整对局状态机。
 - **是否需要本人进一步学习或独立复现**：需要：列出容量≤2、玩家至多一房及索引相符三项不变量，手推两种并发交错。
 
-**2026-11-12 B04 增量（沿用 H-008）：** [RoomPhase][b04-phase] 只允许四条合法边；[GameRoom][b04-room] 用私有相位/对局标识和同步业务方法，在校验完毕后一起提交状态，避免重复开局覆盖 matchId。RoomManager 继续保护成员与双索引，关闭时先保留清理名单，转换成功后再删索引。模型锁不替代管理器锁或当前连接检查。开局/结束方法没有生产调用者，仅用独立对象或测试夹具验证规则；非空 matchId 不证明战场存在。H-008 保持 NEEDS_LEARNING，不能写作已完成真实对局。
+**2026-11-12 B04 初始增量（沿用 H-008，31993ba 历史实现）：** [RoomPhase][b04-phase] 只允许四条合法边；[GameRoom][b04-room] 用私有相位/对局标识和同步业务方法，在校验完毕后一起提交状态，避免重复开局覆盖 matchId。RoomManager 继续保护成员与双索引，关闭时先保留清理名单，转换成功后再删索引。模型锁不替代管理器锁或当前连接检查。开局/结束方法没有生产调用者，仅用独立对象或测试夹具验证规则；非空 matchId 不证明战场存在。H-008 保持 NEEDS_LEARNING，不能写作已完成真实对局。
+
+**2026-11-12 锁边界审查增量：** 用户在源码学习中主动指出不同 Monitor 的风险，详见 [P-014 同步边界记录](#p014-lock-boundary)。本次将内部提交统一交给 RoomManager，同一个临界区覆盖成员检查和生命周期写入，GameRoom 只执行规则并检查所属锁；没有增加锁系统，也没有开放真实开局。初始实现的模型锁结论限于当时的独立对象测试。
 
 ### H-009｜成员身份独立于连接的 30 秒 WAITING 恢复
 
@@ -546,6 +548,19 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 
 **2026-11-12 B04 增量（沿用 P-014）：** 大厅显式限制 WAITING，CLOSED 通知与双索引删除保持原行为。新增状态模型测试检查重复启动不覆盖标识，Manager 规则测试检查非 WAITING 的非法大厅请求不改变玩家归属。属于预防性验证，不是已发生的线上 Bug；真实初始化与成员变动竞争尚待 B05/B06。
 
+<a id="p014-lock-boundary"></a>
+#### P-014 补充｜B04 成员修改与生命周期使用不同 Monitor
+
+- **发现背景**：2026-11-12，用户阅读 B04 源码时主动发现，由源码调用链复核确认。**问题类型**仍为设计阶段发现的并发风险，不是已发生的线上 Bug。
+- **影响范围**：未来 START_GAME / 权威战场接入。初始 `startAfterInitialization()` 和 `finish()` 没有生产调用者，当前客户端无法开局；原注释要求外部持 Manager 锁，但没有入口和运行时约束保证调用方遵守。
+- **原有锁**：[初始 GameRoom][b04-room] 的同步方法锁房间实例；[初始 RoomManager.ready][b04-manager] 锁 Manager 实例。相同 synchronized 关键字不代表相同 Monitor，模型独立单赢家测试不能证明成员写入也受保护。
+- **发生条件与准确交错**：若开局已持 GameRoom 锁，随后进入的 ready 会在 phase() 处等待，不能直接套用“此时立刻取消成功”的时间线。但 ready 可先短暂取得 GameRoom 锁读出 WAITING，释放后仍持 Manager 锁；随后未来直接调用的开局线程取得 GameRoom 锁并检查 ready，成员线程在其检查后写入 false，开局线程仍可能提交 RUNNING。也可能先提交 RUNNING，先前已通过门禁的 ready 才写入。两次检查之间或最后检查之后都存在错误接线下的交错窗口。
+- **方案与取舍**：沿用 RoomManager 的同一 Monitor。新增包内同步 `commitStart()` 与 `finishMatch()`，将归属、状态、最终资格检查、phase/matchId 和快照一起处理；原 ready/leave/resume/断线/到期及双 Map 更新不改同步边界。GameRoom 去掉自身 synchronized，用 `Thread.holdsLock(owner)` 拒绝未持所属 Manager 锁的生命周期调用；不向 Handler 暴露可变对象。相比继续要求调用者同时拿两把锁，职责更清楚且少一层锁；所有房间仍共享 Manager 临界区，不能声称提升吞吐。
+- **修复后关键源码**：[RoomManager](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java) 的 commitStart/finishMatch、[GameRoom](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java) 的 requireOwnerLock。锁顺序为 connections → RoomManager；锁内不发送网络消息，也不调用未来初始化器。
+- **验证设计**：[RoomManagerConcurrencyTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomManagerConcurrencyTest.java) 通过真实 Manager 内部入口覆盖取消先完成、提交先完成、双启动及关闭竞争。CountDownLatch 暂停资格检查，断言持 Manager Monitor，并用 ThreadMXBean 观察取消线程阻塞的锁确为该 Manager；随后验证错误码、phase/matchId 与两个索引。模型误用测试另验证无锁、GameRoom 锁和其他 Manager 锁都不能提交。
+- **处理状态**：本次锁边界已修复并验证，待 Draft 审核/合并；不表示真实战场已接入。服务端完整构建 23 suites / 299 tests、Core 38 suites / 403 tests，失败/错误/跳过均为 0。新增 Manager 入口竞争测试 7 项；原模型双启动用例迁移到 Manager 入口，模型套件保留规则断言并新增错误锁拒绝用例，仍为 15 项。旧版本交错依据源码审查，未运行旧版本并发复现。
+- **未完成边界**：这些是内部状态提交测试，没有真实初始化或对局。未来先在锁外初始化，再依连接锁→Manager 锁复核当前连接、成员/难度与候选战场一致性，提交失败在锁外释放候选资源。此轮不实现初始化、初始化去重、候选版本/成员绑定、回收或 GAME_STARTED。
+
 ### P-015｜离开、断线、恢复与房主生命周期不能混为一谈
 
 **问题 ID：P-015**
@@ -778,6 +793,8 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **适用边界／何时重评**：只适合当前WAITING单实例；未测房间总量/连接总量，不把synchronized说成高并发架构。
 - **证据**：[RoomManager][rooms]、[B03-A指南第4节][room-guide]、H-008、P-014。
 
+**2026-11-12 B04 锁边界补充：** 状态提交与成员变更统一使用 RoomManager Monitor，去除 GameRoom 冗余同步；生命周期方法检查所属锁，不获取新锁。保留短临界区，耗时初始化、资源回收和网络发送在锁外，详见 P-014。
+
 ### D-007｜选择 Spring 原生 WebSocket 而非 STOMP
 
 - **阶段与状态**：B02.2-A已实现，B03-A复用。
@@ -920,6 +937,13 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **实际验证**：在 game-server 与 game-core 分别执行 `./gradlew clean test build --no-daemon --console=plain`。服务端 22 suites / 292 tests，Core 38 suites / 403 tests，失败、错误和跳过均 0。新增 15 项 GameRoomLifecycleTest 与 5 项 RoomManagerPhaseTest，包含同对象两线程启动仅一次转换成功；原 272 项认证/大厅/连接/广播测试全部通过。
 - **验证层次**：规则测试未经过真实战场初始化。START_GAME 仍未实现，网络只可进入 WAITING 和关闭通知；没有新的 GAME_STARTED 或结算。源码、分支/提交/PR、环境、学习和残余边界统一见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)和[B04 指南](B04_ROOM_STATE_MACHINE_GUIDE.md)。
 - **待办**：真实初始化和原子提交、运行中最小清理、B09 战场恢复及 FINISHED 结果保留策略未完成。H-010 既有模拟并发/队列用例已重跑，但精确交接窗口和真实慢连接压测仍未完成。未验证 Android/双真机、WSS 或个人独立修改能力。
+
+### 2026-11-12｜B04 统一 Monitor 修复
+
+- **发现与分类**：用户学习源码主动发现潜在同步边界问题；沿用 P-014 的设计风险分类，扩展 H-008、D-006。没有新增线上 Bug 条目，没有重建档案或重排 ID。
+- **修复**：Manager 内部 commitStart/finishMatch 与成员修改共用 Manager Monitor；模型去除自己的同步锁，并检查所属锁。生产可变房间不暴露，连接锁方向与锁外发送不变。
+- **实际执行**：分别在 game-server 与 game-core 执行 `./gradlew clean test build --no-daemon --console=plain`，两者 BUILD SUCCESSFUL。服务端 23 suites / 299 tests、Core 38 suites / 403 tests，失败/错误/跳过均为 0。数量由 XML suite 与 testcase 核对。23 suites 中包含 RoomManagerConcurrencyTest 7 项、GameRoomLifecycleTest 15 项、RoomManagerPhaseTest 5 项及原认证/连接/大厅测试。
+- **范围**：测试只验证内部状态提交同步、误用保护和原功能回归；不验证真实初始化、多人世界、GAME_STARTED、SNAPSHOT、结算或资源回收。整体排期不调整，提交/PR 状态见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b04-lock-boundary)。
 
 ### 维护约定
 
