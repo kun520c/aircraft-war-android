@@ -31,6 +31,7 @@ Windows 使用各模块的 `gradlew.bat`。请从整个仓库的 Clone 打开模
 
 - [Java 后端工程亮点、技术难题与设计决策档案](docs/server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)
 - [Java 后端开发进度、阶段安排与待办跟踪](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)
+- [B04 房间状态机生产源码学习指南](docs/server/B04_ROOM_STATE_MACHINE_GUIDE.md)
 - [课程任务书需求与验收范围](docs/REQUIREMENTS.md)
 - [架构与构建](docs/ARCHITECTURE.md)
 - [任务分工与验收](docs/WORK_SPLIT.md)

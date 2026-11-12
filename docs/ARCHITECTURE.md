@@ -27,6 +27,8 @@ HTTP 认证与持久化由 A2/A3 实现；其后的 B02.2-A 已接安全 WebSock
 
 **当前大厅实现：** RoomManager 单例的 synchronized 方法保护房间/玩家双索引；Handler 的连接注册表锁把当前连接校验、房间变更与排队串行化。房间快照/收件人在房间锁内取得，方法返回后仍在注册表锁内入队，网络 send/close 在两把业务锁外。每连接 ArrayBlockingQueue 上限 256，CAS 保证一个发送者，finally 释放后再检查队列。没有独立后台消费者，发送调用线程仍可能被网络阻塞；pendingSends 通知与服务器总连接数没有同样的全局上限。见[工程档案 H-010](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-2)。
 
+**B04 生命周期：** RoomPhase 和 GameRoom 明确四态方向、开局条件和同对局结束，当前 Manager 只接入 WAITING 关闭。GameRoom 的同步方法保护状态规则，成员和索引仍须经 Manager 锁访问，锁方向为 connections → RoomManager → GameRoom，没有反向回调。Handler 仍无 START_GAME，内部 start/finish 没有生产调用者；真实初始化、运行中退出/断线/异常清理须在 B05/B06 接线时补齐。
+
 **以下是 B05/B06/B09/B10 的后续设计，并非当前已实现能力：**
 
 WebSocket 线程解析消息、验证连接身份和房间成员资格，把校验过的有界指令入队。由每个房间的逻辑执行者统一处理房间状态、玩家输入、生成、移动、碰撞和结算。多个房间可共用调度线程池，同一房间的步进须串行。准备、退出、断线和重连等状态变更也交由该执行者处理。
