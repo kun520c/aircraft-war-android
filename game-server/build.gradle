@@ -20,6 +20,7 @@ dependencies {
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'edu.hitsz.aircraftwar:game-core:0.1.0-SNAPSHOT'
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-websocket'
     implementation 'org.springframework.boot:spring-boot-starter-security'
     // Boot BOM 不管理 Bouncy Castle；显式固定官方稳定版本。
     implementation 'org.bouncycastle:bcprov-jdk18on:1.86'

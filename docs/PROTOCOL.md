@@ -1,6 +1,6 @@
 # 联机与排行榜协议草案
 
-协议版本为 `1`，尚待双方评审。按会话与房间、战场与恢复、成绩三批确认后再实现对应部分。本分支 A2/A3 已实现下述正式账号 HTTP 与健康检查；WebSocket/房间/战绩仍未实现。
+协议版本为 `1`，尚待双方评审。按会话与房间、战场与恢复、成绩三批确认后再实现对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。房间、战场、恢复和战绩仍未实现。
 
 ## 正式账号 HTTP（A2/A3 已实现，Draft 待跨端审核）
 
@@ -35,6 +35,42 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 ```
 
 完整成功/错误响应样例见设计文件，安全的本机 HTTP 操作示例见开发指南。
+
+## B02.2-A 已实现的通信范围（Draft 待跨端审核）
+
+- 入口为 `GET /ws/v1/battle` 的原生 WebSocket Upgrade；只从一个 `Authorization: Bearer <accessToken>` 请求头认证。复用 HTTP 安全链与数据库 Access 校验，无/无效/过期/撤销凭据返回 HTTP 401、`UNAUTHENTICATED` 和 `WWW-Authenticate: Bearer`，不会升级连接。数据库不可用沿用 HTTP 503。
+- 不接受 Query、Cookie、Basic 或 Refresh Token 作为认证来源。客户端不得把 Token 放入 URL；Query 中的 playerId 也不影响身份。握手路径要求 authenticated，保留默认同源检查，未开放跨域浏览器客户端。
+- Spring 默认握手把 HTTP `Authentication` 作为 WebSocket principal；Handler 从其内部 `AuthenticatedPlayer` 取得真实 playerId。每个玩家只登记当前连接，新连接替换后关闭旧连接（1008）。旧关闭/错误回调只能条件删除自己的映射，不影响新连接。
+- 本阶段只校验握手时的身份；已经建立的连接不逐消息查库。后续 Token 到期、刷新、退出、禁用或重新密码登录，不主动推送撤销到已有连接；失效凭据不能再握手。主动撤销在线连接、心跳超时、房间恢复另行实现。仅通信基础阶段不可据此宣称房间权限生命周期已经完成。
+- 当前唯一成功业务消息是房间外 `PING`，payload 必须为 `{}`，roomId/playerId/tick 必须为 null；PONG 的这三个字段也为 null。PONG 只带 requestSeq/serverTimeMs。其他业务消息（包括 CREATE_ROOM、RESUME）返回 INVALID_INPUT，不创建业务状态。
+
+### B02.2-A 输入、序号与错误细则
+
+这些细则补齐原草案未规定的边界，不修改现有 v1 信封及错误码，随本 Draft PR 审核。
+
+- 每条完整文本消息上限 **4096 UTF-8 字节**，包含空白与转义；分片合并后同样受限。同时设置容器会话的文本缓冲上限；超限关闭 1009，不保证 ERROR 回包。二进制应用消息不支持，关闭 1003。PING/PONG 是 JSON 消息类型，不是 WebSocket 控制帧。
+- JSON 必须恰有信封的七个字段；拒绝缺失/额外/重复字段、多个根值、类型强转及深度超过 4 的输入。畸形 JSON、未知/未实现消息、非法字段或序号返回 ERROR/INVALID_INPUT，连接可继续使用；不回显原始报文。
+- 上行 seq 必须为 1 至 9007199254740991 的整数。首个合法信封从 1 开始，之后严格增大，允许跳号；重复或倒退返回 STALE_SEQ。结构或首序号无效不占用序号；通过信封与序号校验后即占用序号，即使业务类型/内容未支持。下行 PONG/ERROR 共用另一组从 1 开始的序号，新连接双方都重新计数。
+- ERROR.payload.requestSeq 在可可靠提取合法整数时回传，否则为 null；畸形 JSON 不尝试猜测序号。整数 version 不等于 1 时返回 UNSUPPORTED_VERSION，再关闭 1008；非整数 version 作为 INVALID_INPUT。信封结构校验先于版本检查，版本检查先于连接序号顺序检查。
+- 发生传输或发送错误时先条件清理映射，再尝试关闭（1011）；不依赖错误连接一定触发关闭回调。下行序号达到安全整数上限后关闭 1008，避免溢出。
+
+可直接用于当前阶段的第一条消息与对应示例响应（时间仅为示例）：
+
+```json
+{"version":1,"type":"PING","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{}}
+```
+
+```json
+{"version":1,"type":"PONG","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"requestSeq":1,"serverTimeMs":1794441600000}}
+```
+
+重复发送 seq=1 的示例响应：
+
+```json
+{"version":1,"type":"ERROR","roomId":null,"playerId":null,"seq":2,"tick":null,"payload":{"code":"STALE_SEQ","message":"消息序号已处理或过期","requestSeq":1}}
+```
+
+源码阅读及真实双客户端联调入口见 [B02.2-A 学习指南](server/B02_2_A_WEBSOCKET_GUIDE.md)。下文房间及战场相关条目仍是未来提案。
 
 ## 连接与房间
 
@@ -195,6 +231,8 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 ```
 
 ## 版本记录
+
+- `v1 / B02.2-A`（2026-11-12，Draft）：实现原生 WebSocket 安全握手、单玩家连接登记/替换及 PING/PONG；补充 4096 字节上限、序号与错误细则、关闭码和可执行联调样例。未实现房间、在线认证撤销推送或战场恢复，不宣称完成整个 B02.2。
 
 - `v1 / B02-A2-A3`（2026-11-11，Draft）：正式账号替代未冻结的访客提案，五个 HTTP 入口及安全/轮换语义已实现。协议仍须 Android 审核；没有发布或实现后续 WebSocket/房间能力。
 

@@ -73,6 +73,7 @@ public class SecurityConfiguration {
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                 .requestMatchers("/api/v1/sessions").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
+                .requestMatchers(HttpMethod.GET, "/ws/v1/battle").authenticated()
                 .anyRequest().denyAll());
         http.addFilterBefore(new OpaqueTokenAuthenticationFilter(transactions, errors), AnonymousAuthenticationFilter.class);
         return http.build();
