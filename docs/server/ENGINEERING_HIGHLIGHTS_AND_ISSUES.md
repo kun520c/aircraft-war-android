@@ -43,6 +43,8 @@
 
 B04 增量建立了四态枚举、开局条件和同对局结束规则，生产仅接入 WAITING 关闭及大厅状态门禁。状态机规则已准备，真实 RUNNING/FINISHED 业务接入尚未完成。验证与提交见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，生产源码解释见[B04 指南](B04_ROOM_STATE_MACHINE_GUIDE.md)。
 
+B05 调度与输入基础已实现，真实战场接入待 B06。生产源码提供房间内有界输入、单次固定步消费和停止清理，验证通过内部 RUNNING 夹具。网络游戏操作、真实开局、战场快照与生产调度仍待接线。见 [B05 源码指南](B05_ROOM_LOOP_GUIDE.md)和[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
+
 ### 1.4 证据等级与初次归档的验证口径
 
 - **源码已核对**：引用使用完整 Commit SHA 固定的 GitHub 文件链接；类、方法及测试名对应真实文件。固定源码链接默认取 `88267e4`，历史访客和原设计单独固定到各自 SHA。PR 链接提供讨论与当次记录，不能代替源码。
@@ -274,6 +276,24 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **尚未验证的边界**：2/8/5秒和10000个key都是配置边界，不是承载用户数或已证明的生产容量；未压测。
 - **是否适合 Java 后端实习简历**：NEEDS_LEARNING；可作安全资源控制补充，避免堆砌限流概念。
 - **是否需要本人进一步学习或独立复现**：需要：独立解释两个Semaphore为何不同、异常/中断如何释放，并测部署机成本。
+
+### H-012｜房间有界输入队列与固定步消费
+
+- **业务背景与挑战**：网络操作的到达时点不固定，两个玩家可同时输入。必须限制待处理操作和每步检查量，并让同一房间的 FIFO 顺序和逻辑步号保持一致。
+- **方案与理由**：每个运行对局独立持有容量 128 的 `ArrayBlockingQueue`。用 `offer()` 拒绝最新的超额请求，保留原有 MOVE/DASH 次序。每个玩家的当前连接每固定 1 秒窗口最多 100 次有效序号尝试。用 `AtomicBoolean` 控制同房执行权，内部 `tickOnce()` 每次到期只推进一个 40 ms 逻辑步，最多出队检查 32 项。每房间独立的队列、执行权和步号隔离运行数据。
+- **实际源码**：[RoomGameLoop.submit/tickOnce][b05-loop]、[RoomManager.openLoop][b05-manager]。B03 的 `outbox` 是服务器 → Android 的每连接待发消息，B05 队列是 Android → 服务器的每房间待处理操作，当前由内部入口提交。见 H-010。
+- **PR、提交与验证**　专项验证覆盖 FIFO、重复提交与消费、容量和限频、时钟边界、同房重入和两房间隔离。见 [Draft PR #18][pr18]、[f20d24f][c-f20d24f]和 [RoomGameLoopTest][b05-tests]。
+- **当前局限**：到期调用晚到时只补当前一步，逻辑时间会落后于墙钟。队满保留旧请求意味着最新 MOVE 或 DASH 都可能被拒绝，单个玩家的突发流量仍可占据多数队列位置。状态只存在单实例内存，尚未验证真实战斗步耗时、持续高负载、快照和设备联调。见 V-017。
+- **简历与学习**：`NEEDS_LEARNING`。可作“房间级有界队列与固定步输入处理基础”的候选，需本人独立解释容量、每步预算、限频和步进门控各自控制什么，并复现 FIFO 与同房重入。
+
+### H-013｜消费时复核输入身份与停止清理
+
+- **业务背景与挑战**：操作排队期间可能发生连接替换、断线、过期或对局结束。旧输入可能仍含正确的玩家 ID，其会话和对局资格却已经失效。
+- **方案与理由**：使用 `PlayerInput` 保存可信玩家、提交会话、房间、对局、原始 `seq` 与业务参数。提交与消费均按 `ConnectionRegistry → RoomManager` 顺序复核当前连接、成员与 RUNNING 对局，等待满 1 秒的输入丢弃。沿用连接原始序号，房间只记录对应玩家、当前会话的提交水位以拒绝内部重放。结束时停用循环并清空队列和准入状态，关闭后移除房间与玩家索引。
+- **实际源码**：[PlayerInput][b05-input]、[RoomGameLoop.submit/tickOnce/stop][b05-loop]、[RoomManager.acceptsInput/finishMatch/closeFinishedRoom][b05-manager]。消费复核和有限批次提交共享临界区，B04 的 RoomManager Monitor 仍保护生命周期与成员。
+- **PR、提交与验证**　内部验证覆盖非法参数、旧连接、断线、错误对局、TTL、结束和关闭后的拒绝，以及未提交逻辑步遇到停止时的行为。见 [Draft PR #18][pr18]、[f20d24f][c-f20d24f]、[PlayerInputTest][b05-input-tests]和 [RoomGameLoopTest][b05-tests]。
+- **当前局限**：B05 的输入提交点只决定哪些输入进入当前内部逻辑步，B06 要将实际世界推进放在同房执行权内和共享锁外。运行中断线保留、重连、退出与结算尚待接线。
+- **简历与学习**：`NEEDS_LEARNING`。可作“异步输入消费的身份复核和资源边界”的候选。本人仍需解释稳定玩家 ID 与连接身份的区别，演示入队后换连接，以及说明连接变更和逻辑步提交的先后顺序。
 
 <a id="chapter-3"></a>
 ## 第三章：开发难题与问题解决日志
@@ -559,6 +579,7 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **修复后关键源码**：[RoomManager][lockfix-manager] 的 commitStart/finishMatch、[GameRoom][lockfix-room] 的 requireOwnerLock。锁顺序为 connections → RoomManager；锁内不发送网络消息，也不调用未来初始化器。
 - **验证设计**：[RoomManagerConcurrencyTest][lockfix-tests] 通过真实 Manager 内部入口覆盖取消先完成、提交先完成、双启动及关闭竞争。CountDownLatch 暂停资格检查，断言持 Manager Monitor，并用 ThreadMXBean 观察取消线程阻塞的锁确为该 Manager；随后验证错误码、phase/matchId 与两个索引。模型误用测试另验证无锁、GameRoom 锁和其他 Manager 锁都不能提交。
 - **处理状态**：本次锁边界已在 [5d56c79](https://github.com/kun520c/aircraft-war-android/commit/5d56c792cc7902290c3b2acd88a089ec39016450) 修复并验证，[Draft #17](https://github.com/kun520c/aircraft-war-android/pull/17) 待审核/合并；不表示真实战场已接入。服务端完整构建 23 suites / 299 tests、Core 38 suites / 403 tests，失败/错误/跳过均为 0。新增 Manager 入口竞争测试 7 项；原模型双启动用例迁移到 Manager 入口，模型套件保留规则断言并新增错误锁拒绝用例，仍为 15 项。旧版本交错依据源码审查，未运行旧版本并发复现。
+- **B05 开工复核**：2026-11-12 在线核对 Draft #17 仍开放、未合并，base 为 `feature/server-room-state-machine`，head 为 `fix/server-room-phase-lock-boundary` 的 `c449819e000cb6e95d41c603a6fa46c6edc27e2b`，与本地开发基线一致。源码与既有用例确认取消准备和提交竞争同一把 Manager 锁。增加重复检查只能缩小旧代码的竞态窗口，最后一次检查与提交仍须在共享临界区内完成。保留 P-014 的设计风险分类和上述历史验证口径。
 - **未完成边界**：这些是内部状态提交测试，没有真实初始化或对局。未来先在锁外初始化，再依连接锁→Manager 锁复核当前连接、成员/难度与候选战场一致性，提交失败在锁外释放候选资源。此轮不实现初始化、初始化去重、候选版本/成员绑定、回收或 GAME_STARTED。
 
 ### P-015｜离开、断线、恢复与房主生命周期不能混为一谈
@@ -734,6 +755,13 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **后续是否还有改进空间**：HUD视图不是存档或网络恢复格式；Android消费和渲染仍需联调。条目按一次架构补齐主题归并，未来可补原条目子项。
 - **面试时如何解释这个问题**：指出“有参数模板”与“完整游戏流程模板”的差别，解释窄执行桥为何能保留状态所有权。
 
+### P-024｜输入入队后可能丧失对局或连接资格
+
+- **阶段与分类**：2026-11-12，B05，设计风险。
+- **触发与影响**：旧会话提交合法操作后，在消费前被替换或移除，或房间结束。若只检查入队时的归属，旧移动或冲刺仍可能被纳入新连接所见的状态。
+- **处理**：以原始会话对象与对局标识绑定输入，取出后在短 `ConnectionRegistry → RoomManager` 临界区复核再提交本步。以服务端单调时间丢弃过期项，结束时清空积压。已提交的内部步与后续连接变化有先后顺序，禁止用已返回的 `TickResult` 延后执行旧指令。
+- **证据与状态**：预防逻辑在内部 RUNNING 夹具验证，生产世界及 RUNNING 恢复仍待接线。见 [RoomGameLoop][b05-loop]、[RoomGameLoopTest][b05-tests]和[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
+
 <a id="chapter-4"></a>
 ## 第四章：重要架构决策
 
@@ -834,6 +862,12 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **适用边界／何时重评**：每次重构须区分规则修复与行为保持；复盘理由不冒充本人独立提出，学习完成前维持NEEDS_LEARNING。
 - **证据**：[M09][m09]、[M12 C节][m12]、[54464b0][c-54464b0]及[A2/A3源码导航][auth-guide]。
 
+### D-011｜每房间有界 FIFO，按时间门控单步消费
+
+- **阶段与选择**：B05 内部实现。沿用单机规则的 40 ms 逻辑单位，按队列顺序处理每步最多 32 项，晚到只推进一步。房间停用后拒绝新输入并清理内存；生产调度随 B06 的真实世界接入。
+- **理由与代价**：固定步将逻辑推进和消息到达解耦，容量与检查预算让积压有上限。拒绝最新输入便于解释 FIFO 和离散动作语义，但移动洪峰下延迟会增长，最新意图可能被拒绝。固定窗口不平滑突发流量，当前没有按玩家划分队列槽位，也没有跨进程共享。
+- **重评条件与证据**：B06/B11 按实际步耗时、输入与广播节奏和持续压力决定是否调参，评审 MOVE 合并或配额隔离。见 [RoomGameLoop][b05-loop]、[B05 学习指南](B05_ROOM_LOOP_GUIDE.md)、H-012、V-017。
+
 <a id="chapter-5"></a>
 ## 第五章：简历素材草稿
 
@@ -888,7 +922,7 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 
 - [ ] **V-001 心跳超时**：目前heartbeatTimeoutMs=null。补真实静默断网、客户端休眠、超时窗口与重连提示测试；定时清理离线房间不等于心跳检测（P-019）。
 - [ ] **V-002 在线连接撤销通知**：区分Access自然到期与退出/重放/禁用/新登录等主动变化；验证已有连接身份与authVersion、代际检查、退出后不再处理业务。
-- [ ] **V-003 双人权威战场与Boss战**：先实现双玩家状态/输入/归属、房间循环、伤害和击毁单次结算；同步评审友伤、得分、胜利条件，不能从单机Boss已有推导完成。
+- [ ] **V-003 双人权威战场与 Boss 战**：B06 在同一权威世界维护两位玩家并推进移动，接入实际开局、游戏输入、生产调度、快照和最小结束清理。B07 再接共享敌机、伤害归属与击毁单次结算，同步评审友伤、得分及胜利条件。单机 Core 仍只管理一架英雄飞机。
 - [ ] **V-004 RUNNING恢复**：实现战斗断线时输入/射击处理、全量SNAPSHOT与结束结果恢复；当前RESUME仅WAITING成员，无matchId/战场快照恢复。
 - [ ] **V-005 成绩与排行榜**：建表、事务写入、幂等键冲突、SOLO/COOP来源与排名资格、个人历史/离线补传全部单独验收；稳定账号只是前置。
 - [ ] **V-006 账号维护功能**：过期会话/refresh历史清理、密码修改/找回等尚无完整实现；清理须兼顾在线生命周期。
@@ -901,13 +935,14 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - [ ] **V-010 精确并发场景**：同playerId并发join两个不同房间、并发新登录与旧logout要补专项。当前已有同玩家并发create、延迟旧logout、新登录/旧refresh。H-010 还缺发送权释放前后精确控制入队、通知出队和 CAS 失败的专项测试。
 - [ ] **V-011 Core平台与容量**：API26真机、D8/R8、JVM/ART轨迹、极端位移/tick/event容量和实机平衡；Java11运行时本身亦未实跑。参照P-020。
 - [ ] **V-012 数据库故障边界**：同库重建Spring上下文已测，不是数据库进程重启/崩溃恢复；提交确认不明、网络分区及生产权限还需针对性验证。
+- [ ] **V-017 战斗调度与输入容量**：B06 接通真实战场后记录逻辑步耗时与调度抖动，用持续输入和两个同时运行的房间验证过载行为。与客户端评审上行发送频率、超额提示、坐标范围和快照广播节奏，再验证设备联调及高负载下的公平性。房间运行状态保存在单实例内存，不能跨进程共享或恢复。
 
 ### 6.3 证据与学习待补
 
 - [ ] **V-013 历史服务端红灯制品**：P-007（SQL正则）、P-008（chunk阻塞）、P-009（访客Instant）和P-018（构建/故障测试）有明确历史报告及最终代码，但修复前独立日志/版本未全部找到。若补到，更新原ID；找不到则保持“报告记载”，不编造独立fix SHA。
 - [ ] **V-014 原始证据可长期访问**：Core归档在仓库外，build目录会覆盖；未来按授权保存去敏、可关联提交的测试制品并记录hash/执行命令。此轮不复制大量XML/日志、不上传凭据。
 - [ ] **V-015 规则与旧文档状态**：普通英雄固定20与Lab1部分表述仍需课程人工确认；M10火力先到期、M11正式射击公式已批准，不能沿用Astra早期未批准结论。Astra的完整模板/HUD缺口已由M09的55c43f3/4e20381处理，不再列为未完成。README/ARCHITECTURE/WORK_SPLIT 的过时阶段文字已在本日路线图建设时同步；课程规则确认仍待完成。
-- [ ] **V-016 本人掌握程度**：对H-004/H-005/H-007/H-008/H-011完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录；未核实前不把NEEDS_LEARNING改READY。READY也不是独立贡献证明。
+- [ ] **V-016 本人掌握程度**：对 H-004/H-005/H-007/H-008/H-011/H-012/H-013 完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录。未核实前保留 NEEDS_LEARNING。READY 也不是独立贡献证明。
 
 <a id="chapter-7"></a>
 ## 第七章：长期更新日志
@@ -944,6 +979,13 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 - **修复**：Manager 内部 commitStart/finishMatch 与成员修改共用 Manager Monitor；模型去除自己的同步锁，并检查所属锁。生产可变房间不暴露，连接锁方向与锁外发送不变。
 - **实际执行**：分别在 game-server 与 game-core 执行 `./gradlew clean test build --no-daemon --console=plain`，两者 BUILD SUCCESSFUL。服务端 23 suites / 299 tests、Core 38 suites / 403 tests，失败/错误/跳过均为 0。数量由 XML suite 与 testcase 核对。23 suites 中包含 RoomManagerConcurrencyTest 7 项、GameRoomLifecycleTest 15 项、RoomManagerPhaseTest 5 项及原认证/连接/大厅测试。
 - **范围**：测试只验证内部状态提交同步、误用保护和原功能回归；不验证真实初始化、多人世界、GAME_STARTED、SNAPSHOT、结算或资源回收。整体排期不调整，提交/PR 状态见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b04-lock-boundary)。
+
+### 2026-11-12｜B05 内部输入与步进基础
+
+- **新增与更新**　新增 H-012、H-013、P-024、D-011、V-017，延伸 V-016 的学习范围。沿用 P-014 复核 B04 锁修复，保留其设计风险分类。
+- **验证证据**　服务端 25 套件 / 327 项和 Core 38 套件 / 403 项通过，失败、错误和跳过均为 0。新增 `PlayerInputTest`、`RoomGameLoopTest` 各 14 项。命令、环境、XML 位置、分支与提交见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
+- **Git 证据**　生产与测试固定在 [f20d24f][c-f20d24f]，已推送至 [Draft PR #18][pr18]，待审核，未合并。待验证事项按 H-012、H-013 和 V-017 继续维护。
+- **状态与边界**　可执行的内部输入队列、固定步消费和停止清理已通过验证，两条亮点保留 NEEDS_LEARNING。真实开局、共享世界、生产调度、快照、运行中恢复、容量实测与双设备联调仍待对应阶段。
 
 ### 维护约定
 
@@ -1073,3 +1115,11 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 [lockfix-manager]: https://github.com/kun520c/aircraft-war-android/blob/5d56c792cc7902290c3b2acd88a089ec39016450/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java
 [lockfix-room]: https://github.com/kun520c/aircraft-war-android/blob/5d56c792cc7902290c3b2acd88a089ec39016450/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java
 [lockfix-tests]: https://github.com/kun520c/aircraft-war-android/blob/5d56c792cc7902290c3b2acd88a089ec39016450/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomManagerConcurrencyTest.java
+
+[b05-input]: https://github.com/kun520c/aircraft-war-android/blob/f20d24fe959d11066127c07c5af8441a6bb55558/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerInput.java
+[b05-loop]: https://github.com/kun520c/aircraft-war-android/blob/f20d24fe959d11066127c07c5af8441a6bb55558/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoop.java
+[b05-manager]: https://github.com/kun520c/aircraft-war-android/blob/f20d24fe959d11066127c07c5af8441a6bb55558/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java
+[b05-input-tests]: https://github.com/kun520c/aircraft-war-android/blob/f20d24fe959d11066127c07c5af8441a6bb55558/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/PlayerInputTest.java
+[b05-tests]: https://github.com/kun520c/aircraft-war-android/blob/f20d24fe959d11066127c07c5af8441a6bb55558/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoopTest.java
+[c-f20d24f]: https://github.com/kun520c/aircraft-war-android/commit/f20d24fe959d11066127c07c5af8441a6bb55558
+[pr18]: https://github.com/kun520c/aircraft-war-android/pull/18
