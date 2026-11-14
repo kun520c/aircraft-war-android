@@ -2,7 +2,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-主线已合入单机 game-core 迁移；当前后端开发链已实现账号认证、原生 WebSocket、双人 WAITING 大厅和 B04 状态规则，PR #12–#16 仍为 Draft。双人权威战场、共享 Boss 战和在线排行榜尚未实现。持续更新的证据、学习/联调状态与预计安排见[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
+主线已合入单机 game-core 迁移；当前后端开发链已实现账号认证、原生 WebSocket、双人 WAITING 大厅和 B04 状态规则；各阶段 PR 状态见后端进度。本开发分支另完成 B05/B05.1 输入基础及 B06-A 双玩家领域世界和不可变快照；尚未接通可玩的联机战场、共享 Boss 战或在线排行榜。持续更新的证据、学习/联调状态与预计安排见[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
 
 ## 工程目录
 
@@ -31,6 +31,8 @@ Windows 使用各模块的 `gradlew.bat`。请从整个仓库的 Clone 打开模
 
 - [Java 后端工程亮点、技术难题与设计决策档案](docs/server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)
 - [Java 后端开发进度、阶段安排与待办跟踪](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)
+- [B05/B05.1 房间输入生产源码指南](docs/server/B05_ROOM_LOOP_GUIDE.md)
+- [B06-A 双玩家共享世界生产源码指南](docs/server/B06_A_SHARED_WORLD_GUIDE.md)
 - [B04 房间状态机生产源码学习指南](docs/server/B04_ROOM_STATE_MACHINE_GUIDE.md)
 - [课程任务书需求与验收范围](docs/REQUIREMENTS.md)
 - [架构与构建](docs/ARCHITECTURE.md)
