@@ -15,6 +15,7 @@ final class GameRoom {
     final LinkedHashMap<UUID, Member> members = new LinkedHashMap<>();
     private RoomPhase phase = RoomPhase.WAITING;
     private String matchId;
+    RoomGameLoop loop;
 
     GameRoom(RoomManager owner, String roomId, UUID hostPlayerId, String difficulty) {
         this.owner = owner;

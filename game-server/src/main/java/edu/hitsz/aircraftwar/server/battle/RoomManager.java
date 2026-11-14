@@ -8,7 +8,9 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -79,7 +81,51 @@ public class RoomManager {
     synchronized Update finishMatch(String roomId, String expectedMatchId) {
         GameRoom room = requireRoom(roomId);
         room.finish(expectedMatchId);
+        if (room.loop != null) {
+            room.loop.stop();
+        }
         return snapshot(room, recipients(room));
+    }
+
+    // 只有内部已提交 RUNNING 的房间可登记输入消费器；不会创建世界或更改 phase。
+    synchronized RoomGameLoop openLoop(String roomId, String expectedMatchId, ConnectionRegistry connections) {
+        return openLoop(roomId, expectedMatchId, connections, System::nanoTime);
+    }
+
+    synchronized RoomGameLoop openLoop(String roomId, String expectedMatchId, ConnectionRegistry connections,
+            LongSupplier nanoTime) {
+        GameRoom room = requireRoom(roomId);
+        if (room.phase() != RoomPhase.RUNNING || !room.matchId().equals(expectedMatchId) || room.loop != null) {
+            throw error("INVALID_STATE", "只能为当前运行对局登记一次输入循环");
+        }
+        room.loop = new RoomGameLoop(this, Objects.requireNonNull(connections), roomId,
+                expectedMatchId, Objects.requireNonNull(nanoTime));
+        return room.loop;
+    }
+
+    synchronized boolean isCurrentLoop(RoomGameLoop loop) {
+        GameRoom room = rooms.get(loop.roomId);
+        return room != null && room.phase() == RoomPhase.RUNNING && room.loop == loop
+                && loop.matchId.equals(room.matchId());
+    }
+
+    synchronized boolean acceptsInput(PlayerInput input) {
+        GameRoom room = rooms.get(input.roomId());
+        if (room == null || room.phase() != RoomPhase.RUNNING || !input.matchId().equals(room.matchId())
+                || !input.roomId().equals(playerRooms.get(input.playerId()))) {
+            return false;
+        }
+        GameRoom.Member member = room.members.get(input.playerId());
+        return member != null && member.session == input.session() && input.session().isOpen();
+    }
+
+    // B06 决定何时结束/保留后调用；这里只提供结束后的内部清理，不对客户端开放。
+    synchronized Update closeFinishedRoom(String roomId, String expectedMatchId) {
+        GameRoom room = requireRoom(roomId);
+        if (room.phase() != RoomPhase.FINISHED || !room.matchId().equals(expectedMatchId)) {
+            throw error("INVALID_STATE", "只能清理当前已结束对局");
+        }
+        return closeRoom(room, recipients(room));
     }
 
     public synchronized Update resume(UUID playerId, WebSocketSession session, String roomId) {
@@ -142,17 +188,24 @@ public class RoomManager {
         // 离开者也收到确认；房主离开时先保存收件人，再清空全部索引。
         List<WebSocketSession> recipients = recipients(room);
         if (room.hostPlayerId.equals(playerId)) {
-            List<UUID> memberIds = new ArrayList<>(room.members.keySet());
-            room.close();
-            for (UUID memberId : memberIds) {
-                playerRooms.remove(memberId);
-            }
-            rooms.remove(room.roomId);
-            return snapshot(room, recipients);
+            return closeRoom(room, recipients);
         }
         room.members.remove(playerId);
         playerRooms.remove(playerId);
         room.members.get(room.hostPlayerId).ready = false;
+        return snapshot(room, recipients);
+    }
+
+    private Update closeRoom(GameRoom room, List<WebSocketSession> recipients) {
+        List<UUID> memberIds = new ArrayList<>(room.members.keySet());
+        room.close();
+        if (room.loop != null) {
+            room.loop.stop();
+        }
+        for (UUID memberId : memberIds) {
+            playerRooms.remove(memberId);
+        }
+        rooms.remove(room.roomId);
         return snapshot(room, recipients);
     }
 
