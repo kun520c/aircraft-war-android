@@ -9,6 +9,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
+import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.AuthFailure;
+import org.springframework.dao.DataAccessException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -37,13 +40,16 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
     private final ObjectReader reader;
     private final Clock clock;
     private final RoomManager rooms;
+    private final AuthTransactions authorization;
     private final ConcurrentLinkedQueue<WebSocketSession> pendingSends = new ConcurrentLinkedQueue<>();
 
-    public BattleWebSocketHandler(ConnectionRegistry connections, ObjectMapper json, Clock clock, RoomManager rooms) {
+    public BattleWebSocketHandler(ConnectionRegistry connections, ObjectMapper json, Clock clock, RoomManager rooms,
+            AuthTransactions authorization) {
         this.connections = connections;
         this.json = json;
         this.clock = clock;
         this.rooms = rooms;
+        this.authorization = authorization;
         // 只收紧 WS 解析器，不改变已有 HTTP 认证的 ObjectMapper。
         ObjectMapper strictJson = json.copy();
         strictJson.getFactory().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION.mappedFeature());
@@ -64,16 +70,28 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
 
         session.setTextMessageSizeLimit(MAX_TEXT_BYTES);
         session.getAttributes().put(STATE_KEY, new ConnectionState(player));
-        WebSocketSession previous;
-        synchronized (connections) {
-            expireRooms();
-            previous = connections.replace(player.playerId(), session);
-            if (previous != null && previous != session) {
-                broadcast(rooms.disconnected(player.playerId(), previous));
-            }
+        WebSocketSession[] previous = new WebSocketSession[1];
+        try {
+            // A handshake may have authenticated before logout/refresh/new login. Recheck before replacement.
+            authorization.withActiveAccess(player, deadline -> {
+                synchronized (connections) {
+                    requireUnexpired(deadline);
+                    expireRooms();
+                    previous[0] = connections.replace(player.playerId(), session);
+                    if (previous[0] != null && previous[0] != session) {
+                        broadcast(rooms.disconnected(player.playerId(), previous[0]));
+                    }
+                }
+            });
+        } catch (AuthFailure invalid) {
+            ConnectionRegistry.close(session, CloseStatus.POLICY_VIOLATION);
+            return;
+        } catch (DataAccessException unavailable) {
+            ConnectionRegistry.close(session, CloseStatus.SERVER_ERROR);
+            return;
         }
-        if (previous != null && previous != session) {
-            ConnectionRegistry.close(previous, ConnectionRegistry.REPLACED);
+        if (previous[0] != null && previous[0] != session) {
+            ConnectionRegistry.close(previous[0], ConnectionRegistry.REPLACED);
         }
         if (!session.isOpen()) {
             afterConnectionClosed(session, CloseStatus.NORMAL);
@@ -89,34 +107,71 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
-        boolean current;
-        // 锁内只校验、修改状态和排队。连接替换也用这把锁，旧连接不能通过校验后再修改房间。
-        synchronized (connections) {
-            current = connections.isCurrent(state.player.playerId(), session);
-            if (current && session.isOpen() && !state.closing) {
-                expireRooms();
-                if (message.getPayload().getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
-                    enqueueClose(session, state, CloseStatus.TOO_BIG_TO_PROCESS);
-                } else {
-                    processMessage(session, state, message.getPayload());
-                }
-            }
+        JsonNode request = null;
+        boolean oversized = message.getPayload().getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES;
+        if (!oversized) {
+            try { request = reader.readTree(message.getPayload()); }
+            catch (JsonProcessingException invalidJson) { /* handled as invalid envelope below */ }
         }
-        if (!current) {
+        JsonNode parsed = request;
+        // Only low-frequency room commands query MySQL. PING/invalid input do not authorize room changes.
+        boolean protectedCommand = parsed != null && switch (parsed.path("type").asText()) {
+            case "CREATE_ROOM", "JOIN_ROOM", "READY", "LEAVE_ROOM", "RESUME" -> true;
+            default -> false;
+        };
+        if (connections.find(state.player.playerId()) != session) {
+            ConnectionRegistry.close(session, ConnectionRegistry.REPLACED);
+            return;
+        }
+        try {
+            if (protectedCommand) {
+                // Lock order: player stripe -> DB read completes -> registry -> room. No DB I/O in monitors.
+                authorization.withActiveAccess(state.player,
+                        deadline -> processCurrent(session, state, parsed, oversized, deadline));
+            } else {
+                processCurrent(session, state, parsed, oversized, null);
+            }
+        } catch (AuthFailure invalid) {
+            rejectAuthorization(session, state, parsed, "UNAUTHENTICATED", CloseStatus.POLICY_VIOLATION);
+        } catch (DataAccessException unavailable) {
+            rejectAuthorization(session, state, parsed, "AUTH_SERVICE_UNAVAILABLE", CloseStatus.SERVER_ERROR);
+        }
+        if (!connections.isCurrent(state.player.playerId(), session)) {
             ConnectionRegistry.close(session, ConnectionRegistry.REPLACED);
         }
         flushPending();
     }
 
-    private void processMessage(WebSocketSession session, ConnectionState state, String text) {
-        JsonNode request;
-        try {
-            request = reader.readTree(text);
-        } catch (JsonProcessingException invalidJson) {
-            sendError(session, state, "INVALID_INPUT", "消息必须是有效的 JSON 信封", null);
-            return;
+    private void processCurrent(WebSocketSession session, ConnectionState state, JsonNode request,
+            boolean oversized, java.time.Instant deadline) {
+        synchronized (connections) {
+            if (connections.isCurrent(state.player.playerId(), session) && session.isOpen() && !state.closing) {
+                // Waiting for another player's short room operation must not extend this credential's lifetime.
+                if (deadline != null) requireUnexpired(deadline);
+                expireRooms();
+                if (oversized) enqueueClose(session, state, CloseStatus.TOO_BIG_TO_PROCESS);
+                else processMessage(session, state, request);
+            }
         }
+    }
 
+    private void requireUnexpired(java.time.Instant deadline) {
+        if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+    }
+
+    private void rejectAuthorization(WebSocketSession session, ConnectionState state, JsonNode request,
+            String code, CloseStatus closeStatus) {
+        synchronized (connections) {
+            if (connections.isCurrent(state.player.playerId(), session) && !state.closing) {
+                sendError(session, state, code, "请重新认证并建立连接", safeSequence(request));
+                // Detach immediately, even if a slow transport delays the close frame. Keep WAITING grace rules.
+                enqueueClose(session, state, closeStatus);
+                broadcast(rooms.disconnected(state.player.playerId(), session));
+            }
+        }
+    }
+
+    private void processMessage(WebSocketSession session, ConnectionState state, JsonNode request) {
         Long requestSeq = safeSequence(request);
         if (!validEnvelope(request) || requestSeq == null) {
             sendError(session, state, "INVALID_INPUT", "消息信封或序号无效", requestSeq);
