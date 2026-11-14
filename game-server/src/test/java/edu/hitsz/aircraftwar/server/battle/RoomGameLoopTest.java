@@ -63,6 +63,23 @@ class RoomGameLoopTest {
     }
 
     @Test
+    void directionChangesDashAndCenteringRemainInOrderWithinOneStep() {
+        Battle room = runningRoom();
+        Pilot host = room.host();
+        PlayerInput initial = move(room, host, 1);
+        PlayerInput dash = dash(room, host, 2);
+        PlayerInput turn = PlayerInput.move(room.id(), MATCH_ID, host.id(), host.session(), 3, -0.2, 0.7);
+        PlayerInput stop = PlayerInput.move(room.id(), MATCH_ID, host.id(), host.session(), 4, 0, 0);
+        room.loop().submit(initial);
+        room.loop().submit(dash);
+        room.loop().submit(turn);
+        room.loop().submit(stop);
+
+        assertThat(nextStep(room).inputs()).containsExactly(initial, dash, turn, stop);
+        assertThat(nextStep(room).inputs()).isEmpty();
+    }
+
+    @Test
     void fullQueueRejectsNewestAndEachStepConsumesABoundedPrefix() {
         Battle room = runningRoom();
         List<PlayerInput> accepted = new ArrayList<>();
@@ -350,7 +367,7 @@ class RoomGameLoopTest {
 
         handler.handleTextMessage(pilot.session(), command("START_GAME", roomId, 1, "{}"));
         handler.handleTextMessage(pilot.session(), command("MOVE_INPUT", roomId, 2,
-                "{\"matchId\":\"test-match\",\"targetX\":250,\"targetY\":630}"));
+                "{\"matchId\":\"test-match\",\"axisX\":0.6,\"axisY\":-0.8}"));
         handler.handleTextMessage(pilot.session(), command("ACTION_INPUT", roomId, 3,
                 "{\"matchId\":\"test-match\",\"action\":\"DASH\"}"));
 
@@ -411,7 +428,7 @@ class RoomGameLoopTest {
     }
 
     private PlayerInput move(Battle room, Pilot pilot, long seq) {
-        return PlayerInput.move(room.id(), MATCH_ID, pilot.id(), pilot.session(), seq, 250, 630);
+        return PlayerInput.move(room.id(), MATCH_ID, pilot.id(), pilot.session(), seq, 0.6, -0.8);
     }
 
     private PlayerInput dash(Battle room, Pilot pilot, long seq) {

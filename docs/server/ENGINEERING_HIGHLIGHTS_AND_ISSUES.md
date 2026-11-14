@@ -48,6 +48,8 @@ B04 增量建立了四态枚举、开局条件和同对局结束规则，生产�
 
 B05 调度与输入基础已实现，真实战场接入待 B06。生产源码提供房间内有界输入、单次固定步消费和停止清理，验证通过内部 RUNNING 夹具。网络游戏操作、真实开局、战场快照与生产调度仍待接线。见 [B05 源码指南](B05_ROOM_LOOP_GUIDE.md)和[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
 
+B05.1（2026-11-14）纠正了用户源码学习发现的移动语义偏差：内部 MOVE 从目标坐标改为 360° 摇杆方向分量，完整回归通过。首版固定基础速度、径向死区 0.1、归一化、方向保持与安全停止均为 B06 实现契约，未实现权威移动。沿用 H-012、D-011、V-017，问题另记 P-025；不新增重复亮点。
+
 ### 1.4 证据等级与初次归档的验证口径
 
 - **源码已核对**：引用使用完整 Commit SHA 固定的 GitHub 文件链接；类、方法及测试名对应真实文件。固定源码链接默认取 `88267e4`，历史访客和原设计单独固定到各自 SHA。PR 链接提供讨论与当次记录，不能代替源码。
@@ -283,9 +285,12 @@ B05 调度与输入基础已实现，真实战场接入待 B06。生产源码提
 ### H-012｜房间有界输入队列与固定步消费
 
 - **业务背景与挑战**：网络操作的到达时点不固定，两个玩家可同时输入。必须限制待处理操作和每步检查量，并让同一房间的 FIFO 顺序和逻辑步号保持一致。
+- **B05.1 需求纠正（2026-11-14）**：用户在源码学习中发现目标坐标协议不符合 Android 任意角度虚拟摇杆操作。`axisX/axisY` 表达持续方向更新和回中，客户端提交控制意图，服务端世界拥有位置和速度决定权；原 `targetX/targetY` 已被取代。旧单英雄 `CoreWorld.moveHero(x, y)` 保留鼠标定位语义，不能直接代表双人玩法。见 P-025。
 - **方案与理由**：每个运行对局独立持有容量 128 的 `ArrayBlockingQueue`。用 `offer()` 拒绝最新的超额请求，保留原有 MOVE/DASH 次序。每个玩家的当前连接每固定 1 秒窗口最多 100 次有效序号尝试。用 `AtomicBoolean` 控制同房执行权，内部 `tickOnce()` 每次到期只推进一个 40 ms 逻辑步，最多出队检查 32 项。每房间独立的队列、执行权和步号隔离运行数据。
 - **实际源码**：[RoomGameLoop.submit/tickOnce][b05-loop]、[RoomManager.openLoop][b05-manager]。B03 的 `outbox` 是服务器 → Android 的每连接待发消息，B05 队列是 Android → 服务器的每房间待处理操作，当前由内部入口提交。见 H-010。
 - **PR、提交与验证**　专项验证覆盖 FIFO、重复提交与消费、容量和限频、时钟边界、同房重入和两房间隔离。见 [Draft PR #18][pr18]、[f20d24f][c-f20d24f]和 [RoomGameLoopTest][b05-tests]。
+- **B05.1 源码与验证**：[PlayerInput 构造器与 move][b05-1-input]改为有限 `[-1, 1]` 分量；原始任意角度、小幅输入及 `(1, 1)` 都原样保留。`RoomGameLoop` 只补语义注释，算法不变。[PlayerInputTest 34 项][b05-1-input-tests]和 [RoomGameLoopTest 15 项][b05-1-loop-tests]覆盖输入形状及同一步转向/DASH/回中 FIFO；完整服务端 348 项、Core 403 项通过。见 [2e46e85][c-2e46e85]、[本次 Draft PR][pr-b05-1]及[执行证据](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-1-joystick-input)。
+- **B06 移动边界**：最新有效方向持续作用于固定逻辑步；首版在径向死区外归一化为单位方向，按服务端固定基础速度更新权威位置，遵守边界、碰撞、冻结、减速和冲刺。回中、连接失效与控制超时需要停止普通移动；超时策略待 B06 确认。未来模拟量速度及同一步保留最新方向都须另行评审，不能随意抹掉影响轨迹/碰撞的转向，更不能合并 DASH。队列 TTL 与当前方向有效期分开，见 D-011、V-017。
 - **当前局限**：到期调用晚到时只补当前一步，逻辑时间会落后于墙钟。队满保留旧请求意味着最新 MOVE 或 DASH 都可能被拒绝，单个玩家的突发流量仍可占据多数队列位置。状态只存在单实例内存，尚未验证真实战斗步耗时、持续高负载、快照和设备联调。见 V-017。
 - **简历与学习**：`NEEDS_LEARNING`。可作“房间级有界队列与固定步输入处理基础”的候选，需本人独立解释容量、每步预算、限频和步进门控各自控制什么，并复现 FIFO 与同房重入。
 
@@ -293,7 +298,7 @@ B05 调度与输入基础已实现，真实战场接入待 B06。生产源码提
 
 - **业务背景与挑战**：操作排队期间可能发生连接替换、断线、过期或对局结束。旧输入可能仍含正确的玩家 ID，其会话和对局资格却已经失效。
 - **方案与理由**：使用 `PlayerInput` 保存可信玩家、提交会话、房间、对局、原始 `seq` 与业务参数。提交与消费均按 `ConnectionRegistry → RoomManager` 顺序复核当前连接、成员与 RUNNING 对局，等待满 1 秒的输入丢弃。沿用连接原始序号，房间只记录对应玩家、当前会话的提交水位以拒绝内部重放。结束时停用循环并清空队列和准入状态，关闭后移除房间与玩家索引。
-- **实际源码**：[PlayerInput][b05-input]、[RoomGameLoop.submit/tickOnce/stop][b05-loop]、[RoomManager.acceptsInput/finishMatch/closeFinishedRoom][b05-manager]。消费复核和有限批次提交共享临界区，B04 的 RoomManager Monitor 仍保护生命周期与成员。
+- **实际源码**：[PlayerInput（B05.1 方向模型）][b05-1-input]、[RoomGameLoop.submit/tickOnce/stop][b05-loop]、[RoomManager.acceptsInput/finishMatch/closeFinishedRoom][b05-manager]。消费复核和有限批次提交共享临界区，B04 的 RoomManager Monitor 仍保护生命周期与成员。下列 B05 测试链接保留历史版本，当前参数验证见 H-012 的 B05.1 证据。
 - **PR、提交与验证**　内部验证覆盖非法参数、旧连接、断线、错误对局、TTL、结束和关闭后的拒绝，以及未提交逻辑步遇到停止时的行为。见 [Draft PR #18][pr18]、[f20d24f][c-f20d24f]、[PlayerInputTest][b05-input-tests]和 [RoomGameLoopTest][b05-tests]。
 - **当前局限**：B05 的输入提交点只决定哪些输入进入当前内部逻辑步，B06 要将实际世界推进放在同房执行权内和共享锁外。运行中断线保留、重连、退出与结算尚待接线。
 - **简历与学习**：`NEEDS_LEARNING`。可作“异步输入消费的身份复核和资源边界”的候选。本人仍需解释稳定玩家 ID 与连接身份的区别，演示入队后换连接，以及说明连接变更和逻辑步提交的先后顺序。
@@ -1338,6 +1343,14 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 - **处理**：以原始会话对象与对局标识绑定输入，取出后在短 `ConnectionRegistry → RoomManager` 临界区复核再提交本步。以服务端单调时间丢弃过期项，结束时清空积压。已提交的内部步与后续连接变化有先后顺序，禁止用已返回的 `TickResult` 延后执行旧指令。
 - **证据与状态**：预防逻辑在内部 RUNNING 夹具验证，生产世界及 RUNNING 恢复仍待接线。见 [RoomGameLoop][b05-loop]、[RoomGameLoopTest][b05-tests]和[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
 
+### P-025｜目标坐标协议与 360° 虚拟摇杆玩法不一致
+
+- **阶段与分类**：2026-11-14，B05.1，尚未开放战斗接口的需求/协议设计问题，不是线上事故。用户通过源码学习发现，并确认 Android 使用类似《王者荣耀》的任意角度虚拟摇杆。
+- **原因与影响**：B05 用逻辑场地坐标校验 MOVE，沿用了旧单机鼠标定位思路。它未表达方向保持、转向和回中，直接套用 `moveHero(x, y)` 会把客户端目标当成位置写入，无法建立服务端按速度/固定步推进的移动契约。
+- **修复范围**：改为有限且各在 `[-1, 1]` 的 `axisX/axisY`，保留任意小数方向、零向量和超单位圆原始向量；MOVE 与 DASH 参数互斥。协议与源码指南同步，M00B 旧坐标输入注明已被取代。未修改单机 Core、DASH、Handler、队列算法、网络接线或 Android UI。
+- **验证与状态**：[2e46e85][c-2e46e85]、[本次 Draft PR][pr-b05-1]；服务端完整 348 项、Core 403 项通过，详情见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-1-joystick-input)。这是模型、验证与设计约定完成，不是权威移动完成。
+- **剩余边界**：B06 才实现固定基础速度、径向死区与归一化、方向保持和安全停止，并验证同一步转向对轨迹/碰撞和 DASH 的影响。基础速度值、控制超时及刷新策略仍待确认；单位圆、死区和模拟量扩展的取舍见 D-011、V-017。
+
 <a id="chapter-4"></a>
 ## 第四章：重要架构决策
 
@@ -1442,6 +1455,9 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 
 - **阶段与选择**：B05 内部实现。沿用单机规则的 40 ms 逻辑单位，按队列顺序处理每步最多 32 项，晚到只推进一步。房间停用后拒绝新输入并清理内存；生产调度随 B06 的真实世界接入。
 - **理由与代价**：固定步将逻辑推进和消息到达解耦，容量与检查预算让积压有上限。拒绝最新输入便于解释 FIFO 和离散动作语义，但移动洪峰下延迟会增长，最新意图可能被拒绝。固定窗口不平滑突发流量，当前没有按玩家划分队列槽位，也没有跨进程共享。
+- **B05.1 方向模型决策（2026-11-14）**：采用二维连续 `axisX/axisY`，不用四/八方向枚举或目标坐标。输入分量校验与世界移动计算分离；构造器原样保留数据，方向更新不是必达路径点。客户端不能决定权威位置或最大速度，旧单机鼠标控制保持不变。
+- **B06 首版速度与单位圆约定**：先用 `r = hypot(axisX, axisY)` 判断径向死区 `r <= 0.1` 并置零，超过死区后统一归一化为单位方向，包括 `(1, 1)`。首版按服务端固定基础速度推进；这样任意角度等速且轻微中心抖动不会触发移动。死区值是本次 Draft 的设计约定，尚无设备手感验证；速度数值待 B06 确认。保留原始幅度供未来评审模拟量速度，本次不添加速度模式或复杂曲线。
+- **方向生命周期与顺序约定**：B06 按玩家和有效会话保持当前方向，在后续 40 ms 步中生效；回中、断线、连接失效、控制超时需安全停止。队列 1 秒 TTL 只管尚未消费的消息，不是已采纳方向的有效期。B05.1 不合并输入；B06 评估最新方向策略前，必须分析同一步转向、碰撞和 DASH 的先后并测试，不能把连续输入视为路径点或任意删除转向，也不能覆盖离散动作。边界、冻结、减速和冲刺仍约束实际位移。
 - **重评条件与证据**：B06/B11 按实际步耗时、输入与广播节奏和持续压力决定是否调参，评审 MOVE 合并或配额隔离。见 [RoomGameLoop][b05-loop]、[B05 学习指南](B05_ROOM_LOOP_GUIDE.md)、H-012、V-017。
 
 <a id="chapter-5"></a>
@@ -1519,7 +1535,7 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 - [ ] **V-010 精确并发场景**：同playerId并发join两个不同房间、并发新登录与旧logout要补专项。当前已有同玩家并发create、延迟旧logout、新登录/旧refresh。H-010 还缺发送权释放前后精确控制入队、通知出队和 CAS 失败的专项测试。
 - [ ] **V-011 Core平台与容量**：API26真机、D8/R8、JVM/ART轨迹、极端位移/tick/event容量和实机平衡；Java11运行时本身亦未实跑。参照P-020。
 - [ ] **V-012 数据库故障边界**：同库重建Spring上下文已测，不是数据库进程重启/崩溃恢复；提交确认不明、网络分区及生产权限还需针对性验证。
-- [ ] **V-017 战斗调度与输入容量**：B06 接通真实战场后记录逻辑步耗时与调度抖动，用持续输入和两个同时运行的房间验证过载行为。与客户端评审上行发送频率、超额提示、坐标范围和快照广播节奏，再验证设备联调及高负载下的公平性。房间运行状态保存在单实例内存，不能跨进程共享或恢复。
+- [ ] **V-017 权威摇杆移动、战斗调度与输入容量**：B05.1 只完成输入模型与约定。B06 验证 360° 任意角度、死区内/边界/外、归一化后的等速斜移、服务端速度与权威位置、边界/碰撞/冻结/减速/冲刺；验证方向持续、回中、连接替换/失效及控制超时停止，并区分方向有效期与队列 TTL。明确同一步转向对轨迹/碰撞和 DASH 顺序的影响，评估保留最新方向前提供测试。确认基础速度值、控制超时、上行刷新频率、超额提示和快照节奏，补 Android 手感与双设备联调。真实战场接通后记录步耗时/抖动，以持续输入和双房间验证过载公平性。当前状态仅存单实例内存，不能跨进程共享或恢复。
 
 ### 6.3 证据与学习待补
 
@@ -1570,6 +1586,13 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 - **验证证据**　服务端 25 套件 / 327 项和 Core 38 套件 / 403 项通过，失败、错误和跳过均为 0。新增 `PlayerInputTest`、`RoomGameLoopTest` 各 14 项。命令、环境、XML 位置、分支与提交见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
 - **Git 证据**　生产与测试固定在 [f20d24f][c-f20d24f]，已推送至 [Draft PR #18][pr18]，待审核，未合并。待验证事项按 H-012、H-013 和 V-017 继续维护。
 - **状态与边界**　可执行的内部输入队列、固定步消费和停止清理已通过验证，两条亮点保留 NEEDS_LEARNING。真实开局、共享世界、生产调度、快照、运行中恢复、容量实测与双设备联调仍待对应阶段。
+
+### 2026-11-14｜B05.1 360° 摇杆方向输入
+
+- **发现与更新**：用户在源码学习中发现目标坐标不符合真实摇杆操作，确认任意角度、首版固定基础速度。更新 H-012、D-011、V-017，H-013 指向当前模型；新增设计问题 P-025，不复制亮点，学习状态仍为 NEEDS_LEARNING。
+- **修复与证据**：[2e46e85][c-2e46e85] 的 `PlayerInput`、参数测试、FIFO 夹具与现行协议一致；M00B 输入章节标为已被取代的历史设计。基线为 PR #18 的 `e3d899ad0671412462a3537880f01f2c82ae0a6e`，分支 `refactor/server-joystick-input`，目标 `feature/server-room-loop`，见[本次 Draft PR][pr-b05-1]。
+- **实际验证**：两模块各执行 `./gradlew clean test build --no-daemon --console=plain`，均 BUILD SUCCESSFUL。服务端 25 suites / 348 项（PlayerInputTest 34、RoomGameLoopTest 15），Core 38 suites / 403 项，失败/错误/跳过均为 0；XML suite 与 testcase 双重计数一致。环境、日志、原始 XML 与工作树说明见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-1-joystick-input)。
+- **完成边界**：方向模型、数值/身份/互斥验证、原 B05 回归及 B06 契约已完成。固定速度移动、死区与归一化执行、方向保持/安全停止、同一步轨迹/碰撞及离散动作应用均留在 B06；未发送 GAME_STARTED、SNAPSHOT 或权威坐标，未改 CoreWorld 鼠标语义，未实现 Android UI。
 
 ### 2026-11-14｜G03-S1 生产修复与前后源码证据
 
@@ -1713,3 +1736,9 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 [b05-tests]: https://github.com/kun520c/aircraft-war-android/blob/f20d24fe959d11066127c07c5af8441a6bb55558/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoopTest.java
 [c-f20d24f]: https://github.com/kun520c/aircraft-war-android/commit/f20d24fe959d11066127c07c5af8441a6bb55558
 [pr18]: https://github.com/kun520c/aircraft-war-android/pull/18
+
+[b05-1-input]: https://github.com/kun520c/aircraft-war-android/blob/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerInput.java
+[b05-1-input-tests]: https://github.com/kun520c/aircraft-war-android/blob/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/PlayerInputTest.java
+[b05-1-loop-tests]: https://github.com/kun520c/aircraft-war-android/blob/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoopTest.java
+[c-2e46e85]: https://github.com/kun520c/aircraft-war-android/commit/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4
+[pr-b05-1]: https://github.com/kun520c/aircraft-war-android/pull/19

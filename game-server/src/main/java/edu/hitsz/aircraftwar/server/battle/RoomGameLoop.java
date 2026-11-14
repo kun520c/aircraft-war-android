@@ -12,6 +12,7 @@ import org.springframework.web.socket.WebSocketSession;
 
 /**
  * B05 的内部输入消费器。没有定时线程、世界或网络输出；由调用者定时尝试 tickOnce。
+ * MOVE_INPUT 是摇杆方向更新（含回中），不是路径点；本阶段原样 FIFO 消费，不维护持续方向。
  * B06 接入共享世界时，须在本房间执行权内、全局锁外推进世界，不能延后重放 TickResult。
  */
 final class RoomGameLoop {
@@ -110,7 +111,7 @@ final class RoomGameLoop {
                         stop();
                         return skipped(Status.STOPPED);
                     }
-                    // 等锁也可能耗时，TTL 必须以真正消费时刻为准。
+                    // 等锁也可能耗时，队列 TTL 必须以真正消费时刻为准；它不是 B06 方向状态的有效期。
                     long now = nanoTime.getAsLong();
                     if (now - lastTickNanos < TICK_NANOS) {
                         return skipped(Status.NOT_DUE);
