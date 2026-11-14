@@ -1,4 +1,4 @@
-# B05 房间游戏循环与玩家输入队列｜生产源码学习指南
+# B05 / B05.1 房间输入队列与 360° 摇杆方向｜生产源码学习指南
 
 本篇从 B04 的房间与连接规则出发，说明怎样把玩家操作交给房间按固定逻辑步处理。客户端可用消息以[协议](../PROTOCOL.md)为准。B05 的测试结果和 B06 接线条件见[开发进度与路线图](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
 
@@ -14,9 +14,26 @@ Android 玩家操作 → WebSocket 握手身份与 seq 检查 → PlayerInput
   → B06 共享权威世界处理
 ```
 
-`PlayerInput` 用一个 Java record 保存 `roomId`、`matchId`、`playerId`、当时的 `WebSocketSession`、原始 `seq`、类型和参数。`move()` 要求目标坐标有限且在 `LogicField` 的 `[0, 512] × [0, 768]` 范围内，`dash()` 构造的动作是 `DASH`。当前校验输入形状和基础数值，移动速度、冲刺冷却和角色状态由未来共享世界判断。B06 接线时必须从可信握手对象取玩家 ID 和实际会话。见 [PlayerInput](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerInput.java)和 [BattleWebSocketHandler](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java)。
+`PlayerInput` 用一个 Java record 保存 `roomId`、`matchId`、`playerId`、当时的 `WebSocketSession`、原始 `seq`、类型和参数。B05.1 的 `move()` 保存 `axisX/axisY`：各分量有限且在 `[-1, 1]`，X 正向右、Y 正向下，零向量表示回中。任意小数方向都合法，不限四方向或八方向；`dash()` 仍只构造不带方向参数的 `DASH`。紧凑构造器拒绝缺少分量、非有限值、越界及混合 MOVE/DASH 参数。B06 接线时必须从可信握手对象取玩家 ID 和实际会话。见 [PlayerInput](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerInput.java)和 [BattleWebSocketHandler](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java)。
 
 Manager 只允许当前 `RUNNING` 且 `matchId` 匹配的房间通过 `openLoop()` 登记一次循环。`submit()` 会检查循环仍归该房间、玩家有成员资格、成员绑定的是提交会话且会话打开、注册表仍承认该会话。现有 Handler 对整个连接的消息统一检查原始 `seq`，新连接首条从 1 开始，之后允许跳号。房间只记该玩家在当前连接上最后一次提交的输入 `seq`，避免内部重复提交。比如中间有一条 PING，房间里的输入序号可以从 3 跳到 5。
+
+## B05.1 为什么改为方向输入
+
+用户学习源码时指出：Android 使用可旋转任意角度的虚拟摇杆，玩家表达“向哪里移动”，并不挑选下一步的绝对坐标。旧 `targetX/targetY` 把桌面鼠标的定位方式带进了联机草案，无法直接表达持续推动、转向和回中，且容易混淆控制意图与权威位置。旧字段已被 `axisX/axisY` 取代；服务器计算并用于碰撞的坐标只能属于世界状态。
+
+例如 `move(..., 0.2, 0.7)` 保存一个向右下方的任意角度，`move(..., 0, 0)` 保存停止普通移动的意图。B05.1 只保存原始分量，所以 `(1, 1)` 不会在构造时变成单位向量，小幅输入也不会被构造器抹掉。当前生产行为仅修改 `PlayerInput` 紧凑构造器与 `move()`，record 访问器变为 `axisX()/axisY()`；`dash()` 行为不变。`RoomGameLoop` 不读取具体分量，只补充语义注释，队列与步进算法不变。
+
+B06 的移动契约见[协议](../PROTOCOL.md#b06-摇杆移动契约实现要求尚未实现)，须在真正的双人权威世界中实现：
+
+- 维护每位玩家当前有效方向，后续每个 40 ms 逻辑步持续计算位移。首版使用服务端固定基础速度；小数输入用于任意角度，死区外的幅度不改变首版速度，未来再评审模拟量速度。
+- 用 `r = hypot(axisX, axisY)` 判断径向死区：`r <= 0.1` 将方向置零，`r > 0.1` 归一化为 `(axisX/r, axisY/r)`。有效移动向量始终在单位圆内，长度大于 1 的对角输入也不能加速。该算法和速度数值没有在 B05.1 实现。
+- 用服务端位置处理位移、边界和碰撞，遵守冻结、减速及冲刺规则。回中停止普通移动，不改变 DASH。玩家不能发送权威坐标或最大移动速度。
+- 断线、连接失效或控制状态长时间没有更新时安全停止；控制超时阈值、计时刷新点和客户端刷新频率在 B06 确认。拒绝旧输入不能代替清除旧会话已经留下的方向。
+- 同一步内的转向不是必达路径点。评估方向合并前，须分析轨迹、碰撞、DASH 起点和执行顺序；可能影响结果的转向不能任意丢弃，DASH 等离散动作不能随 MOVE 合并。B05.1 保留全部 FIFO 顺序。
+- 排队消息的 1 秒 TTL 与已采纳方向的有效期分开设计，队列变空不等于方向已停止。
+
+`CoreWorld.moveHero(x, y)` 同步写入鼠标目标中心，是单机迁移基线。B05.1 没有修改该方法，也没有新建多人世界、增加后台调度、接通游戏消息或实现 Android 摇杆 UI。
 
 ## ArrayBlockingQueue 如何限制积压
 
@@ -52,7 +69,7 @@ B03 的 `outbox` 是**每条连接**的服务器 → Android 待发送消息，�
 
 ## 在 IDEA 中重点读这五个生产方法
 
-1. `PlayerInput` 的紧凑构造器。对照 MOVE 和 DASH 分支，观察有限数值、场地范围和参数互斥条件。
+1. `PlayerInput` 的紧凑构造器与 `move()`。对照 MOVE 和 DASH 分支，观察有限数值、`[-1, 1]` 分量范围、参数互斥，以及为什么任意角度与 `(1, 1)` 原样保留。
 2. `RoomManager.openLoop()`。从登记条件看为什么 WAITING 房间没有输入队列，同一个运行对局也不能重复登记。
 3. `RoomGameLoop.submit()`。跟踪连接与成员校验、原始序号、限频和 `offer()`，说明队满时为什么保留已有输入。
 4. `RoomGameLoop.tickOnce()`。跟踪同房执行权、到期判断、FIFO 出队和消费时复核，找出当前逻辑步的提交点。
@@ -65,4 +82,4 @@ B03 的 `outbox` 是**每条连接**的服务器 → Android 待发送消息，�
 - `AtomicBoolean.compareAndSet(false, true)` 把判断与写入合成一次原子操作，可在并发调用间选出当前房间的唯一执行者。见 [Java 21 AtomicBoolean](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html)。
 - `synchronized (connections)` 和 `synchronized (rooms)` 分别取得两个对象的 Monitor，退出块时自动释放。固定取锁顺序与现有 Handler 一致，B04 的 `Thread.holdsLock(owner)` 检查生命周期调用是否遵守约定。见 [Java 21 同步语句](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.19)与 [Thread.holdsLock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html#holdsLock(java.lang.Object))。
 - `System.nanoTime()` 的值用相减计算经过时间，用于到期、限频和 TTL。`LongSupplier` 用 `getAsLong()` 提供同一取时入口，内部验证可传入可控时间。见 [Java 21 System.nanoTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime())与 [LongSupplier](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/LongSupplier.html)。
-- `Double.isFinite(x)` 排除 NaN 和正负无穷，再做场地上下界检查。见 [Java 21 Double.isFinite](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Double.html#isFinite(double))。
+- `Double.isFinite(x)` 排除 NaN 和正负无穷，再做方向分量上下界检查。见 [Java 21 Double.isFinite](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Double.html#isFinite(double))。
