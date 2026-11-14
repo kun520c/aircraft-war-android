@@ -5,6 +5,8 @@ import edu.hitsz.aircraftwar.server.auth.AuthModels.PlayerView;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.RefreshResult;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.Tokens;
 import java.time.Clock;
+import java.time.Instant;
+import java.util.function.Consumer;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -12,6 +14,8 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
 public class AuthTransactions {
@@ -21,14 +25,19 @@ public class AuthTransactions {
     private final TokenCodec codec;
     private final AuthProperties properties;
     private final AuthRateLimiter limits;
+    private final PlayerAuthorizationCoordinator coordinator;
+    private final TransactionTemplate transaction;
 
     public AuthTransactions(AuthMapper mapper, Clock clock, TokenCodec codec,
-            AuthProperties properties, AuthRateLimiter limits) {
+            AuthProperties properties, AuthRateLimiter limits,
+            PlayerAuthorizationCoordinator coordinator, PlatformTransactionManager transactionManager) {
         this.mapper = mapper;
         this.clock = clock;
         this.codec = codec;
         this.properties = properties;
         this.limits = limits;
+        this.coordinator = coordinator;
+        this.transaction = new TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -40,8 +49,13 @@ public class AuthTransactions {
         return new PlayerView(playerId, username, nickname, now.toInstant(ZoneOffset.UTC));
     }
 
-    @Transactional
     public Tokens login(CredentialUser verified) {
+        // execute returns only after commit/rollback and cleanup, all inside the player boundary.
+        return coordinator.forPlayer(UUID.fromString(verified.playerId()),
+                () -> transaction.execute(status -> loginInTransaction(verified)));
+    }
+
+    private Tokens loginInTransaction(CredentialUser verified) {
         CredentialUser current = mapper.lockPlayer(verified.playerId());
 
         try {
@@ -74,13 +88,18 @@ public class AuthTransactions {
         }
     }
 
-    @Transactional
     public RefreshResult refresh(byte[] hash) {
+        coordinator.requireNoTransaction();
         String playerId = mapper.locateRefreshPlayer(hash);
         if (playerId == null) {
             return RefreshResult.rejected();
         }
 
+        return coordinator.forPlayer(UUID.fromString(playerId),
+                () -> transaction.execute(status -> refreshInTransaction(hash, playerId)));
+    }
+
+    private RefreshResult refreshInTransaction(byte[] hash, String playerId) {
         CredentialUser player = mapper.lockPlayer(playerId);
         try {
             AuthRows.Session session = mapper.lockSession(playerId);
@@ -122,13 +141,20 @@ public class AuthTransactions {
         }
     }
 
-    @Transactional
     public void logout(byte[] hash) {
+        coordinator.requireNoTransaction();
         String playerId = mapper.locateRefreshPlayer(hash);
         if (playerId == null) {
             return;
         }
 
+        coordinator.forPlayer(UUID.fromString(playerId), () -> {
+            transaction.executeWithoutResult(status -> logoutInTransaction(hash, playerId));
+            return null;
+        });
+    }
+
+    private void logoutInTransaction(byte[] hash, String playerId) {
         CredentialUser player = mapper.lockPlayer(playerId);
         try {
             AuthRows.Session session = mapper.lockSession(playerId);
@@ -150,7 +176,8 @@ public class AuthTransactions {
             throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
         }
 
-        AuthRows.Access access = mapper.access(codec.hash(rawToken));
+        byte[] hash = codec.hash(rawToken);
+        AuthRows.Access access = mapper.access(hash);
         LocalDateTime now = now();
         if (access == null || !now.isBefore(access.accessExpiresAt()) || !now.isBefore(access.expiresAt())) {
             throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
@@ -158,7 +185,46 @@ public class AuthTransactions {
 
         return new AuthenticatedPlayer(UUID.fromString(access.playerId()), access.username(), access.nickname(),
                 UUID.fromString(access.sessionId()), access.authVersion(),
-                access.accessExpiresAt().toInstant(ZoneOffset.UTC), access.createdAt().toInstant(ZoneOffset.UTC));
+                access.accessExpiresAt().toInstant(ZoneOffset.UTC), access.createdAt().toInstant(ZoneOffset.UTC), hash);
+    }
+
+    /** Low-frequency lobby/connection boundary, never a game-loop or input-tick callback.
+     * The read is autocommit: there is no outer DB commit that could fail after an in-memory mutation.
+     * Caller must recheck the returned deadline immediately before mutation after acquiring its monitor.
+     */
+    public void withActiveAccess(AuthenticatedPlayer player, Consumer<Instant> operation) {
+        coordinator.forPlayer(player.playerId(), () -> {
+            AuthRows.Access access = mapper.access(player.accessHash());
+            if (access == null || !access.playerId().equals(player.playerId().toString())
+                    || !access.sessionId().equals(player.sessionId().toString())
+                    || access.authVersion() != player.authVersion()) {
+                throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            }
+            Instant deadline = access.accessExpiresAt().toInstant(ZoneOffset.UTC);
+            Instant sessionDeadline = access.expiresAt().toInstant(ZoneOffset.UTC);
+            if (sessionDeadline.isBefore(deadline)) deadline = sessionDeadline;
+            if (player.accessExpiresAt().isBefore(deadline)) deadline = player.accessExpiresAt();
+            if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            operation.accept(deadline);
+            return null;
+        });
+    }
+
+    /** Trusted in-process administrative entry; deliberately not exposed as an unauthenticated HTTP route.
+     * Direct SQL/other JVMs do not participate in this coordinator.
+     */
+    public void disablePlayer(UUID playerId) {
+        coordinator.forPlayer(playerId, () -> {
+            transaction.executeWithoutResult(status -> {
+                CredentialUser player = mapper.lockPlayer(playerId.toString());
+                try {
+                    if (player != null) mapper.disablePlayer(playerId.toString());
+                } finally {
+                    if (player != null) player.eraseCredentials();
+                }
+            });
+            return null;
+        });
     }
 
     private boolean matches(CredentialUser player, AuthRows.Session session, AuthRows.Refresh refresh) {
