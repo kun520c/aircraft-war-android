@@ -4,6 +4,7 @@ import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.PlayerView;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.RefreshResult;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.Tokens;
+import edu.hitsz.aircraftwar.server.battle.ConnectionRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.function.Consumer;
@@ -15,6 +16,8 @@ import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
@@ -26,17 +29,20 @@ public class AuthTransactions {
     private final AuthProperties properties;
     private final AuthRateLimiter limits;
     private final PlayerAuthorizationCoordinator coordinator;
+    private final ConnectionRegistry connections;
     private final TransactionTemplate transaction;
 
     public AuthTransactions(AuthMapper mapper, Clock clock, TokenCodec codec,
             AuthProperties properties, AuthRateLimiter limits,
-            PlayerAuthorizationCoordinator coordinator, PlatformTransactionManager transactionManager) {
+            PlayerAuthorizationCoordinator coordinator, PlatformTransactionManager transactionManager,
+            ConnectionRegistry connections) {
         this.mapper = mapper;
         this.clock = clock;
         this.codec = codec;
         this.properties = properties;
         this.limits = limits;
         this.coordinator = coordinator;
+        this.connections = connections;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
@@ -80,6 +86,7 @@ public class AuthTransactions {
             mapper.insertSession(session, codec.hash(access));
             mapper.insertRefresh(codec.hash(refresh), sessionId, now);
 
+            invalidateBattleAccessBeforeCommit(current.playerId());
             return tokens(current, access, accessExpiresAt, refresh, expiresAt);
         } finally {
             if (current != null) {
@@ -132,6 +139,7 @@ public class AuthTransactions {
             mapper.insertRefresh(codec.hash(newRefresh), session.sessionId(), now);
             mapper.rotateAccess(session.sessionId(), codec.hash(newAccess), accessExpiresAt);
 
+            invalidateBattleAccessBeforeCommit(playerId);
             Tokens result = tokens(player, newAccess, accessExpiresAt, newRefresh, session.expiresAt());
             return new RefreshResult(result);
         } finally {
@@ -218,7 +226,10 @@ public class AuthTransactions {
             transaction.executeWithoutResult(status -> {
                 CredentialUser player = mapper.lockPlayer(playerId.toString());
                 try {
-                    if (player != null) mapper.disablePlayer(playerId.toString());
+                    if (player != null) {
+                        mapper.disablePlayer(playerId.toString());
+                        invalidateBattleAccessBeforeCommit(playerId.toString());
+                    }
                 } finally {
                     if (player != null) player.eraseCredentials();
                 }
@@ -235,7 +246,20 @@ public class AuthTransactions {
     private void revoke(String playerId, AuthRows.Session session, LocalDateTime now) {
         if (mapper.revoke(session.sessionId(), now) == 1) {
             mapper.advanceVersion(playerId);
+            invalidateBattleAccessBeforeCommit(playerId);
         }
+    }
+
+    private void invalidateBattleAccessBeforeCommit(String playerId) {
+        UUID id = UUID.fromString(playerId);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void beforeCommit(boolean readOnly) {
+                // Fence game input before DB commit, with the same player stripe still held.
+                // If commit later fails or is ambiguous, a new verified handshake is required for battle.
+                connections.invalidateBattleAccess(id);
+            }
+        });
     }
 
     private Tokens tokens(CredentialUser player, String access, LocalDateTime accessExpiry,

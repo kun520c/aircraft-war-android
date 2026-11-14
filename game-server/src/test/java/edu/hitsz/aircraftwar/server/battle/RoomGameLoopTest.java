@@ -1,11 +1,13 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.hitsz.aircraftwar.core.LogicField;
+import edu.hitsz.aircraftwar.core.world.PlayerAircraftView;
+import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.battle.RoomGameLoop.Status;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,7 +19,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.web.socket.TextMessage;
@@ -25,6 +30,9 @@ import org.springframework.web.socket.WebSocketSession;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -33,9 +41,14 @@ import static org.mockito.Mockito.when;
 @Timeout(20)
 class RoomGameLoopTest {
     private static final String MATCH_ID = "test-match";
-    private final Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
+    private final Clock clock = mock(Clock.class);
     private final ConnectionRegistry connections = new ConnectionRegistry();
     private final RoomManager rooms = new RoomManager(clock);
+
+    @BeforeEach
+    void setAccessClock() {
+        when(clock.instant()).thenReturn(Instant.EPOCH);
+    }
 
     @Test
     void mixedInputsAreConsumedOnceInAdmissionOrder() {
@@ -75,8 +88,170 @@ class RoomGameLoopTest {
         room.loop().submit(turn);
         room.loop().submit(stop);
 
-        assertThat(nextStep(room).inputs()).containsExactly(initial, dash, turn, stop);
-        assertThat(nextStep(room).inputs()).isEmpty();
+        var result = nextStep(room);
+        assertThat(result.inputs()).containsExactly(initial, dash, turn, stop);
+        assertAt(view(result, host), LogicField.WIDTH / 3, LogicField.HEIGHT - 83);
+        assertAt(view(nextStep(room), host), LogicField.WIDTH / 3, LogicField.HEIGHT - 83);
+    }
+
+    @Test
+    void integratesOneStepPerPlayerUsingLastMoveAndKeepsHistoricalSnapshots() {
+        Battle room = runningRoom();
+        Pilot host = room.host();
+        Pilot guest = room.guest();
+        room.loop().submit(axes(room, host, 1, -1, 0));
+        room.loop().submit(dash(room, host, 2));
+        room.loop().submit(axes(room, guest, 1, 0, -0.2));
+        room.loop().submit(axes(room, host, 3, 1, 0));
+        room.loop().submit(dash(room, host, 4));
+        var first = nextStep(room);
+        assertThat(first.inputs()).extracting(PlayerInput::seq).containsExactly(1L, 2L, 1L, 3L, 4L);
+        assertThat(first.snapshot().getMatchId()).isEqualTo(MATCH_ID);
+        assertAt(view(first, host), 179.6, 685);
+        assertAt(view(first, guest), 341, 675.4);
+
+        var second = nextStep(room);
+        assertAt(view(second, host), 189.2, 685);
+        assertAt(view(second, guest), 341, 665.8);
+        room.loop().submit(axes(room, host, 5, 0.1, 0));
+        var third = nextStep(room);
+        assertAt(view(third, host), 189.2, 685);
+        assertAt(view(third, guest), 341, 656.2);
+        assertAt(view(first, host), 179.6, 685);
+        assertAt(view(first, guest), 341, 675.4);
+    }
+
+    @Test
+    void expiresMoveAtItsAdmissionDeadlineAndKeepsDashQueueTtlSeparate() {
+        Battle room = runningRoom();
+        Pilot host = room.host();
+        room.loop().submit(axes(room, host, 1, 1, 0));
+        assertAt(view(nextStep(room), host), 179.6, 685);
+        room.loop().submit(axes(room, room.guest(), 1, 0, -1));
+        room.loop().submit(dash(room, room.guest(), 2));
+
+        room.time().advanceMillis(209); // host input age 249; guest input age 209
+        var beforeExpiry = room.loop().tickOnce();
+        assertAt(view(beforeExpiry, host), 189.2, 685);
+        assertAt(view(beforeExpiry, room.guest()), 341, 675.4);
+        room.loop().submit(axes(room, host, 2, 0, -1));
+        PlayerInput dash = dash(room, host, 3);
+        room.loop().submit(dash);
+        room.time().advanceMillis(RoomGameLoop.CONTROL_TIMEOUT_MILLIS);
+
+        var expired = room.loop().tickOnce();
+        assertThat(expired.inputs()).containsExactly(dash);
+        assertThat(expired.discarded()).isOne();
+        assertAt(view(expired, host), 189.2, 685);
+        assertAt(view(expired, room.guest()), 341, 675.4);
+        assertThat(expired.logicalTimeMillis()).isEqualTo(120);
+    }
+
+    @Test
+    void adoptedDirectionStopsAtExactDeadlineAndNeedsFreshMoveToRestart() {
+        Battle room = runningRoom();
+        room.loop().submit(axes(room, room.host(), 1, 1, 0));
+        assertAt(view(nextStep(room), room.host()), 179.6, 685);
+        room.time().advanceMillis(RoomGameLoop.CONTROL_TIMEOUT_MILLIS - RoomGameLoop.TICK_MILLIS);
+        assertAt(view(room.loop().tickOnce(), room.host()), 179.6, 685);
+        room.loop().submit(dash(room, room.host(), 2));
+        assertAt(view(nextStep(room), room.host()), 179.6, 685);
+        room.loop().submit(axes(room, room.host(), 3, 1, 0));
+        assertAt(view(nextStep(room), room.host()), 189.2, 685);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"replace", "remove", "closed", "detach", "revoke", "lease generation"})
+    void invalidationClearsAdoptedDirectionAndRejectsTheOldBatch(String invalidation) {
+        Battle room = runningRoom();
+        Pilot host = room.host();
+        room.loop().submit(axes(room, host, 1, 1, 0));
+        room.loop().submit(axes(room, room.guest(), 1, 0, -1));
+        assertAt(view(nextStep(room), host), 179.6, 685);
+        room.loop().submit(axes(room, host, 2, 0, -1));
+        switch (invalidation) {
+            case "replace" -> connections.replace(host.id(), openSession(), Instant.MAX);
+            case "remove" -> connections.remove(host.id(), host.session());
+            case "closed" -> when(host.session().isOpen()).thenReturn(false);
+            case "detach" -> rooms.disconnected(host.id(), host.session());
+            case "revoke" -> connections.invalidateBattleAccess(host.id());
+            case "lease generation" -> connections.replace(host.id(), host.session(), Instant.MAX);
+            default -> throw new AssertionError(invalidation);
+        }
+
+        if (!invalidation.equals("lease generation")) {
+            rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 3, 0, -1)));
+        }
+        var step = nextStep(room);
+        assertThat(step.inputs()).isEmpty();
+        assertThat(step.discarded()).isOne();
+        assertAt(view(step, host), 179.6, 685);
+        assertAt(view(step, room.guest()), 341, 665.8);
+        assertAt(view(nextStep(room), host), 179.6, 685);
+    }
+
+    @Test
+    void exactAccessExpiryStopsDirectionEvenWhileSocketAndControlAreFresh() {
+        Battle room = runningRoom();
+        Pilot host = room.host();
+        room.loop().submit(axes(room, host, 1, 1, 0));
+        assertAt(view(nextStep(room), host), 179.6, 685);
+        room.loop().submit(axes(room, host, 2, 0, -1));
+        when(clock.instant()).thenReturn(host.player().accessExpiresAt());
+        rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 3, 0, -1)));
+        var expired = nextStep(room);
+        assertThat(expired.discarded()).isOne();
+        assertAt(view(expired, host), 179.6, 685);
+    }
+
+    @Test
+    void snapshotCopyHoldsRoomExecutionRightWhileFinishAndOtherRoomsCanProgress() throws Exception {
+        Pilot host = pilot("房主");
+        Pilot guest = pilot("队友");
+        SharedWorld world = spy(world(host, guest));
+        Gate gate = new Gate(new CountDownLatch(1), new CountDownLatch(1));
+        doAnswer(call -> {
+            gate.entered().countDown();
+            await(gate.release());
+            return call.callRealMethod();
+        }).when(world).snapshot();
+        Battle room = startFixture(readyRoom(host, guest), host, guest, world);
+        Battle other = runningRoom();
+        room.loop().submit(axes(room, host, 1, 1, 0));
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var active = executor.submit(() -> nextStep(room));
+            try {
+                await(gate.entered());
+                assertThat(executor.submit(room.loop()::tickOnce).get(5, TimeUnit.SECONDS).status())
+                        .isEqualTo(Status.BUSY);
+                assertThat(executor.submit(() -> nextStep(other)).get(5, TimeUnit.SECONDS).status())
+                        .isEqualTo(Status.ADVANCED);
+                assertThat(executor.submit(() -> rooms.finishMatch(room.id(), MATCH_ID))
+                        .get(5, TimeUnit.SECONDS).state().state()).isEqualTo("FINISHED");
+            } finally {
+                gate.release().countDown();
+            }
+            assertAt(view(active.get(5, TimeUnit.SECONDS), host), 179.6, 685);
+            var stopped = nextStep(room);
+            assertThat(stopped.status()).isEqualTo(Status.STOPPED);
+            assertThat(stopped.snapshot()).isNull();
+            assertThat(stopped.tick()).isOne();
+        }
+    }
+
+    private static PlayerAircraftView view(RoomGameLoop.TickResult result, Pilot pilot) {
+        return result.snapshot().getPlayers().stream().filter(player -> player.getPlayerId().equals(pilot.id()))
+                .findFirst().orElseThrow();
+    }
+
+    private static void assertAt(PlayerAircraftView view, double x, double y) {
+        assertThat(view.getX()).isCloseTo(x, within(1e-9));
+        assertThat(view.getY()).isCloseTo(y, within(1e-9));
+    }
+
+    private PlayerInput axes(Battle room, Pilot pilot, long seq, double x, double y) {
+        return PlayerInput.move(room.id(), MATCH_ID, pilot.id(), pilot.session(), seq, x, y);
     }
 
     @Test
@@ -198,7 +373,7 @@ class RoomGameLoopTest {
         room.time().advanceMillis(RoomGameLoop.TICK_MILLIS);
         var result = tickPausedBeforeCutoff(room, () -> {
             WebSocketSession replacement = openSession();
-            assertThat(connections.replace(host.id(), replacement)).isSameAs(host.session());
+            assertThat(connections.replace(host.id(), replacement, clock.instant().plusSeconds(900))).isSameAs(host.session());
             assertThat(host.session().isOpen()).isTrue();
             rejected("INVALID_STATE", () -> room.loop().submit(move(room, host, 2)));
             // 新连接尚未绑定 RUNNING 房间，仍然不能提交战斗输入。
@@ -236,11 +411,14 @@ class RoomGameLoopTest {
         Pilot guest = pilot("队友");
         String roomId = readyRoom(host, guest);
         TickClock time = new TickClock();
-        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, MATCH_ID, connections, time));
+        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, MATCH_ID, connections, time, world(host, guest)));
         rooms.commitStart(host.id(), host.session(), roomId, MATCH_ID);
-        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, "previous-match", connections, time));
-        RoomGameLoop loop = rooms.openLoop(roomId, MATCH_ID, connections, time);
-        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, MATCH_ID, connections, time));
+        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, "previous-match", connections, time, world(host, guest)));
+        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, MATCH_ID, connections, time, world(guest, host)));
+        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, MATCH_ID, connections, time,
+                SharedWorld.create("other", List.of(host.id(), guest.id()), 900)));
+        RoomGameLoop loop = rooms.openLoop(roomId, MATCH_ID, connections, time, world(host, guest));
+        rejected("INVALID_STATE", () -> rooms.openLoop(roomId, MATCH_ID, connections, time, world(host, guest)));
         assertThat(loop.isStopped()).isFalse();
     }
 
@@ -260,7 +438,7 @@ class RoomGameLoopTest {
         assertThat(stopped.tick()).isEqualTo(1);
         assertThat(stopped.inputs()).isEmpty();
         rejected("INVALID_STATE", () -> room.loop().submit(move(room, room.host(), 3)));
-        rejected("INVALID_STATE", () -> rooms.openLoop(room.id(), MATCH_ID, connections, room.time()));
+        rejected("INVALID_STATE", () -> rooms.openLoop(room.id(), MATCH_ID, connections, room.time(), world(room.host(), room.guest())));
     }
 
     @Test
@@ -281,7 +459,7 @@ class RoomGameLoopTest {
         var closed = rooms.closeFinishedRoom(room.id(), MATCH_ID);
         assertThat(closed.state().state()).isEqualTo("CLOSED");
         assertThat(closed.state().members()).isEmpty();
-        rejected("INVALID_STATE", () -> rooms.openLoop(room.id(), MATCH_ID, connections, room.time()));
+        rejected("INVALID_STATE", () -> rooms.openLoop(room.id(), MATCH_ID, connections, room.time(), world(room.host(), room.guest())));
         rejected("INVALID_STATE", () -> room.loop().submit(move(room, room.host(), 3)));
         assertThat(nextStep(room).tick()).isZero();
         assertThat(rooms.create(room.host().player(), room.host().session(), "EASY").state().hostPlayerId())
@@ -392,15 +570,22 @@ class RoomGameLoopTest {
         Pilot host = pilot("房主");
         Pilot guest = pilot("队友");
         String roomId = readyRoom(host, guest);
-        // 仅构造内部 RUNNING 规则夹具，没有初始化战场或通过 WebSocket 开局。
+        return startFixture(roomId, host, guest, world(host, guest));
+    }
+
+    private Battle startFixture(String roomId, Pilot host, Pilot guest, SharedWorld world) {
         rooms.commitStart(host.id(), host.session(), roomId, MATCH_ID);
         TickClock time = new TickClock();
-        return new Battle(roomId, host, guest, time, rooms.openLoop(roomId, MATCH_ID, connections, time));
+        return new Battle(roomId, host, guest, time, rooms.openLoop(roomId, MATCH_ID, connections, time, world));
+    }
+
+    private SharedWorld world(Pilot host, Pilot guest) {
+        return SharedWorld.create(MATCH_ID, List.of(host.id(), guest.id()), 900);
     }
 
     private String readyRoom(Pilot host, Pilot guest) {
-        connections.register(host.id(), host.session());
-        connections.register(guest.id(), guest.session());
+        connections.replace(host.id(), host.session(), host.player().accessExpiresAt());
+        connections.replace(guest.id(), guest.session(), guest.player().accessExpiresAt());
         String roomId = rooms.create(host.player(), host.session(), "EASY").roomId();
         rooms.join(guest.player(), guest.session(), roomId);
         rooms.ready(host.id(), host.session(), roomId, true);

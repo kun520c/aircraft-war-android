@@ -1,5 +1,9 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import edu.hitsz.aircraftwar.core.world.JoystickDirection;
+import edu.hitsz.aircraftwar.core.world.SharedWorld;
+import edu.hitsz.aircraftwar.core.world.SharedWorldView;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,17 +15,19 @@ import java.util.function.LongSupplier;
 import org.springframework.web.socket.WebSocketSession;
 
 /**
- * B05 的内部输入消费器。没有定时线程、世界或网络输出；由调用者定时尝试 tickOnce。
- * MOVE_INPUT 是摇杆方向更新（含回中），不是路径点；本阶段原样 FIFO 消费，不维护持续方向。
- * B06 接入共享世界时，须在本房间执行权内、全局锁外推进世界，不能延后重放 TickResult。
+ * Owns one match's world. Each due tick commits a bounded input batch, then moves and copies
+ * the world under the same room execution right. The caller supplies scheduling.
  */
 final class RoomGameLoop {
-    static final int TICK_MILLIS = 40;
+    static final int TICK_MILLIS = SharedWorld.STEP_MILLIS;
     static final int QUEUE_CAPACITY = 128;
     static final int MAX_INPUTS_PER_TICK = 32;
     static final int MAX_INPUTS_PER_SECOND = 100;
     static final long INPUT_TTL_MILLIS = 1_000;
+    static final long CONTROL_TIMEOUT_MILLIS = 250;
     private static final long TICK_NANOS = TICK_MILLIS * 1_000_000L;
+    private static final long INPUT_TTL_NANOS = INPUT_TTL_MILLIS * 1_000_000L;
+    private static final long CONTROL_TIMEOUT_NANOS = CONTROL_TIMEOUT_MILLIS * 1_000_000L;
     private static final long SECOND_NANOS = 1_000_000_000L;
 
     final String roomId;
@@ -29,22 +35,27 @@ final class RoomGameLoop {
     private final RoomManager rooms;
     private final ConnectionRegistry connections;
     private final LongSupplier nanoTime;
+    private final SharedWorld world;
+    private final List<UUID> playerIds;
     private final ArrayBlockingQueue<QueuedInput> inputs = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
-    // 只为通过成员校验的两名玩家保存状态，由 RoomManager Monitor 保护。
+    // Matches have two members. Admission and adopted controls are protected by the RoomManager monitor.
     private final Map<UUID, Admission> admissions = new HashMap<>();
+    private final Map<UUID, Control> controls = new HashMap<>();
     private final AtomicBoolean ticking = new AtomicBoolean();
     private volatile boolean stopped;
     private volatile long tick;
     private long lastTickNanos;
 
-    // 只由 RoomManager 创建并登记，一房一局最多一个消费器。
+    // On publication the world is exclusively owned here. No scheduling or publication in this constructor.
     RoomGameLoop(RoomManager rooms, ConnectionRegistry connections, String roomId, String matchId,
-            LongSupplier nanoTime) {
+            LongSupplier nanoTime, SharedWorld world) {
         this.rooms = rooms;
         this.connections = connections;
         this.roomId = roomId;
         this.matchId = matchId;
         this.nanoTime = nanoTime;
+        this.world = world;
+        this.playerIds = world.getPlayerIds();
         lastTickNanos = nanoTime.getAsLong();
     }
 
@@ -61,10 +72,11 @@ final class RoomGameLoop {
                 if (!roomId.equals(input.roomId()) || !matchId.equals(input.matchId())) {
                     throw RoomManager.error("INVALID_STATE", "输入不属于当前房间或对局");
                 }
-                if (!validOwner(input)) {
+                long now = nanoTime.getAsLong();
+                ConnectionRegistry.Binding binding = currentAccess(input.playerId(), input.session(), rooms.controlTime());
+                if (binding == null) {
                     throw RoomManager.error("INVALID_STATE", "输入成员或连接已失效");
                 }
-                long now = nanoTime.getAsLong();
                 Admission admission = admissions.get(input.playerId());
                 if (admission == null || admission.session != input.session()) {
                     admission = new Admission(input.session(), now);
@@ -84,7 +96,7 @@ final class RoomGameLoop {
                     throw RoomManager.error("RATE_LIMITED", "本连接的玩家输入过于频繁");
                 }
                 admission.attempts++;
-                if (!inputs.offer(new QueuedInput(input, now))) {
+                if (!inputs.offer(new QueuedInput(input, binding, now))) {
                     // 满时拒绝最新请求，保留原 FIFO；不合并 MOVE，不覆盖 DASH。
                     throw RoomManager.error("INPUT_QUEUE_FULL", "房间输入队列已满");
                 }
@@ -105,6 +117,10 @@ final class RoomGameLoop {
             if (arrivedAt - lastTickNanos < TICK_NANOS) {
                 return skipped(Status.NOT_DUE);
             }
+            List<PlayerInput> consumed = new ArrayList<>();
+            int discarded = 0;
+            long delay;
+            Map<UUID, Control> stepControls;
             synchronized (connections) {
                 synchronized (rooms) {
                     if (stopped || !rooms.isCurrentLoop(this)) {
@@ -116,28 +132,52 @@ final class RoomGameLoop {
                     if (now - lastTickNanos < TICK_NANOS) {
                         return skipped(Status.NOT_DUE);
                     }
-                    long delay = Math.max(0, now - lastTickNanos - TICK_NANOS);
-                    List<PlayerInput> consumed = new ArrayList<>();
-                    int discarded = 0;
+                    delay = now - lastTickNanos - TICK_NANOS;
+                    Instant accessTime = rooms.controlTime();
+                    controls.entrySet().removeIf(entry ->
+                            now - entry.getValue().enqueuedAtNanos() >= CONTROL_TIMEOUT_NANOS
+                            || !validAccess(entry.getKey(), entry.getValue().binding(), accessTime));
                     for (int i = 0; i < MAX_INPUTS_PER_TICK; i++) {
                         QueuedInput queued = inputs.poll();
                         if (queued == null) {
                             break;
                         }
-                        if (now - queued.enqueuedAtNanos >= INPUT_TTL_MILLIS * 1_000_000L
-                                || !validOwner(queued.input)) {
+                        PlayerInput input = queued.input();
+                        long age = now - queued.enqueuedAtNanos();
+                        if (age >= INPUT_TTL_NANOS
+                                || (input.type() == PlayerInput.Type.MOVE_INPUT && age >= CONTROL_TIMEOUT_NANOS)
+                                || !validAccess(input.playerId(), queued.binding(), accessTime)) {
                             discarded++;
                             continue;
                         }
-                        consumed.add(queued.input);
+                        consumed.add(input);
+                        if (input.type() == PlayerInput.Type.MOVE_INPUT) {
+                            JoystickDirection direction = JoystickDirection.fromAxes(input.axisX(), input.axisY());
+                            if (direction.isCentered()) {
+                                controls.remove(input.playerId());
+                            } else {
+                                controls.put(input.playerId(), new Control(queued.binding(), direction,
+                                        queued.enqueuedAtNanos()));
+                            }
+                        }
                     }
-                    // 这是 B05 “输入纳入当前逻辑步”的提交点，替换/断线/结束不能在复核间插入。
-                    // 这里只做最多 32 项的身份检查和转移，绝不调用世界、网络或数据库。
-                    tick++;
+                    // Step cutoff. A later invalidation takes effect at the next cutoff. Finish prevents
+                    // later cutoffs, and a scheduler must fence publication of any in-flight result.
+                    stepControls = Map.copyOf(controls);
                     lastTickNanos = now;
-                    return new TickResult(Status.ADVANCED, tick, List.copyOf(consumed), discarded, delay);
                 }
             }
+            // DASH is consumed in FIFO order but has no world effect in B06-B. The final MOVE (or
+            // retained direction) gives each player at most one ordinary displacement this step.
+            for (UUID playerId : playerIds) {
+                Control control = stepControls.get(playerId);
+                if (control != null) {
+                    world.movePlayer(playerId, control.direction());
+                }
+            }
+            SharedWorldView snapshot = world.snapshot();
+            tick++;
+            return new TickResult(Status.ADVANCED, tick, List.copyOf(consumed), discarded, delay, snapshot);
         } finally {
             ticking.set(false);
         }
@@ -148,6 +188,7 @@ final class RoomGameLoop {
             stopped = true;
             inputs.clear();
             admissions.clear();
+            controls.clear();
             // 无定时任务或专属线程需要取消。已取得执行权但未提交的 tick 会看到 stopped。
         }
     }
@@ -160,24 +201,31 @@ final class RoomGameLoop {
         return inputs.size();
     }
 
-    private boolean validOwner(PlayerInput input) {
-        return rooms.acceptsInput(input) && connections.isCurrent(input.playerId(), input.session());
+    private ConnectionRegistry.Binding currentAccess(UUID playerId, WebSocketSession session, Instant now) {
+        return rooms.acceptsControl(this, playerId, session) ? connections.battleAccess(playerId, session, now) : null;
+    }
+
+    private boolean validAccess(UUID playerId, ConnectionRegistry.Binding binding, Instant now) {
+        return currentAccess(playerId, binding.session(), now) == binding;
     }
 
     private TickResult skipped(Status status) {
-        return new TickResult(status, tick, List.of(), 0, 0);
+        return new TickResult(status, tick, List.of(), 0, 0, null);
     }
 
     enum Status { ADVANCED, NOT_DUE, BUSY, STOPPED }
 
-    // 仅供内部调用者观察已经消费的输入，不是战场快照，也不授权重新应用这些历史命令。
-    record TickResult(Status status, long tick, List<PlayerInput> inputs, int discarded, long delayNanos) {
+    // The immutable snapshot belongs to ADVANCED only. Inputs are diagnostics and may never be replayed.
+    record TickResult(Status status, long tick, List<PlayerInput> inputs, int discarded, long delayNanos,
+            SharedWorldView snapshot) {
         long logicalTimeMillis() {
             return tick * TICK_MILLIS;
         }
     }
 
-    private record QueuedInput(PlayerInput input, long enqueuedAtNanos) { }
+    private record QueuedInput(PlayerInput input, ConnectionRegistry.Binding binding, long enqueuedAtNanos) { }
+
+    private record Control(ConnectionRegistry.Binding binding, JoystickDirection direction, long enqueuedAtNanos) { }
 
     private static final class Admission {
         final WebSocketSession session;

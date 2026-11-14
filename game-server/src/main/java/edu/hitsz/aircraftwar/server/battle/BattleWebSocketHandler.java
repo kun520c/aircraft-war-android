@@ -78,7 +78,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
                     requireUnexpired(deadline);
                     expireRooms();
                     requireUnexpired(deadline);
-                    previous[0] = connections.replace(player.playerId(), session);
+                    previous[0] = connections.replace(player.playerId(), session, deadline);
                     if (previous[0] != null && previous[0] != session) {
                         broadcast(rooms.disconnected(player.playerId(), previous[0]));
                     }
@@ -330,6 +330,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
 
     private void enqueueClose(WebSocketSession session, ConnectionState state, CloseStatus status) {
         state.closing = true;
+        connections.invalidateBattleAccess(state.player.playerId(), session);
         Outbound close = new Outbound(null, null, null, status);
         if (!state.outbox.offer(close)) {
             state.outbox.clear();

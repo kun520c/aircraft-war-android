@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -16,6 +17,10 @@ import java.util.UUID;
  * 后续世界推进与快照必须在同房执行权内、共享业务锁外完成。
  */
 public final class SharedWorld {
+    public static final int STEP_MILLIS = 40;
+    public static final double BASE_SPEED_PER_SECOND = 240.0;
+    private static final double DISTANCE_PER_STEP = BASE_SPEED_PER_SECOND * STEP_MILLIS / 1_000.0;
+
     private final String matchId;
     private final Map<UUID, PlayerAircraft> players;
 
@@ -62,6 +67,40 @@ public final class SharedWorld {
         }
     }
 
+    /** Immutable initialization data usable to verify a candidate before transferring ownership. */
+    public String getMatchId() {
+        return matchId;
+    }
+
+    public List<UUID> getPlayerIds() {
+        return List.copyOf(players.keySet());
+    }
+
+    /** Apply exactly one ordinary movement step for this player. The world owner calls at most once per tick. */
+    public void movePlayer(UUID playerId, JoystickDirection direction) {
+        PlayerAircraft player = requirePlayer(playerId);
+        Objects.requireNonNull(direction, "direction");
+        if (direction.isCentered() || player.hero.notValid()) {
+            return;
+        }
+        double halfWidth = player.hero.getWidth() / 2.0;
+        double halfHeight = player.hero.getHeight() / 2.0;
+        player.x = clamp(player.x + direction.getX() * DISTANCE_PER_STEP, halfWidth, LogicField.WIDTH - halfWidth);
+        player.y = clamp(player.y + direction.getY() * DISTANCE_PER_STEP, halfHeight, LogicField.HEIGHT - halfHeight);
+
+        // Keep the inherited integer center usable by legacy entity methods. Never integrate from it.
+        player.hero.setLocation(projectCenter(player.x, halfWidth, LogicField.WIDTH),
+                projectCenter(player.y, halfHeight, LogicField.HEIGHT));
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private static double projectCenter(double center, double halfSize, int fieldSize) {
+        return clamp(Math.round(center), Math.ceil(halfSize), Math.floor(fieldSize - halfSize));
+    }
+
     /** 单人只读查询；缺失或未知身份抛 IllegalArgumentException，不登记新玩家。 */
     public PlayerAircraftView playerView(UUID playerId) {
         return requirePlayer(playerId).view(playerId);
@@ -93,18 +132,22 @@ public final class SharedWorld {
         return player;
     }
 
-    // 只保存身份和实体；HP、坐标、有效性唯一存放在 hero 中，不建立第二套可变状态。
+    // Shared movement owns the exact center here. The hero supplies HP, dimensions and validity.
     private static final class PlayerAircraft {
         private final long entityId;
         private final HeroAircraft hero;
+        private double x;
+        private double y;
 
         private PlayerAircraft(long entityId, HeroAircraft hero) {
             this.entityId = entityId;
             this.hero = hero;
+            this.x = hero.getLocationX();
+            this.y = hero.getLocationY();
         }
 
         private PlayerAircraftView view(UUID playerId) {
-            return new PlayerAircraftView(playerId, entityId, EntityView.of(hero));
+            return new PlayerAircraftView(playerId, entityId, EntityView.of(hero), x, y);
         }
     }
 }
