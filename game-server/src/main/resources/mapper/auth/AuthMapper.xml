@@ -73,6 +73,11 @@
         WHERE player_id = #{playerId}
     </update>
 
+    <update id="disablePlayer">
+        UPDATE player_account SET status = 'DISABLED', auth_version = auth_version + 1
+        WHERE player_id = #{playerId} AND status != 'DISABLED'
+    </update>
+
     <update id="advanceVersion">
         UPDATE player_account SET auth_version = auth_version + 1 WHERE player_id = #{playerId}
     </update>
