@@ -83,6 +83,28 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
         }
     }
 
+    @Test
+    void commandAdmittedBeforeExpiryMayFinishAfterExpiry() throws Exception {
+        var tokens = account("s2_admission");
+        Client client = connect(tokens, "");
+        Thread caller = Thread.currentThread();
+        AtomicBoolean advanced = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (Thread.currentThread() == caller && advanced.compareAndSet(false, true)) {
+                clock.set(Instant.parse(value(tokens, "expiresAt")));
+            }
+            return invocation.callRealMethod();
+        }).when(observedRooms).create(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString());
+        handler.handleMessage(registry.find(players.getFirst()),
+                new TextMessage(command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")));
+        assertThat(advanced).isTrue();
+        var created = receive(client);
+        assertRoom(created, "WAITING", 1);
+        denied(client, command("READY", created.path("roomId").asText(), 2, "{\"ready\":true}"),
+                "UNAUTHENTICATED", 1008);
+    }
+
     private AtomicBoolean expireInsideCleanup(Instant expiry) {
         Thread caller = Thread.currentThread();
         AtomicBoolean advanced = new AtomicBoolean();

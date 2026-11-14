@@ -77,6 +77,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
                 synchronized (connections) {
                     requireUnexpired(deadline);
                     expireRooms();
+                    requireUnexpired(deadline);
                     previous[0] = connections.replace(player.playerId(), session);
                     if (previous[0] != null && previous[0] != session) {
                         broadcast(rooms.disconnected(player.playerId(), previous[0]));
@@ -85,9 +86,11 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
             });
         } catch (AuthFailure invalid) {
             ConnectionRegistry.close(session, CloseStatus.POLICY_VIOLATION);
+            flushPending();
             return;
         } catch (DataAccessException unavailable) {
             ConnectionRegistry.close(session, CloseStatus.SERVER_ERROR);
+            flushPending();
             return;
         }
         if (previous[0] != null && previous[0] != session) {
@@ -150,7 +153,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
                 if (deadline != null) requireUnexpired(deadline);
                 expireRooms();
                 if (oversized) enqueueClose(session, state, CloseStatus.TOO_BIG_TO_PROCESS);
-                else processMessage(session, state, request);
+                else processMessage(session, state, request, deadline);
             }
         }
     }
@@ -171,7 +174,8 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    private void processMessage(WebSocketSession session, ConnectionState state, JsonNode request) {
+    private void processMessage(WebSocketSession session, ConnectionState state, JsonNode request,
+            java.time.Instant deadline) {
         Long requestSeq = safeSequence(request);
         if (!validEnvelope(request) || requestSeq == null) {
             sendError(session, state, "INVALID_INPUT", "消息信封或序号无效", requestSeq);
@@ -194,13 +198,14 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
         // 合法信封占用序号，即使业务类型尚未支持，也不能反复重放同一请求。
         state.lastClientSeq = requestSeq;
         try {
-            processBusiness(session, state, request, requestSeq);
+            processBusiness(session, state, request, requestSeq, deadline);
         } catch (RoomManager.RoomException invalid) {
             sendError(session, state, invalid.code, invalid.getMessage(), requestSeq);
         }
     }
 
-    private void processBusiness(WebSocketSession session, ConnectionState state, JsonNode request, long requestSeq) {
+    private void processBusiness(WebSocketSession session, ConnectionState state, JsonNode request, long requestSeq,
+            java.time.Instant deadline) {
         String type = request.path("type").asText();
         JsonNode payload = request.path("payload");
         String roomId = request.path("roomId").isNull() ? null : request.path("roomId").asText();
@@ -216,15 +221,19 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
             case "CREATE_ROOM" -> {
                 require(roomId == null && payload.size() == 1 && payload.path("difficulty").isTextual(),
                         "CREATE_ROOM 需要 null roomId 和 difficulty 字符串");
+                // Final admission after cleanup and payload validation; expiry does not cancel an admitted call.
+                requireUnexpired(deadline);
                 broadcast(rooms.create(state.player, session, payload.path("difficulty").asText()));
             }
             case "JOIN_ROOM", "LEAVE_ROOM", "RESUME", "READY" -> {
                 require(roomId != null && roomId.matches("[A-Za-z0-9_-]{12}"), "需要有效的 12 位房间码");
                 if (type.equals("READY")) {
                     require(payload.size() == 1 && payload.path("ready").isBoolean(), "ready 必须是布尔值");
+                    requireUnexpired(deadline);
                     broadcast(rooms.ready(playerId, session, roomId, payload.path("ready").booleanValue()));
                 } else {
                     require(payload.isEmpty(), "此消息的 payload 必须为空对象");
+                    requireUnexpired(deadline);
                     switch (type) {
                         case "JOIN_ROOM" -> broadcast(rooms.join(state.player, session, roomId));
                         case "LEAVE_ROOM" -> broadcast(rooms.leave(playerId, session, roomId));
