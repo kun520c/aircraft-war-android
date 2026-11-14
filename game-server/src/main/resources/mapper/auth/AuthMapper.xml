@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="edu.hitsz.aircraftwar.server.auth.AuthMapper">
+
+    <resultMap id="credentials" type="edu.hitsz.aircraftwar.server.auth.CredentialUser" autoMapping="false">
+        <constructor>
+            <idArg name="playerId" column="player_id" javaType="java.lang.String"/>
+            <arg name="username" column="username" javaType="java.lang.String"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+            <arg name="password" column="password_hash" javaType="java.lang.String"/>
+            <arg name="status" column="status" javaType="edu.hitsz.aircraftwar.server.account.PlayerAccount$Status"/>
+            <arg name="authVersion" column="auth_version" javaType="_long"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="session" type="edu.hitsz.aircraftwar.server.auth.AuthRows$Session" autoMapping="false">
+        <constructor>
+            <idArg name="sessionId" column="session_id" javaType="java.lang.String"/>
+            <arg name="playerId" column="player_id" javaType="java.lang.String"/>
+            <arg name="authVersion" column="auth_version" javaType="_long"/>
+            <arg name="accessExpiresAt" column="access_expires_at" javaType="java.time.LocalDateTime"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="expiresAt" column="expires_at" javaType="java.time.LocalDateTime"/>
+            <arg name="revokedAt" column="revoked_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="refresh" type="edu.hitsz.aircraftwar.server.auth.AuthRows$Refresh" autoMapping="false">
+        <constructor>
+            <idArg name="sessionId" column="session_id" javaType="java.lang.String"/>
+            <arg name="usedAt" column="used_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="access" type="edu.hitsz.aircraftwar.server.auth.AuthRows$Access" autoMapping="false">
+        <constructor>
+            <idArg name="playerId" column="player_id" javaType="java.lang.String"/>
+            <arg name="username" column="username" javaType="java.lang.String"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+            <arg name="sessionId" column="session_id" javaType="java.lang.String"/>
+            <arg name="authVersion" column="auth_version" javaType="_long"/>
+            <arg name="accessExpiresAt" column="access_expires_at" javaType="java.time.LocalDateTime"/>
+            <arg name="expiresAt" column="expires_at" javaType="java.time.LocalDateTime"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="credentialColumns">
+        player_id, username, nickname, password_hash, status, auth_version, created_at
+    </sql>
+
+    <select id="credentialsByUsername" resultMap="credentials">
+        SELECT <include refid="credentialColumns"/> FROM player_account
+        WHERE username = #{username}
+    </select>
+
+    <!-- 所有认证写事务先锁玩家，随后才锁会话和 refresh，保持全局锁顺序。 -->
+    <select id="lockPlayer" resultMap="credentials">
+        SELECT <include refid="credentialColumns"/> FROM player_account
+        WHERE player_id = #{playerId} FOR UPDATE
+    </select>
+
+    <!-- 唯一的正式注册入口；不更新或激活 A1 的无凭据记录。 -->
+    <insert id="register">
+        INSERT INTO player_account
+            (player_id, username, nickname, password_hash, status, auth_version, created_at)
+        VALUES (#{playerId}, #{username}, #{nickname}, #{passwordHash}, 'ACTIVE', 0, #{now})
+    </insert>
+
+    <update id="advanceLogin">
+        UPDATE player_account SET auth_version = auth_version + 1, last_login_at = #{now}
+        WHERE player_id = #{playerId}
+    </update>
+
+    <update id="advanceVersion">
+        UPDATE player_account SET auth_version = auth_version + 1 WHERE player_id = #{playerId}
+    </update>
+
+    <delete id="deleteSession">
+        DELETE FROM auth_session WHERE player_id = #{playerId}
+    </delete>
+
+    <insert id="insertSession">
+        INSERT INTO auth_session
+            (session_id, player_id, auth_version, access_token_hash, access_expires_at, created_at, expires_at)
+        VALUES (#{session.sessionId}, #{session.playerId}, #{session.authVersion}, #{accessHash},
+                #{session.accessExpiresAt}, #{session.createdAt}, #{session.expiresAt})
+    </insert>
+
+    <insert id="insertRefresh">
+        INSERT INTO auth_refresh_token (token_hash, session_id, issued_at)
+        VALUES (#{hash}, #{sessionId}, #{now})
+    </insert>
+
+    <select id="locateRefreshPlayer" resultType="java.lang.String">
+        SELECT s.player_id FROM auth_refresh_token r
+        JOIN auth_session s ON s.session_id = r.session_id
+        WHERE r.token_hash = #{hash}
+    </select>
+
+    <!-- 使用当前读，不能重用 REPEATABLE READ 中定位阶段的旧快照。 -->
+    <select id="lockSession" resultMap="session">
+        SELECT session_id, player_id, auth_version, access_expires_at, created_at, expires_at, revoked_at
+        FROM auth_session WHERE player_id = #{playerId} FOR UPDATE
+    </select>
+
+    <select id="lockRefresh" resultMap="refresh">
+        SELECT session_id, used_at FROM auth_refresh_token WHERE token_hash = #{hash} FOR UPDATE
+    </select>
+
+    <update id="consumeRefresh">
+        UPDATE auth_refresh_token SET used_at = #{now} WHERE token_hash = #{hash} AND used_at IS NULL
+    </update>
+
+    <update id="rotateAccess">
+        UPDATE auth_session SET access_token_hash = #{hash}, access_expires_at = #{expiresAt}
+        WHERE session_id = #{sessionId}
+    </update>
+
+    <update id="revoke">
+        UPDATE auth_session SET revoked_at = #{now} WHERE session_id = #{sessionId} AND revoked_at IS NULL
+    </update>
+
+    <!-- 单条查询同时验证账号状态、凭据版本及撤销状态，避免拼接多个不一致快照。 -->
+    <select id="access" resultMap="access">
+        SELECT p.player_id, p.username, p.nickname, s.session_id, s.auth_version,
+               s.access_expires_at, s.expires_at, p.created_at
+        FROM auth_session s JOIN player_account p ON p.player_id = s.player_id
+        WHERE s.access_token_hash = #{hash} AND s.revoked_at IS NULL
+          AND p.status = 'ACTIVE' AND p.password_hash IS NOT NULL AND p.auth_version = s.auth_version
+    </select>
+
+</mapper>

@@ -32,11 +32,11 @@ class AccountMigrationTest extends MySqlIntegrationTest {
     @Test
     void cleanContainerIsMigratedToInnoDbWithTheExpectedKeysAndPrecision() throws Exception {
         assertThat(database.isShouldBeReused()).isFalse();
-        assertThat(flyway.info().applied()).hasSize(1);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
+        assertThat(flyway.info().applied()).hasSize(2);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("2");
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
         assertThat(jdbc.queryForList("SHOW TABLES", String.class))
-                .containsExactlyInAnyOrder("player_account", "flyway_schema_history");
+                .containsExactlyInAnyOrder("player_account", "auth_session", "auth_refresh_token", "flyway_schema_history");
         assertThat(jdbc.queryForObject("""
                 SELECT ENGINE FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'player_account'
@@ -81,7 +81,7 @@ class AccountMigrationTest extends MySqlIntegrationTest {
 
             assertThat(restartedAccounts.findByUsername("RESTART_PILOT")).contains(original);
             assertThat(restartedFlyway.migrate().migrationsExecuted).isZero();
-            assertThat(restartedFlyway.info().applied()).hasSize(1);
+            assertThat(restartedFlyway.info().applied()).hasSize(2);
         }
 
         assertThat(jdbc.queryForList("SELECT * FROM flyway_schema_history")).isEqualTo(originalHistory);
