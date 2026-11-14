@@ -1,0 +1,74 @@
+# Git 收口记录 G01 / G02 / G03
+
+记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
+
+最新状态见 [G03-S2 最终集成](#g03-s2-integration)：#22 已合入 #15，#15～#20 已按序 Merge Commit 合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。以下 G01/G02/G03 各段保留当时结论，不代表当前仍阻塞。
+
+- 整理前及本次结束时远端 main：`7124539f094001ff28c4b949549fd6372c4c300c`；本地 main 为 `ce2d0647c99d08f3d8376acc5b7ca46e249e4498`，未更新。
+- 正式依赖顺序：#12 → #13 → #14 → #15 → #16 → #17 → #18 → #19 → #20。每个 head 包含前一 head；当前 #12 base 为 main，后续 PR 的 base 是前一 PR 的 head 分支。
+- #12 `24b847fb5a9303e6d6956e2b167b274e956a3abf`、#13 `590170f19a9c18adc10c4eabcbab5af99a2a5958`、#14 `7f921200812acb9570826c69d81ac251e47daa89` 均仍为开放 Draft，未改 base、未合并，无 Merge Commit。GitHub 对当前各自 base 显示 CLEAN；改 base 后仍须重新检查。
+- #13、#14 修改双方共管协议，GitHub 没有评审记录；项目 AGENTS.md 要求双方审核。#14 当前仅在握手时认证，退出、过期、禁用等不会撤销已建立的连接；当前仅支持 PING/PONG，此限制须在允许后续受保护业务前解决或完成明确的安全边界评审。鉴于本批须整体通过准入，暂停合并；代码重点审查不等于完整安全审计。
+- 在固定提交的 `git archive` 临时导出中分别运行 `game-server/./gradlew clean test build --no-daemon --console=plain`：#12 通过 111 项、#13 通过 202 项、#14 通过 249 项，失败、错误、跳过均为 0。MySQL 使用 Testcontainers 临时容器。#14 对应 game-core 同命令通过 403 项，失败、错误、跳过均为 0。Java 21.0.13，Docker 29.9.2。证据保留于 `/private/tmp/aircraft-g01-d7ng0E`，属临时文件。
+- 三个固定 head 均无 GitHub Check Runs 或提交状态；Actions 查询无运行记录，不能视为 CI 通过。GitHub #12～#14 无已提交评审及 review threads。独立访客实现 #9/#10 与账号设计 #11 仍为开放 Draft，暂保留待后续评估归档。
+- G01-A 后续：完成双方协议评审并处理或明确接受 WebSocket 在线撤销边界；重新核验远端 SHA、差异、检查和测试，然后按 #12 → #13 → #14 逐项使用 Merge Commit；每次完成后复核并为下一项更新 base。禁止 squash/rebase 和删分支。
+- G01-B 先等待 G01-A 完成，再依次核查 #15、#16、#17 的新 base、差异、并发边界、评审及回归；G01-C 随后以同样方式处理 #18、#19、#20。当前均未合并。
+- `feature/server-shared-world` 当前 `177df6ec2ca4ec686a870e1f6b7352f6a70f6f98` 包含现有远端 main，可在现有分支继续开发；未来 merge commit 产生后须重新检查其祖先关系。旧分支及访客方案可能需要整理，未经评估不删除。
+- 原工作树上的 Handler 空行修改、Core 学习稿、课程 ZIP、未命名目录保留；未使用 stash、reset、clean、额外 worktree 或切换分支。本记录为当前开发分支上的新建未跟踪文件，尚未提交或推送。
+
+## 2026-11-14 补充指令后的 G01-A 收口
+
+- 用户确认 Android 尚未开始开发，协议 v1 是后端暂定开发基线；客户端开发时联合验收，并未声称双方批准。缺少 Android 评审不再单独阻止本批合并。`docs/PROTOCOL.md` 的这一说明及安全门禁目前仅为开发分支本地未提交改动，未进入 main。
+- #14 风险评估：握手时数据库验证 Bearer，注册表按玩家替换连接并条件删除旧回调；已建立连接在退出、禁用、Token 过期、刷新或新登录后不主动撤销，故仍可能进行 PING/PONG。当前仅开放心跳、未知业务类型拒绝，有限接受该边界，不代表完整在线授权；涉及房间/战斗的连接生命周期不可沿用此假设。受保护的房间和战斗业务正式合并前，须评审并解决或明确接受注销、禁用和到期的安全语义，并验证替换与并发边界；不得逐帧访问 MySQL。
+- #12 已合并：Merge Commit `318cd31ec82f52ef7578b357e523f980ad269102`，父提交依次为原 main `7124539f094001ff28c4b949549fd6372c4c300c`、head `24b847fb5a9303e6d6956e2b167b274e956a3abf`。
+- #13 已合并：Merge Commit `70ad9684fd6ffbbf7ad656556b28cbab91ac8880`，base 改为 main 后 merge-base 为 #12 head，增量仅 #13 自身提交。
+- #14 已合并：Merge Commit `af5b00b02c3583f95d582ac5d22646baec62d37c`，base 改为 main 后 merge-base 为 #13 head，增量仅 #14 自身提交。最终 main 与 #14 head 的文件树一致。三次合并均使用 Merge Commit 且保留源分支。
+- 本轮重新核验 head 未变化，沿用本日固定提交的实际回归：服务端 #12 111、#13 202、#14 249 项，Core #14 403 项，均无失败/错误/跳过；未重新运行。三个 head 无 GitHub Check Runs，不能称 CI 已通过。
+- #15～#20 仍是开放 Draft；#15 base 仍为 `feature/server-websocket-foundation`，改 base 前须先完成上述安全门禁，随后核验真实差异、冲突、测试与协议验收安排；本轮未操作 G01-B/C。#9～#11 保持开放，旧分支未删除。
+- 现有 `feature/server-shared-world` 包含 #14 head，但不包含 main 新增的三个 Merge Commit：merge-base 为 `7f921200812acb9570826c69d81ac251e47daa89`，main 独有 3 个合并提交、开发分支独有 14 个提交。可继续开发 B06-B；后续整合时须重新核查并保留合并历史。
+- 原本地修改、未跟踪个人文件及本跟踪文档保留。未切换、stash、重置或清理工作树；本地 main 仍是旧引用。
+
+## 2026-11-14 G02 安全门禁与交接
+
+- 通过 GitHub 连接器复核：main `af5b00b02c3583f95d582ac5d22646baec62d37c`；#15～#20 均为开放 Draft，仍依次以先前特性分支为 base，未合并。#9～#11 均为开放 Draft。SSH DNS 在本执行环境不可用，未更新本地远端引用；`gh auth status` 未通过，不能据此断定凭据永久失效。
+- **门禁不通过**：#15 Handler 从握手 principal 保存身份，业务消息只在 `connections` Monitor 内检查连接是否当前，然后修改房间；未核对会话是否退出、失效、过期或账号被禁用。新密码登录只替换数据库会话，除非建立新 WS，旧 WS 仍是注册表当前连接。refresh 轮换同样不撤销已连接 WS。`ConnectionRegistry` 条件删除与共用 Monitor 能保护已登记的新连接免受旧连接迟到消息/关闭回调影响，但不能证明账号授权仍有效。数据库故障时现有连接的房间操作不查库，因此不会安全失败。
+- **并发边界**：在锁外先查库、再取得房间锁提交仍有 TOCTOU；注销、刷新、禁用或新登录可能在检查和修改之间提交。仅按固定时间轮询亦不能保证立即撤销。需要先明确单实例/多实例、管理端禁用入口和授权线性化语义；建议把会话版本/到期身份绑定连接，所有会话变更与受保护提交在统一可证明的同步/事务边界排序，成功撤销后条件失效连接，过期按服务端时间判断，数据库失败安全拒绝。数据库认证和网络发送不得持房间全局锁；跨进程或直接改库必须有一致性机制，不能假设本地事件可靠。实现须独立提交并覆盖退出、刷新重放、到期、禁用、新登录、旧回调、数据库故障和受控并发交错；再逐 PR 回归。方案仍需按实际部署与约束细化，不宣称已有修复。
+- 按用户门禁停止 #15～#20 合并，未改 base、未关闭分支。B06-B 不能从当前 main 直接开始：main 尚无 B05/B05.1/B06-A；现有功能分支可做隔离研究，但安全修复和依赖链集成后需重新核对基线。
+- 本轮指南见 [Android 交接](../ANDROID_BACKEND_INTEGRATION_GUIDE.md)。固定历史测试：#14 服务端 249、Core 403；#20 PR 报告服务端 348、Core 425，均为此前结果，不是本轮重跑。当前环境 Docker socket 访问被拒绝，真实 MySQL/WebSocket 回归本轮未运行。
+- GitHub 当前开放 PR 共 9 个（#9～#11、#15～#20）。#9/#10 已被正式账号路线替代，但仍有独立测试矩阵、实现和历史资料，尚未逐条确认全部可保留；#11 原设计与 main 的实现文档并非相同内容，未完成逐项核对。三者暂不关闭或标记已完整迁移。
+- #1～#8 的远端 head 已被 main 包含，且未作为当前开放 PR 的 head/base；本地 worktree 清单未显示它们被检出。可供后续人工删除的候选为 `docs/taskbook-sync-20261109`、`feature/core-00-baseline`、`feature/core-00b-contract`、`feature/core-01-geometry`、`feature/core-02a-world`、`feature/core-02b1-combat`、`feature/core-02b2-shoot-factory`、`feature/core-legacy-completion`；删除前仍应复核远端和协作者需求。本轮未删除。`feature/server-account-persistence` 有本地 worktree，`feature/server-websocket-foundation` 是 #15 的 base，均暂保留。
+- **本轮补充测试**：上文 Docker socket 被拒绝属于受限沙箱内首次检查；后续获得运行权限后，在 `/private/tmp/aircraft-g02-main-rfL5PM` 导出的 main `af5b00b` 上，使用 Gradle 8.14.3、Java 21、隔离 Gradle 缓存执行 `test build --offline --no-daemon --console=plain`：Core 38 suites/403 tests，server 18 suites/249 tests，失败、错误、跳过均为 0，二者 BUILD SUCCESSFUL。服务端测试包含真实 MySQL/HTTP/WebSocket 回归；这些是 #14 main 基线，不是 #15 的安全门禁验证。Gradle 原始输出保留于执行会话，JUnit XML 位于上述临时目录各模块 `build/test-results/test/`，属临时文件。
+
+<a id="g03-security-gate"></a>
+## 2026-11-14 G03 安全门禁与长期证据
+
+- **审查结论**：实际源码支持在线授权缺口，主档案沿用 [P-019](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03)，验收沿用 [V-002](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#v002-g03)。当前没有生产修复提交；数据库复核、同步失效与有界有效期仅为候选方案。最小 logout → 旧 WS READY 场景未做专项红灯复现，不能把基线通过记成安全绿灯。
+- **基线与回归**：G03 经 SSH 443 核实 main 为 `af5b00b02c3583f95d582ac5d22646baec62d37c`，与 #14 Merge Commit 一致。已有临时独立 clone `/private/tmp/aircraft-g03-20261114` 的 `fix/g03-websocket-session-auth` 停在 #15 head `1f3320540e915b54049d2358ea2b99f5ab42c0ce`，尚无修复提交。在其 `game-server/` 执行 `./gradlew test --no-daemon --console=plain`，BUILD SUCCESSFUL，20 suites / 272 tests，失败/错误/跳过均为 0；真实 MySQL/HTTP/WebSocket 原回归通过，不证明在线撤销。Java 21.0.13、Gradle 8.14.3、Docker 29.9.2；初始沙箱 Docker/网络访问失败后获执行权限，不能记成测试一直被环境阻塞。原始输出在 G03 执行记录，XML 位于该 clone 的 `game-server/build/test-results/test/`，是可清理的临时证据。
+- **PR 复核**：本次文档补录再次通过 GitHub 连接器确认 #14 已合并、#15～#20 均 OPEN/Draft，head 未改变：#15 `1f3320540e915b54049d2358ea2b99f5ab42c0ce`；#16 `be7cab1f23de09071d0059640ae1a1e13bb3dcc6`；#17 `c449819e000cb6e95d41c603a6fa46c6edc27e2b`；#18 `e3d899ad0671412462a3537880f01f2c82ae0a6e`；#19 `36665a860a1cc9ee7eab90156692aca48df0577d`；#20 `177df6ec2ca4ec686a870e1f6b7352f6a70f6f98`。base 仍为前一开发分支（#15 base 为 `feature/server-websocket-foundation`），未执行后续合并或改变 base。
+- **安全集成顺序**：先实现修复并验证 V-002，再按 #15 → #16 → #17 → #18 → #19 → #20 核查及普通 Merge Commit 合并。若 #15 head 改变，必须重新检查下游旧祖先关系与真实差异；每次复核 main SHA、父提交、最终文件树和安全行为。B06-B 最终起点尚未确定，不把当前 main 或旧 #20 head 误记为已完成安全集成的起点。
+- **归档**：G03 已向 #9/#10 添加访客方案退役说明并关闭，保留 PR 历史与分支；#11 仍含有效设计且被现行文档引用，保持 OPEN/Draft。本次补录复核上述状态，没有再次关闭或评论。G03 核查远端为 21 个分支，未删除任何远端分支，历史 Core 清理候选仍须执行前复核。
+- **文档保存与提交边界**：本次扩充既有主档案并同步本记录、路线图、现有 Android 指南与 PROTOCOL，不创建重复指南或问题档案。原工作树留在 `feature/server-shared-world`；原有文档成果继续保留，Handler 空行、Core 学习稿、课程 ZIP 与未命名目录不纳入文档提交。文档须基于最新开发链独立保存，待 G03 修复与文档收口时核查最终增量，不能把 #15 引入、后续持续修改的路线图提前覆盖到旧 main；文档提交不构成生产修复或解除合并门禁。
+- **本次文档分支**：在临时独立 clone `/private/tmp/aircraft-g03-docs-k0uxuq2j/repository` 创建 `docs/g03-online-authorization-20261114`，基于当前最新开发链 `177df6ec2ca4ec686a870e1f6b7352f6a70f6f98`，只保存上述五份文档（包含其已有交接成果）。本分支用于单独提交及 Draft 审阅，后续随 G03 修复收口，不直接合入旧 main；原工作区不切分支、不暂存或提交其他用户内容。
+- **补录检查**：五份文档的 31 个 JSON 样例解析通过，78 处本地链接目标、新增显式锚点及引用式链接检查通过；P/H/D 原有编号保持，P-019 未重复，V-002 的 14 项均未勾选。文档差异空白检查通过。范围外原有未提交文件经 SHA-256 比对未变；本次没有改生产代码、重跑 Java 测试或执行 Android 联调。
+
+
+<a id="g03-s2-integration"></a>
+## 2026-11-14 G03-S1/S2 最终集成收据
+
+- 起始重新核对 main `af5b00b02c3583f95d582ac5d22646baec62d37c`、#15 `1f3320540e915b54049d2358ea2b99f5ab42c0ce`、#21 `8db6ac038b67b2643735129c50e5b166fe509317`、#22 `44b26945979e46e9bea521968df0954724809ce4`。复用 `/private/tmp/aircraft-g03-20261114` 隔离 clone，未操作原工作区分支和未提交内容。
+- S1 红灯 `10a2afffaddb68e39ba0b354fefeed719af8580c`、生产修复 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946`；S2 红灯 `1881129ca64f5e6f0aa2bec39301fe2075ef5d48`、最小修复 `f21432a9a7c943404c29f0e75cc131d0264ffcdc`、#22 最终审核 head `4ce92330b5c6a936be00f27e15b41846ac9f5b8a`。
+- [#22](https://github.com/kun520c/aircraft-war-android/pull/22) 以 Merge Commit `7e84f115b5e86470c1da1e6e139fcec7e1518d90` 合入 `feature/server-room-lobby`，与审核 head 全树一致；正常向每层合入更新父分支后，原子、非强推发布五个分支。
+
+| PR | 通过回归的开发分支 head | 合入 main 的 Merge Commit | server 测试 / 失败 / 错误 / 跳过 |
+| --- | --- | --- | --- |
+| [#15](https://github.com/kun520c/aircraft-war-android/pull/15) | `7e84f115b5e86470c1da1e6e139fcec7e1518d90` | `84b9dc9293f39a81878bb6d02e2be53ffb6e45b9` | 300 / 0 / 0 / 0 |
+| [#16](https://github.com/kun520c/aircraft-war-android/pull/16) | `05a47698d0aba853a49142ba9c685e83dac1f7b8` | `b5b61bf20c23bff64fc7769fad3a4f8b53cc7736` | 320 / 0 / 0 / 0 |
+| [#17](https://github.com/kun520c/aircraft-war-android/pull/17) | `b80054fea8ccdb944f8b83dea7f23a698a0e26ad` | `9294a31050a10b63ebe71a212b249438f6d6029d` | 327 / 0 / 0 / 0 |
+| [#18](https://github.com/kun520c/aircraft-war-android/pull/18) | `eb826d70cf613c739acc5ae4b068b2fa6d016878` | `ee9bfc10f83f43d5b3000ae4020d82c0af399590` | 355 / 0 / 0 / 0 |
+| [#19](https://github.com/kun520c/aircraft-war-android/pull/19) | `f47ac8ab4ed00ccb6daae6d5399fa00b1d754dde` | `d2114304c3c6b7474d78f027bee75db807dc2f25` | 376 / 0 / 0 / 0 |
+| [#20](https://github.com/kun520c/aircraft-war-android/pull/20) | `f178f117ee3a69a36c34db943948811e5d0e0327` | `902403ffec472833810899072dc30dae9f237f29` | 376 / 0 / 0 / 0 |
+
+- 每层真实执行 `game-server/./gradlew clean test build --no-daemon --console=plain`，MySQL Testcontainers、HTTP/WebSocket 均执行；最终 Core 同命令 39 suites/425 项全通过，0 失败/错误/跳过。#18 首次因 Handler 构造器测试夹具未适配编译失败，修复后完整重跑 355 项通过。未声称 GitHub Actions、Android、WSS 或多实例通过。
+- 每层安全生产文件及专项测试与 #22 一致；保留 RoomManager 状态机/Monitor 和 RoomGameLoop 队列/方向模型，40ms 步不查库。合入 main 前后逐次核验预期 tree、实际双亲及安全提交祖先关系；没有重写 #12～#14 或丢弃后续业务改动。
+- #21 文档分支从原 head 普通 merge 最新 main，人工保留历史与当前证据。相对业务 main 只修改文档；Before/After 的 23 个 S1 固定源码片段、S2 到期补测、Android 规则和原有工程记录共同保留。文档 PR 的最终合并状态及 main SHA 由 GitHub PR 和最终 evidence manifest 记录，本文不自引尚未生成的提交 SHA。
+- B06-B 以包含 `902403ffec472833810899072dc30dae9f237f29` 的最新 main 为基线；文档收口不会改变已测代码。#11 仍为设计参考，本轮未处理其他历史 PR；全部远端源分支保留。未来网络游戏输入授权、消费时撤销及方向安全停止尚待独立验收，不因本次合并视为完成。
+- 长期证据：`/Users/kun/Documents/Reports/aircraft-war-android/2026-11-14-G03-S2-test-evidence/`，含原始红/绿/各层回归日志、XML、preflight/merged 收据及 manifest；S1 的原证据目录保留。原工作区 `feature/server-shared-world`/`177df6e` 的 tracked diff、status 与 untracked 哈希单独核对，未 stash/reset/clean、未改分支、未纳入提交。
