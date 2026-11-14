@@ -1,6 +1,6 @@
 # B06-A｜双玩家共享世界与只读快照
 
-实现固定在 [f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[实际构建、用例数量与环境限制](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)集中维护于进度文档。B05 档案补录是独立提交 `964f9e9`。
+[Draft PR #20](https://github.com/kun520c/aircraft-war-android/pull/20)（base `refactor/server-joystick-input`，未合并）。实现固定在 [f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[实际构建、用例数量与环境限制](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)集中维护于进度文档。B05 档案补录是独立提交 `964f9e9`。
 
 ## 源码取舍：新增世界，组合复用
 

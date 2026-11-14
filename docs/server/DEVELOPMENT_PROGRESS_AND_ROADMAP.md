@@ -150,6 +150,7 @@ cd game-server
 **B06-A 双玩家世界基础完成，B06-B/C/D 尚未完成。双玩家世界模型和快照基础已实现，尚未接通可玩的联机战场。**
 
 - **核实基线**：本地与远端 #19 head 均为 `36665a860a1cc9ee7eab90156692aca48df0577d`，#19 为 OPEN/Draft，base `feature/server-room-loop`；远端 main 为 `7124539f094001ff28c4b949549fd6372c4c300c`，已包含在当前链中。普通 fetch 后在固定项目目录创建 `feature/server-shared-world`，本轮 Draft 的 base 为 `refactor/server-joystick-input`。未创建 worktree、变基、强推、合并或关闭历史 PR。
+- **Draft PR**：[#20](https://github.com/kun520c/aircraft-war-android/pull/20)，OPEN/Draft，base `refactor/server-joystick-input`，head `feature/server-shared-world`，已普通推送；未合并。生产及测试固定在下述 f60cc68，后续提交仅补文档证据和 PR 链接。
 - **实现与证据**：[f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)。新增 `SharedWorld`、`PlayerAircraftView`、`SharedWorldView`，实际拥有两架英雄，提供校验初始化、稳定身份、真实伤害和死亡、单人只读查询及整局不可变快照。采用 Core 组合复用，旧 `CoreWorld`、单机视图、实体/难度规则和所有原测试断言保持。详见 [B06-A 生产源码指南](B06_A_SHARED_WORLD_GUIDE.md)。
 - **档案补录**：[964f9e9](https://github.com/kun520c/aircraft-war-android/commit/964f9e9e9ac3ddf273d5fffee9c2dfdc1024db90) 完善 H-012、H-013、P-024、P-025、D-011、V-017，V-016 补入 B05 第一轮讲解/部分口头复核，独立编码调试能力仍待验收。B06-A 新增 H-014/D-012，不把设计预防记成线上事故。
 - **范围边界**：初始 HP 来自显式服务端参数，不代表三档难度已应用。已提供包含只读集合与不可变嵌套值的领域快照，尚无网络 DTO 或 SNAPSHOT 广播；没有伪造 tick、空 step、敌机/Boss/得分。世界须外部串行访问；未来在同房执行权内、全局锁外推进并复制。未改 Handler、RoomManager 或 RUNNING 发布行为。
