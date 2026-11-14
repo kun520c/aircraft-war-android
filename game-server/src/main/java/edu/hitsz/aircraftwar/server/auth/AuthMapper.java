@@ -17,6 +17,8 @@ public interface AuthMapper {
 
     int advanceLogin(@Param("playerId") String playerId, @Param("now") LocalDateTime now);
 
+    int disablePlayer(@Param("playerId") String playerId);
+
     int advanceVersion(@Param("playerId") String playerId);
 
     int deleteSession(@Param("playerId") String playerId);
