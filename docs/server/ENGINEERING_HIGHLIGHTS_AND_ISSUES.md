@@ -1,5 +1,8 @@
 # 飞机大战 Java 后端｜工程亮点、技术难题与设计决策档案
 
+> 2026-11-14 当前状态：G03-S1 安全修复、G03-S2 到期准入修复及 #15～#20 顺序集成已完成，业务 main 为 `902403ffec472833810899072dc30dae9f237f29`。见 [最终集成证据](#p019-g03-s2-integration)。下文 G03 / S1 历史状态按各自时点保留；P-019/V-002 的空闲通知、心跳、未来输入和 Android 等未验收范围仍开放。
+
+
 > 长期维护主档案。首次建立：2026-11-12（Asia/Shanghai）。初次归档和 B03-A 发送设计复核的代码基线为 `88267e4aa22d886753e85e1644f8a8635b7d63fc`，分支 `feature/server-room-lobby`。
 
 导航：[项目现状](#chapter-1) · [工程亮点](#chapter-2) · [问题日志](#chapter-3) · [架构决策](#chapter-4) · [简历草稿](#chapter-5) · [待验证事项](#chapter-6) · [长期更新](#chapter-7)
@@ -49,7 +52,7 @@ B05.1（2026-11-14）纠正了用户源码学习发现的移动语义偏差：�
 
 B06-A（2026-11-14）完成真实双玩家世界、稳定实体关联、状态隔离与不可变快照，见 H-014、D-012。B06-B/C/D 尚未完成；世界未接到房间或网络，不代表可玩联机战场。
 
-G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，沿用 [P-019 的安全门禁审查](#p019-g03)和 [V-002 验收矩阵](#v002-g03)。当前 main 已合并 #12～#14，#15～#20 因安全门禁未合并；#15 基线 272 项回归通过不证明在线撤销安全。尚无生产修复，不新增已完成亮点或架构决策。以下早期 Git / 测试记录保留其历史时间范围，最新状态见 [Git 收口记录](GIT_INTEGRATION_TRACKER.md#g03-security-gate)。
+**以下为修复前 G03 历史快照，当前结果见 [G03-S2](#p019-g03-s2-integration)。** G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，沿用 [P-019 的安全门禁审查](#p019-g03)和 [V-002 验收矩阵](#v002-g03)。当前 main 已合并 #12～#14，#15～#20 因安全门禁未合并；#15 基线 272 项回归通过不证明在线撤销安全。尚无生产修复，不新增已完成亮点或架构决策。以下早期 Git / 测试记录保留其历史时间范围，最新状态见 [Git 收口记录](GIT_INTEGRATION_TRACKER.md#g03-security-gate)。
 
 ### 1.4 证据等级与初次归档的验证口径
 
@@ -319,6 +322,13 @@ G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，�
 - **理由与代价**：旧 `CoreWorld` 和单英雄视图不动，新世界只复用实体/快照能力，不复制千行碰撞/难度逻辑。代价是新增三类及每次快照复制，世界必须由外部串行调用；不是任意线程安全。后续规则提取、实体 ID 扩展和开局发布仍需设计。
 - **尚未实现/验证**：移动、控制超时、调度、开局事务、网络快照、敌机/Boss/伤害归属、双设备、高负载、Android 最低 API 真机。快照复制不能与世界修改并发；现有 `TickResult` 返回后的 CAS 已释放，不能在其外部补做世界计算。
 - **学习与简历**：`NEEDS_LEARNING`，待本轮生产源码复盘、独立修改及解释反例。只可表述“双玩家世界模型和快照基础已实现”，不能写“已实现可玩双人联机”。这是新能力及预防性不变量验证，没有虚构串号/血量污染线上事故。
+
+### H-015｜长连接授权与认证提交的受控排序（候选）
+
+- **依据与状态**：G03-S1 已有真实生产提交、旧树红灯、21 项安全绿灯和 293 项完整回归；见 [P-019](#p019-g03-s1)、[PR #22，已合并](https://github.com/kun520c/aircraft-war-android/pull/22)。G03-S2 已补充 7 项到期准入测试并完成顺序集成；最终服务端 376 / Core 425 项通过。编号继续避开既有 H-012～H-014。
+- **工程内容**：统一授权门禁、Access 哈希精确轮换识别、单 JVM 有界玩家锁与实际事务提交边界、数据库失败拒绝、WAITING 生命周期保持。
+- **能力边界**：不是完整在线撤销通知系统；不包含后台扫描、心跳、多实例、高频输入或 Android 验证，也没有性能收益数据。G03-S2 审查及 Stacked PR 集成已完成，保证范围未因此扩大。
+- **真实性与学习**：用户提出横切关注点和安全要求，Codex 实施并测试；个人独立讲解/修改尚为 `NEEDS_LEARNING`，不得直接改写为“本人独立实现”。
 
 <a id="chapter-3"></a>
 ## 第三章：开发难题与问题解决日志
@@ -689,6 +699,8 @@ G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，�
 
 **问题 ID：P-019**
 
+**当前状态：** G03-S1 单实例 WAITING 命令安全修复已实现并通过专项/回归，详见[本次工程记录](#p019-g03-s1)；心跳、空闲通知与下游输入边界仍未完成。下述原始条目和 G03 审查记录保留当时状态，不代表当前仍无生产修复。
+
 - **问题名称**：已有 WebSocket 未接心跳超时及在线认证撤销
 - **首次发现阶段或日期**：截至2026-11-12，B02.2-A/B03-A
 - **问题类型**：未解决问题
@@ -707,7 +719,7 @@ G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，�
 <a id="p019-g03"></a>
 #### 2026-11-14 G03 安全门禁审查
 
-**来源与状态。** 来源为 G02/G03 安全审查与实际源码复核，不是线上事故或真实攻击事件。P-019 仍为未解决问题；本节只登记证据、目标与候选方案，没有生产修复提交。心跳超时继续由 V-001 跟踪，不能用心跳或断线房间清理替代授权撤销。
+**来源与状态（修复前 G03 历史记录）。** 来源为 G02/G03 安全审查与实际源码复核，不是线上事故或真实攻击事件。P-019 仍为未解决问题；本节只登记证据、目标与候选方案，没有生产修复提交。心跳超时继续由 V-001 跟踪，不能用心跳或断线房间清理替代授权撤销。
 
 **已核实的调用链与已有保护：**
 
@@ -735,6 +747,562 @@ G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，�
 **证据与后续记录。** G03 在隔离副本 `/private/tmp/aircraft-g03-20261114`、#15 固定 head `1f3320540e915b54049d2358ea2b99f5ab42c0ce` 的 `game-server/` 执行 `./gradlew test --no-daemon --console=plain`，BUILD SUCCESSFUL；JUnit XML 为 20 suites / 272 tests，失败、错误、跳过均为 0，包含既有真实 MySQL/HTTP/WebSocket 回归。补录时重新读取 XML 核对计数，未重跑 Java 测试。这是缺陷仍在的基线，既不是专项红灯，也不是安全修复绿灯。XML 位于该临时副本的 `game-server/build/test-results/test/`，可能被清理或覆盖，不是长期不可变 CI 制品。
 
 完成实现后再记录实际修复 SHA、采用与放弃的方案、真实失败交错、测试命令/结果、部署边界和残余风险，并新增或更新 D 系列决策。仅在这些证据齐备后，才评估“WebSocket 长连接认证撤销与房间操作并发一致性”亮点候选；不提前新增 H 条目或宣称性能收益。本人学习状态保持 `NEEDS_LEARNING`，独立解释与代码修改另行验收。
+
+
+<a id="p019-g03-s1"></a>
+#### 2026-11-14 G03-S1：生产修复、红绿验证与源码演进
+
+**验收范围与当时状态（G03-S1，后续集成见 G03-S2）。** 本轮已实现并验证单实例 WAITING 房间命令的在线授权边界，提交为 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946`，独立 [Draft PR #22](https://github.com/kun520c/aircraft-war-android/pull/22)，base 为 #15 的 `feature/server-room-lobby`。这不代表 P-019 的心跳、空闲连接主动失效通知或 V-002 的下游输入消费要求全部完成；这些剩余项继续开放。没有合并 #15～#21，没有修改 #12～#14 的历史。主工程记录就在本节，不另造一个相同问题编号。
+
+**复核基线。** 开始与推送前分别通过 GitHub API / HTTPS 远端核对：main=`af5b00b02c3583f95d582ac5d22646baec62d37c`；#15=`1f3320540e915b54049d2358ea2b99f5ab42c0ce`；#21=`8db6ac038b67b2643735129c50e5b166fe509317`。使用已有干净隔离 clone `/private/tmp/aircraft-g03-20261114` 与 `fix/g03-websocket-session-auth`，原工作区仍停在 `feature/server-shared-world`，未暂存或覆盖其中改动。SSH 443 的密钥认证失败后，用已有 GitHub CLI 凭据助手走 HTTPS 成功推送，没有打印或提交令牌。
+
+##### 问题发现、用户思路和方案取舍
+
+完整发现路径为：HTTP 握手过滤器查库 → `AuthenticatedPlayer` 缓存在连接状态 → `isCurrent()` 验证连接归属 → `processBusiness()` 调用内存房间方法。前三个动作分别解决初始身份、连接身份保存和连接替换安全，不能推导出执行时的授权有效性。Refresh 在相同 sessionId/authVersion 下更换 Access；HTTP logout、新登录及禁用也不自动重跑 WS 握手过滤器。由此先识别缺失的持续授权，再识别“查完库、撤销提交、房间才修改”的 TOCTOU 空隙。
+
+用户提出将授权视为**横切关注点**，希望统一处理，因而关联到 Spring AOP。该抽象方向有价值：统一门禁可避免每个业务分支分别写校验。实际实现选择显式 `withActiveAccess()` 调用边界，未引入 AOP 切面。只有 `@Before` 校验会在 advice 返回后释放检查时资源，另一个线程仍可撤销，再让目标方法修改房间；所以它不能独立解决 TOCTOU。即使改成 `@Around`，也必须明确与事务拦截器的顺序，并让锁覆盖真实 commit/rollback，而不只是目标方法体；自调用绕过代理也必须分析。统一入口、事务边界、互斥生命周期是三个不同问题，不能用“加一个 if/注解”替代。
+
+实际评估的方案如下。除最后采用方案外均为设计评估，没有把它们伪装成已经提交、运行失败的实现。
+
+1. **继续使用握手缓存 / 只查 isCurrent。** 无额外数据库成本，能正确拒绝被替换的旧连接；完全不能检测会话失效，9 项真实红灯否决其作为授权依据。
+2. **仅比较 playerId/sessionId/authVersion 或到期时间。** 实现轻量、可发现新登录/部分撤销；Refresh 可保持这些字段全部相同，因此仍漏掉 Access 轮换。冻结时钟的 JOIN_ROOM 红灯直接证明边界。
+3. **单纯 AOP 前置查库或业务方法开头查库。** 集中检查、实现简单；检查到内存提交之间仍有撤销窗口。只是候选分析，没有制作一个假中间提交来声称实验否决。
+4. **将数据库 I/O 放进 ConnectionRegistry/RoomManager 全局 Monitor。** 容易包住房间修改；会让一个慢查询冻结全部玩家，且认证事务不共享此 Monitor 时仍无排序。本轮明确拒绝，测试探针证明实际查询不持两把 Monitor。
+5. **数据库行锁与房间修改放同一个事务。** 可与其他数据库写者排序；但 Java Map 不参与 MySQL 回滚，若修改内存后 commit 失败，无法自动恢复。需要补偿、持久化房间等更大改造，本轮不采用，也不声称行锁天然提供跨存储原子性。
+6. **事务提交事件、轮询、授权 TTL 缓存或异步关闭连接。** 能减少查询/改善通知体验；异步处理存在延迟，关闭也不能撤回已进入临界区的命令。单纯缓存还需规定故障时授权租期。本轮不增加这类状态，不宣称瞬时关闭全部失效连接。
+7. **每玩家动态锁 Map。** 减少不相关玩家之间碰撞；须处理引用计数、等待者、清理与锁对象被重新创建的问题，否则容易泄漏或产生两把同玩家锁。相比之下，固定分段锁内存有界、生命周期简单；接受不同玩家哈希碰撞导致额外串行化。
+8. **最终采用：256 段公平 ReentrantLock + TransactionTemplate + 精确 Access 哈希复核。** 当前只有一个 JVM 和内存房间，锁自组件创建到进程退出一直存在；相同 UUID 必然落同一段，最多 256 把锁。锁不覆盖网络发送。代价是每次连接登记及低频房间命令一条认证联查、同段玩家等待数据库延迟，公平锁亦有调度开销；没有做性能/容量收益声明。
+9. **Redis/MQ/分布式锁或多实例。** 超出本轮部署和授权范围，不引入；当前实现不能据此推广为多实例线性化方案。
+
+##### 修复前后的源码对照
+
+###### 1. 修复前：原始代码（全部固定到 #15 HEAD）
+
+以下均来自 `1f3320540e915b54049d2358ea2b99f5ab42c0ce` 的真实文件，仅摘录与问题相关的连续代码。原本正确的连接替换、条件删除、容量检查和数据库事务不被否定。
+
+**① `BattleWebSocketHandler.afterConnectionEstablished()`：缓存身份与连接替换。** 目的为登记可信握手 principal，替换旧连接并使原成员离线；这部分连接生命周期是正确的。缺失的是握手认证到实际登记间再复核；延迟的旧握手可能在新登录后到达。此子场景原基线仅静态确认，本轮额外绿灯为 `delayedOldHandshakeCannotReplaceNewAuthorizedConnection()`，没有将它算进最初 9 项红灯。
+固定源码：[ `BattleWebSocketHandler.java` L66–L79](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L66-L79)（连续原文节选）。
+
+```java
+        session.getAttributes().put(STATE_KEY, new ConnectionState(player));
+        WebSocketSession previous;
+        synchronized (connections) {
+            expireRooms();
+            previous = connections.replace(player.playerId(), session);
+            if (previous != null && previous != session) {
+                broadcast(rooms.disconnected(player.playerId(), previous));
+            }
+        }
+        if (previous != null && previous != session) {
+            ConnectionRegistry.close(previous, ConnectionRegistry.REPLACED);
+        }
+        if (!session.isOpen()) {
+            afterConnectionClosed(session, CloseStatus.NORMAL);
+```
+
+**② `handleTextMessage()`：连接归属和房间修改的短临界区。** 原实现把 `isCurrent()` 与房间操作置于同一 Monitor，正确防止连接替换后旧消息再修改房间；缺失会话授权与认证写事务的同步。退出已返回 204 但 WS 未替换时仍会执行 READY；对应 `logoutRejectsOldReadyAndPreservesWaitingRecovery()`，以及两项 Logout 受控交错红灯。
+固定源码：[ `BattleWebSocketHandler.java` L92–L106](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L92-L106)（连续原文节选）。
+
+```java
+        boolean current;
+        // 锁内只校验、修改状态和排队。连接替换也用这把锁，旧连接不能通过校验后再修改房间。
+        synchronized (connections) {
+            current = connections.isCurrent(state.player.playerId(), session);
+            if (current && session.isOpen() && !state.closing) {
+                expireRooms();
+                if (message.getPayload().getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+                    enqueueClose(session, state, CloseStatus.TOO_BIG_TO_PROCESS);
+                } else {
+                    processMessage(session, state, message.getPayload());
+                }
+            }
+        }
+        if (!current) {
+            ConnectionRegistry.close(session, ConnectionRegistry.REPLACED);
+```
+
+**③ `ConnectionRegistry.isCurrent()`：本身不是错误实现。** 它精确判断当前映射是否就是该 session，属于正确的连接代际检查；无法回答 token 是否轮换、账号是否禁用、会话是否已撤销。Logout 后未建立新 WS 时映射没有改变。`replacementAndLateCallbacksStillPreserveResumedRoom()` 在修复前就通过，作为保留语义的回归，不伪造成红灯；各失效测试则证明不能把它当授权检查。
+固定源码：[ `ConnectionRegistry.java` L39–L41](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionRegistry.java#L39-L41)（连续原文节选）。
+
+```java
+    public boolean isCurrent(UUID playerId, WebSocketSession session) {
+        return connections.get(playerId) == session;
+    }
+```
+
+**④ `processBusiness()`：可信 playerId 与业务分发。** 上行不能伪造 playerId，payload/roomId 的结构检查有效；但使用的是缓存 principal，没有执行时授权。分别由 `newLoginRejectsOldCreateWithoutNewWebSocket()`、`refreshRejectsOldJoinEvenWhenSessionVersionAndExpiryAreUnchanged()` 和 Logout READY 红灯复现。CREATE/READY 节选如下，JOIN 位于同一方法的内部 switch。
+固定源码：[ `BattleWebSocketHandler.java` L161–L172](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L161-L172)（连续原文节选）。
+
+```java
+            case "CREATE_ROOM" -> {
+                require(roomId == null && payload.size() == 1 && payload.path("difficulty").isTextual(),
+                        "CREATE_ROOM 需要 null roomId 和 difficulty 字符串");
+                broadcast(rooms.create(state.player, session, payload.path("difficulty").asText()));
+            }
+            case "JOIN_ROOM", "LEAVE_ROOM", "RESUME", "READY" -> {
+                require(roomId != null && roomId.matches("[A-Za-z0-9_-]{12}"), "需要有效的 12 位房间码");
+                if (type.equals("READY")) {
+                    require(payload.size() == 1 && payload.path("ready").isBoolean(), "ready 必须是布尔值");
+                    broadcast(rooms.ready(playerId, session, roomId, payload.path("ready").booleanValue()));
+                } else {
+                    require(payload.isEmpty(), "此消息的 payload 必须为空对象");
+```
+固定源码：[ `BattleWebSocketHandler.java` L174–L176](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L174-L176)（连续原文节选）。
+
+```java
+                        case "JOIN_ROOM" -> broadcast(rooms.join(state.player, session, roomId));
+                        case "LEAVE_ROOM" -> broadcast(rooms.leave(playerId, session, roomId));
+                        case "RESUME" -> broadcast(rooms.resume(playerId, session, roomId));
+```
+
+**⑤ `RoomManager.create()`：业务唯一归属与入房。** 难度校验、随机房间码和双索引维护正确；它是内存业务组件，不应自行承担数据库授权。原调用边界未阻止已失效 principal，新登录/到期/重放/禁用/停库的 CREATE_ROOM 红灯均能到达这里。
+固定源码：[ `RoomManager.java` L38–L41](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java#L38-L41)（连续原文节选）。
+
+```java
+        GameRoom room = new GameRoom(roomId, player.playerId(), difficulty);
+        room.members.put(player.playerId(), new GameRoom.Member(player.playerId(), player.nickname(), session));
+        rooms.put(roomId, room);
+        playerRooms.put(player.playerId(), roomId);
+```
+
+**⑥ `RoomManager.join()`：房间存在与容量。** 原实现正确约束单玩家单房间、两人容量；缺失的是上游当前 Access 的复核，Refresh 后旧连接仍能加入。对应冻结时钟、同 session/version/expiry 的 JOIN 红灯。
+固定源码：[ `RoomManager.java` L45–L54](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java#L45-L54)（连续原文节选）。
+
+```java
+    public synchronized Update join(AuthenticatedPlayer player, WebSocketSession session, String roomId) {
+        requireOutside(player.playerId());
+        GameRoom room = requireRoom(roomId);
+        if (room.members.size() >= 2) {
+            throw error("ROOM_FULL", "房间已满，断线保留成员仍占据位置");
+        }
+        room.members.put(player.playerId(), new GameRoom.Member(player.playerId(), player.nickname(), session));
+        playerRooms.put(player.playerId(), roomId);
+        return snapshot(room, false, recipients(room));
+    }
+```
+
+**⑦ `RoomManager.ready()`：成员身份和绑定连接。** `requireMember()` 正确验证目标房间、成员与 session；认证撤销不改变这些内存引用，所以 Logout 后旧连接仍能 ready=true。对应 Logout READY 红灯。此次保留 RoomManager 方法原样，在调用边界修复授权。
+固定源码：[ `RoomManager.java` L56–L61](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java#L56-L61)（连续原文节选）。
+
+```java
+    public synchronized Update ready(UUID playerId, WebSocketSession session, String roomId, boolean ready) {
+        GameRoom room = requireMember(playerId, session, roomId);
+        room.members.get(playerId).ready = ready;
+        // 双方准备只改变大厅状态；本阶段没有战场，也不会自动开局。
+        return snapshot(room, false, recipients(room));
+    }
+```
+
+**⑧ `AuthTransactions.login()`：数据库会话替换。** `@Transactional`、锁玩家、复核密码哈希、提升 authVersion 并替换会话本来正确；它与内存房间锁没有关系，新登录返回成功不代表旧 WS 已移除。对应新登录 CREATE 红灯；新增提交前交错用例进一步覆盖真实提交边界。
+固定源码：[ `AuthTransactions.java` L43–L46](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L43-L46)（连续原文节选）。
+
+```java
+    @Transactional
+    public Tokens login(CredentialUser verified) {
+        CredentialUser current = mapper.lockPlayer(verified.playerId());
+
+```
+固定源码：[ `AuthTransactions.java` L62–L68](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L62-L68)（连续原文节选）。
+
+```java
+            mapper.advanceLogin(current.playerId(), now);
+            mapper.deleteSession(current.playerId());
+            AuthRows.Session session = new AuthRows.Session(sessionId, current.playerId(), version,
+                    accessExpiresAt, now, expiresAt, null);
+            mapper.insertSession(session, codec.hash(access));
+            mapper.insertRefresh(codec.hash(refresh), sessionId, now);
+
+```
+
+**⑨ `AuthTransactions.refresh()`：原子轮换。** 消费 refresh、插入下一枚 refresh、替换 Access 在同一事务中，重放撤销也正确地通过结果对象在事务外转为 401。安全缺口在于旧连接持有的 principal 无法区别确切 Access 代际；sessionId/authVersion/expiry 均可能不变。对应 Refresh JOIN 和重放赢家连接红灯。
+固定源码：[ `AuthTransactions.java` L77–L82](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L77-L82)（连续原文节选）。
+
+```java
+    @Transactional
+    public RefreshResult refresh(byte[] hash) {
+        String playerId = mapper.locateRefreshPlayer(hash);
+        if (playerId == null) {
+            return RefreshResult.rejected();
+        }
+```
+固定源码：[ `AuthTransactions.java` L113–L117](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L113-L117)（连续原文节选）。
+
+```java
+            mapper.insertRefresh(codec.hash(newRefresh), session.sessionId(), now);
+            mapper.rotateAccess(session.sessionId(), codec.hash(newAccess), accessExpiresAt);
+
+            Tokens result = tokens(player, newAccess, accessExpiresAt, newRefresh, session.expiresAt());
+            return new RefreshResult(result);
+```
+
+**⑩ `AuthTransactions.logout()`：数据库撤销。** 玩家→session→refresh 的行锁顺序、旧 refresh 不能误撤新 session 的 matches 检查正确；但事务提交不受 Java 房间锁约束。单纯在 `@Transactional` 方法体内 lock/unlock，会先 unlock 再由代理 commit，仍留下提交空隙。本轮两个受控并发红灯分别证明“房间已接受后 logout 仍可提交”和“logout 尚未提交房间却已完成”。
+固定源码：[ `AuthTransactions.java` L125–L141](https://github.com/kun520c/aircraft-war-android/blob/1f3320540e915b54049d2358ea2b99f5ab42c0ce/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L125-L141)（连续原文节选）。
+
+```java
+    @Transactional
+    public void logout(byte[] hash) {
+        String playerId = mapper.locateRefreshPlayer(hash);
+        if (playerId == null) {
+            return;
+        }
+
+        CredentialUser player = mapper.lockPlayer(playerId);
+        try {
+            AuthRows.Session session = mapper.lockSession(playerId);
+            AuthRows.Refresh refresh = mapper.lockRefresh(hash);
+
+            // 已消费或已到期的旧 refresh 仍可退出当前保留会话；不能影响新的 sessionId。
+            if (matches(player, session, refresh) && session.revokedAt() == null) {
+                revoke(playerId, session, now());
+            }
+        } finally {
+```
+
+###### 2. 修复后：最终生产代码（真实修复提交）
+
+以下原文来自 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946`，不是预期伪代码。实际修改生产文件只有：`AuthModels`、`AuthTransactions`、`AuthMapper` 与 XML、`BattleWebSocketHandler`，新增 `PlayerAuthorizationCoordinator`。`AuthService` 和 `PasswordLoginProvider` 保留已有公共调用与重试逻辑；`ConnectionRegistry`、`RoomManager` 无代码修改，安全边界移到它们的调用者。
+
+**统一门禁和数据依据。** `AuthenticatedPlayer` 仅新增 SHA-256 Access 哈希，构造及访问都防御性复制，`@JsonIgnore` 且 toString 脱敏；不把明文 token 放进连接状态、数据库或日志。HTTP 请求/响应的暂态 token 仍按原协议存在。现有 `AuthMapper.access(hash)` 单条联查使用哈希匹配当前 Access，同时要求未撤销、ACTIVE、有密码、账号/会话 authVersion 一致；门禁再复核玩家和会话身份并计算有效期限。连接握手本来已有这条 SQL，现在复用于在线命令，不增加数据库表。
+固定源码：[ `AuthModels.java` L14–L25](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthModels.java#L14-L25)（连续原文节选）。
+
+```java
+    public record AuthenticatedPlayer(UUID playerId, String username, String nickname,
+            UUID sessionId, long authVersion, Instant accessExpiresAt, Instant createdAt, @com.fasterxml.jackson.annotation.JsonIgnore byte[] accessHash) {
+
+        public AuthenticatedPlayer {
+            accessHash = accessHash.clone();
+        }
+
+        @Override
+        public byte[] accessHash() { return accessHash.clone(); }
+
+        @Override
+        public String toString() { return "AuthenticatedPlayer[playerId=" + playerId + ", credential hidden]"; }
+```
+固定源码：[ `AuthMapper.xml` L131–L137](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/resources/mapper/auth/AuthMapper.xml#L131-L137)（连续原文节选）。
+
+```xml
+    <select id="access" resultMap="access">
+        SELECT p.player_id, p.username, p.nickname, s.session_id, s.auth_version,
+               s.access_expires_at, s.expires_at, p.created_at
+        FROM auth_session s JOIN player_account p ON p.player_id = s.player_id
+        WHERE s.access_token_hash = #{hash} AND s.revoked_at IS NULL
+          AND p.status = 'ACTIVE' AND p.password_hash IS NOT NULL AND p.auth_version = s.auth_version
+    </select>
+```
+固定源码：[ `AuthTransactions.java` L195–L214](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L195-L214)（连续原文节选）。
+
+```java
+    public void withActiveAccess(AuthenticatedPlayer player, Consumer<Instant> operation) {
+        coordinator.forPlayer(player.playerId(), () -> {
+            AuthRows.Access access = mapper.access(player.accessHash());
+            if (access == null || !access.playerId().equals(player.playerId().toString())
+                    || !access.sessionId().equals(player.sessionId().toString())
+                    || access.authVersion() != player.authVersion()) {
+                throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            }
+            Instant deadline = access.accessExpiresAt().toInstant(ZoneOffset.UTC);
+            Instant sessionDeadline = access.expiresAt().toInstant(ZoneOffset.UTC);
+            if (sessionDeadline.isBefore(deadline)) deadline = sessionDeadline;
+            if (player.accessExpiresAt().isBefore(deadline)) deadline = player.accessExpiresAt();
+            if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            operation.accept(deadline);
+            return null;
+        });
+    }
+
+    /** Trusted in-process administrative entry; deliberately not exposed as an unauthenticated HTTP route.
+     * Direct SQL/other JVMs do not participate in this coordinator.
+```
+
+**Java 同步和事务边界。** `forPlayer()` 拒绝已有事务/事务同步上下文及嵌套玩家边界，再取分段锁。`login/refresh/logout/disablePlayer` 在该锁内调用 `TransactionTemplate.execute/executeWithoutResult`；这些 API 正常返回前已经完成数据库 commit，异常返回前进行 rollback/清理。`register` 仍用原 `@Transactional`，新生成玩家尚无旧房间授权，不参与这条竞争。Refresh/Logout 的 playerId 定位查询在锁外且无事务，只用于定位；进入锁后开启新事务，用原行锁查询重新验证 refresh 与当前 session 的关联，不能拿定位快照直接授权。
+固定源码：[ `PlayerAuthorizationCoordinator.java` L20–L43](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/PlayerAuthorizationCoordinator.java#L20-L43)（连续原文节选）。
+
+```java
+    public void requireNoTransaction() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("Authorization boundary cannot join an ambient transaction");
+        }
+    }
+
+    public <T> T forPlayer(UUID playerId, Supplier<T> work) {
+        requireNoTransaction();
+        if (Boolean.TRUE.equals(coordinating.get())) {
+            throw new IllegalStateException("Nested player authorization boundaries are not supported");
+        }
+        int hash = playerId.hashCode();
+        ReentrantLock lock = locks[(hash ^ (hash >>> 16)) & (STRIPES - 1)];
+        lock.lock();
+        coordinating.set(true);
+        try {
+            return work.get();
+        } finally {
+            coordinating.remove();
+            lock.unlock();
+        }
+    }
+}
+```
+固定源码：[ `AuthTransactions.java` L52–L57](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L52-L57)（连续原文节选）。
+
+```java
+    public Tokens login(CredentialUser verified) {
+        // execute returns only after commit/rollback and cleanup, all inside the player boundary.
+        return coordinator.forPlayer(UUID.fromString(verified.playerId()),
+                () -> transaction.execute(status -> loginInTransaction(verified)));
+    }
+
+```
+固定源码：[ `AuthTransactions.java` L144–L156](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L144-L156)（连续原文节选）。
+
+```java
+    public void logout(byte[] hash) {
+        coordinator.requireNoTransaction();
+        String playerId = mapper.locateRefreshPlayer(hash);
+        if (playerId == null) {
+            return;
+        }
+
+        coordinator.forPlayer(UUID.fromString(playerId), () -> {
+            transaction.executeWithoutResult(status -> logoutInTransaction(hash, playerId));
+            return null;
+        });
+    }
+
+```
+固定源码：[ `AuthTransactions.java` L216–L230](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java#L216-L230)（连续原文节选）。
+
+```java
+    public void disablePlayer(UUID playerId) {
+        coordinator.forPlayer(playerId, () -> {
+            transaction.executeWithoutResult(status -> {
+                CredentialUser player = mapper.lockPlayer(playerId.toString());
+                try {
+                    if (player != null) mapper.disablePlayer(playerId.toString());
+                } finally {
+                    if (player != null) player.eraseCredentials();
+                }
+            });
+            return null;
+        });
+    }
+
+    private boolean matches(CredentialUser player, AuthRows.Session session, AuthRows.Refresh refresh) {
+```
+
+**实际调用链和线性化点。**
+
+- 密码登录：`AuthService.login → AuthenticationManager → PasswordLoginProvider.authenticate → AuthTransactions.login → forPlayer → TransactionTemplate → loginInTransaction → commit → 解锁`。Refresh/Logout：`AuthService → AuthTransactions.refresh/logout → 定位 playerId → forPlayer → TransactionTemplate → refreshInTransaction/logoutInTransaction → commit/rollback → 解锁`。重放返回 rejected 后，AuthService 才在事务外抛 401。
+- 房间命令：`handleTextMessage → 识别五类低频命令 → withActiveAccess → forPlayer → mapper.access → processCurrent → synchronized(connections) → isCurrent/有效期复核 → processMessage/processBusiness → RoomManager → 状态与通知排队 → 退出 Monitor → 退出玩家锁 → flushPending`。无效信封/未知类型/PING 不会调用任何受保护房间修改分支。
+- 连接登记：`afterConnectionEstablished → withActiveAccess → forPlayer → 查库 → connections Monitor → 有效期复核/replace/旧成员 disconnected → 解锁 → 关闭旧连接/发送`。旧握手不能用已轮换或被替换的身份覆盖新连接。
+- 认证变更的线性化边界是锁内数据库 commit（失败则不宣称变更成功）；房间操作的授权准入点是同一玩家锁内、持有 registry Monitor 的最后有效期/连接复核，内存状态变更在释放两层锁前完成。两者互斥，不会出现受支持应用撤销成功返回后又提交旧身份命令。先获锁并完成的房间操作可保留，它的通知允许因网络排队晚到；通知到达时间不是状态提交时间。
+- 时间到期以最终准入处的服务端 Clock 读取为准，`now >= deadline` 拒绝；不是对每条 Java 指令提供物理墙钟原子承诺。等待玩家锁、等待 registry Monitor、查询返回后的到期均有受控测试。
+- 固定锁序：玩家段锁 →（认证写：MySQL 玩家行→session→refresh→提交/回滚；或房间授权：完成 autocommit SELECT）→ registry Monitor → room Monitor。数据库 I/O 和认证写事务不在后两把 Monitor 内；网络发送/关闭不在任何玩家/业务锁内。清理和回调只取 registry→room，永远不反向请求玩家锁；禁止嵌套玩家锁防止跨玩家锁反转。哈希碰撞只增添串行化，不改变同玩家排序。
+- 房间回调没有外层数据库事务。入口检测 active/synchronization 并拒绝 ambient transaction，因此不存在“房间已改，包着它的认证事务最后才失败”的当前调用路径。真实 MySQL commit 故障测试验证：锁等到异常清理完，随后命令重新查库；已确定回滚时旧 Access 仍可使用。提交确认不明不被视作已回滚，下一次查询依数据库实际状态拒绝/接受，查库失败则拒绝。
+固定源码：[ `BattleWebSocketHandler.java` L129–L138](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L129-L138)（连续原文节选）。
+
+```java
+                authorization.withActiveAccess(state.player,
+                        deadline -> processCurrent(session, state, parsed, oversized, deadline));
+            } else {
+                processCurrent(session, state, parsed, oversized, null);
+            }
+        } catch (AuthFailure invalid) {
+            rejectAuthorization(session, state, parsed, "UNAUTHENTICATED", CloseStatus.POLICY_VIOLATION);
+        } catch (DataAccessException unavailable) {
+            rejectAuthorization(session, state, parsed, "AUTH_SERVICE_UNAVAILABLE", CloseStatus.SERVER_ERROR);
+        }
+```
+固定源码：[ `BattleWebSocketHandler.java` L145–L157](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L145-L157)（连续原文节选）。
+
+```java
+    private void processCurrent(WebSocketSession session, ConnectionState state, JsonNode request,
+            boolean oversized, java.time.Instant deadline) {
+        synchronized (connections) {
+            if (connections.isCurrent(state.player.playerId(), session) && session.isOpen() && !state.closing) {
+                // Waiting for another player's short room operation must not extend this credential's lifetime.
+                if (deadline != null) requireUnexpired(deadline);
+                expireRooms();
+                if (oversized) enqueueClose(session, state, CloseStatus.TOO_BIG_TO_PROCESS);
+                else processMessage(session, state, request);
+            }
+        }
+    }
+
+```
+固定源码：[ `BattleWebSocketHandler.java` L162–L173](https://github.com/kun520c/aircraft-war-android/blob/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L162-L173)（连续原文节选）。
+
+```java
+    private void rejectAuthorization(WebSocketSession session, ConnectionState state, JsonNode request,
+            String code, CloseStatus closeStatus) {
+        synchronized (connections) {
+            if (connections.isCurrent(state.player.playerId(), session) && !state.closing) {
+                sendError(session, state, code, "请重新认证并建立连接", safeSequence(request));
+                // Detach immediately, even if a slow transport delays the close frame. Keep WAITING grace rules.
+                enqueueClose(session, state, closeStatus);
+                broadcast(rooms.disconnected(state.player.playerId(), session));
+            }
+        }
+    }
+
+```
+
+**准确失效处理。** Access 自然到期、Refresh 轮换、Logout、新登录、Refresh 重放和账号禁用统一在下一条房间命令复核时拒绝，排队 `UNAUTHENTICATED` 并关闭 1008；MySQL 查询不可用排队 `AUTH_SERVICE_UNAVAILABLE` 并关闭 1011，绝不退回缓存身份。先标 closing 并立即 `rooms.disconnected()`，清除 ready、保留原 30 秒 WAITING 恢复语义，物理关闭由锁外发送队列处理。发送拥塞可能丢失 ERROR 或延迟关闭；既有房间成员离线不等待网络回调。迟到旧关闭仍条件删除自身，不会删除新映射。
+
+禁用支持受协调的内部管理入口 `AuthTransactions.disablePlayer(UUID)`，在玩家行锁下更新状态与 authVersion 并在释放段锁前提交。没有开放未鉴权的 HTTP 管理接口，调用者必须是可信管理代码。直接 SQL 禁用只保证后续查询见到其提交后拒绝；若恰在成功 SELECT 之后外部写入，本次操作可能仍按之前的授权准入完成，不提供同等线性化，也没有固定毫秒检测 SLA。
+
+###### 3. Before / After 对照
+
+| 对比项 | 修复前实际行为 | 修复后实际行为 |
+| --- | --- | --- |
+| 握手认证 | HTTP 过滤器查库；登记使用缓存 principal | 保留过滤器，登记前再受协调复核，阻止延迟旧握手覆盖新连接 |
+| 房间操作授权 | current session + 内存成员检查 | 原检查保留；五类命令额外按确切 Access 哈希查库，同玩家锁保持至修改完成 |
+| Access Token 到期 | 只阻止新的 HTTP/握手，旧 WS 可操作 | 查询后及准入处按 Clock 拒绝；等锁跨期也拒绝 |
+| Refresh 轮换 | 数据库正确轮换，旧连接缓存身份不变 | 即使 session/version/expiry 不变，旧哈希也不能查到当前授权 |
+| Logout 撤销 | HTTP 撤销成功，旧连接仍可 READY | commit 与操作共用玩家边界；后续旧命令 ERROR/1008 |
+| 新登录替换会话 | 新 WS 建立前旧连接仍是 current | 新登录提交后旧命令已失权，无需等新 WS |
+| 数据库故障 | 缓存身份可继续修改房间 | 复核失败 ERROR/1011，拒绝操作并进入 WAITING 离线流程 |
+| 并发提交 | 防连接替换竞态，未防认证提交竞态 | 认证锁覆盖真实 commit/rollback，授权读到房间修改同锁，拒绝外层事务 |
+| 高频游戏输入 | #15 未实现网络输入/战斗循环 | 本轮仍未实现；不把 SQL 门禁用于未来 40ms tick，后续另行设计授权代际与停止消费 |
+
+###### 4. 真实 Git Diff 与提交记录
+
+- 原始生产代码：[`1f3320540e915b54049d2358ea2b99f5ab42c0ce`](https://github.com/kun520c/aircraft-war-android/commit/1f3320540e915b54049d2358ea2b99f5ab42c0ce)。
+- 可重复运行的红灯测试提交：[`10a2afffaddb68e39ba0b354fefeed719af8580c`](https://github.com/kun520c/aircraft-war-android/commit/10a2afffaddb68e39ba0b354fefeed719af8580c)。其父提交正是 #15，生产代码未改；不是移植回旧树后才补造的失败。
+- 生产修复及扩展安全测试：[`73bcf0443acfa6cc5da44cc876e1aa22d7fdb946`](https://github.com/kun520c/aircraft-war-android/commit/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946)。
+- [Draft PR #22](https://github.com/kun520c/aircraft-war-android/pull/22)；[完整安全差异（固定 old…fix）](https://github.com/kun520c/aircraft-war-android/compare/1f3320540e915b54049d2358ea2b99f5ab42c0ce...73bcf0443acfa6cc5da44cc876e1aa22d7fdb946)。后续工程记录提交不改变这里的生产代码 SHA。
+- [`PlayerAuthorizationCoordinator.java` 的修复 diff](https://github.com/kun520c/aircraft-war-android/commit/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946#diff-c0d465c843c6a77744fa60af61d2cb9ebf53113e689880ebc5ba4b89cceb8223)。
+- [`AuthTransactions.java` 的修复 diff](https://github.com/kun520c/aircraft-war-android/commit/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946#diff-49ade1a77fe1446ccb3a3437bed2eb86e74c8b5ea490902d02006e2f3727ba2f)。
+- [`AuthModels.java` 的修复 diff](https://github.com/kun520c/aircraft-war-android/commit/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946#diff-21680b879ec7d3f88ced31e5ec945ccc89d2847c9ecb77cbe60a42a5a46de3f2)。
+- [`AuthMapper.java` 的修复 diff](https://github.com/kun520c/aircraft-war-android/commit/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946#diff-49755eb4246c97bc9d63beae78f11a04618057eb7f3459199173bfd5aed02bc8)。
+- [`BattleWebSocketHandler.java` 的修复 diff](https://github.com/kun520c/aircraft-war-android/commit/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946#diff-26ce2bb161ab1a7e8ca3f982044d69e5668e26e7b88a53dff6dc0b51cfdbe75d)。
+- [`AuthMapper.xml` 的修复 diff](https://github.com/kun520c/aircraft-war-android/commit/73bcf0443acfa6cc5da44cc876e1aa22d7fdb946#diff-bd79de9751570eb804ecd83e488166664af0473237d388369a2068b7b5989084)。
+
+###### 5. 红灯 → 代码修改 → 绿灯证据
+
+原始生产 SHA 为 `1f3320540e915b54049d2358ea2b99f5ab42c0ce`；以下红灯实际运行于测试提交 `10a2afffaddb68e39ba0b354fefeed719af8580c` 对应源码，绿灯为 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946` 对应源码。首轮测试有一次服务端连接尚未登记导致 null session 的测试准备错误，已在红灯提交定稿前用显式等待登记修正；该 NPE 不算漏洞证据。修正后旧树重新执行，10 项中 9 项为安全断言失败、1 项正常回归通过、errors=0、skipped=0。真实失败日志中 7 项收到 `ROOM_STATE` 而非预期 `ERROR`，2 项竞争线程提前完成（应等待同玩家授权边界）。连接替换用例旧树本来就通过，因此保留为回归，并未降低断言制造红灯。
+
+| 原始路径 / 触发条件 | 实际测试方法名（类名前缀见后文） | 修复前 | 对应修改 | 修复后 |
+| --- | --- | --- | --- | --- |
+| 缓存身份 → Logout 后 READY | `logoutRejectsOldReadyAndPreservesWaitingRecovery` | FAIL：ROOM_STATE | 哈希查库、撤销提交锁、离线保留 | PASS，并验证队友 ready/connected 与重新登录 RESUME |
+| 缓存身份 → 新登录后 CREATE | `newLoginRejectsOldCreateWithoutNewWebSocket` | FAIL：ROOM_STATE | 新登录 commit 与授权门禁同锁 | PASS |
+| 缓存身份 → Refresh 后 JOIN | `refreshRejectsOldJoinEvenWhenSessionVersionAndExpiryAreUnchanged` | FAIL：ROOM_STATE | 按确切 Access 哈希匹配 | PASS，新 Access 可加入 |
+| 缓存身份 → 恰好到期 CREATE | `exactAccessExpiryRejectsRoomCommand` | FAIL：ROOM_STATE | Clock 有效期边界 | PASS |
+| 缓存身份 → 重放撤销赢家 Access | `refreshReplayRevokesConnectionUsingWinningAccess` | FAIL：ROOM_STATE | 原重放提交保持，门禁查撤销/版本 | PASS |
+| 缓存身份 → 已提交直接 SQL 禁用 | `committedDirectAccountDisableIsDetectedOnNextCommand` | FAIL：ROOM_STATE | 原 SQL 联查 ACTIVE 状态复用于在线命令 | PASS（不证明 SQL 竞态线性化） |
+| 缓存身份 → 停止测试 MySQL 后 CREATE | `stoppedOwnedMySqlRejectsExistingConnectionRoomCommand` | FAIL：ROOM_STATE | DataAccessException 拒绝/1011 | PASS |
+| isCurrent 通过但未改房间 → 并发 Logout | `logoutCannotCommitBetweenAcceptedAuthorizationAndRoomMutation` | FAIL：Logout 提前完成 | 玩家锁保持到房间修改之后 | PASS |
+| Logout beforeCommit 暂停 → 并发 CREATE | `roomCommandWaitsForActualLogoutCommitThenRejects` | FAIL：命令提前完成 | TransactionTemplate 返回后才解锁 | PASS |
+| 新旧连接替换 → 迟到关闭/错误 | `replacementAndLateCallbacksStillPreserveResumedRoom` | PASS | 保留 current/条件删除/RESUME | PASS |
+
+前 6 项及最后一项属于 `OnlineAuthorizationIntegrationTest`（7 个）；停库属于 `OnlineAuthorizationDatabaseFailureTest`（1 个）；两项竞争属于 `OnlineAuthorizationConcurrencyTest`。精确交错通过 CountDownLatch 暂停实际 `isCurrent()` 后/房间修改前，或通过 MyBatis 测试插件注册 `TransactionSynchronization.beforeCommit`。测试等待竞争线程进入真实协调锁，或观察其已完成，断言后释放闸门；不用随机 sleep，所有等待都有超时和 finally 释放。测试专用 hook 不进入生产类。
+
+新增加强用例共 11 个执行实例（这些没有在旧树上声称红灯）：
+
+- `OnlineAuthorizationConcurrencyTest.roomCommandWaitsForEveryAuthMutationCommit`：4 个参数 refresh/login/replay/disable，全部 PASS，验证各真实写事务的 beforeCommit 等待。
+- `failedPhysicalCommitFinishesBeforeRoomRechecksRolledBackAccess`：PASS；另一个真实 MySQL 连接在 beforeCommit 杀掉当前物理连接，刷新失败且回滚，等待中的旧 Access 命令查到实际保留状态后成功；原 HTTP 物理提交故障测试也完整保留。
+- `ambientTransactionIsRejectedBeforeMemoryMutationOrAuthWrite`：PASS；外部 TransactionTemplate 包房间/Logout 时直接拒绝，未创建房间或写撤销，随后正常 CREATE 成功。
+- `accessExpiryWhileWaitingForPlayerBoundaryIsRejected`：PASS；认证事务受控回滚而保留凭据，等待期间仅推进 Clock，证明拒绝原因来自到期而非撤销。
+- `OnlineAuthorizationBoundaryTest.delayedOldHandshakeCannotReplaceNewAuthorizedConnection`：PASS；旧 principal 延迟登记，不能替换已用新登录建立的连接；迟到关闭仍无害。
+- `databaseReadDoesNotHoldGlobalMonitorsAndExpiryIsRecheckedAfterRead`：PASS；SELECT 后暂停，独立探针可获得 registry/room Monitor，并推进 Clock 到期。
+- `expiryAfterReadWhileWaitingForRegistryMonitorIsRejected`：PASS；查询完成后由测试持有 registry Monitor，确定工作线程 BLOCKED 后推进 Clock，释放后仍拒绝。
+- `credentialFingerprintIsDefensiveAndNotSerializedOrPrinted`：PASS；构造/访问防御性复制，JSON/toString 不暴露哈希或明文 token。
+
+实际运行环境：macOS **26.7.1 ARM64**（以本机 Gradle 实测为准），Temurin Java **21.0.13**，Gradle **8.14.3**，Docker Desktop **4.96.3** / Engine **29.9.2**，Testcontainers MySQL **8.4.7**；测试 JVM Asia/Shanghai，数据库容器 +09:00。仅删除/停止各测试新建且校验过 URL/catalog 的容器数据，未操作现有业务数据库。
+
+| 运行 | 命令（在相应模块） | 测试/失败/错误/跳过 | 结果 |
+| --- | --- | --- | --- |
+| 旧 #15 服务端基线 | `./gradlew clean test build --no-daemon --console=plain` | 272 / 0 / 0 / 0，20 suites | BUILD SUCCESSFUL |
+| 旧生产 + 红灯测试 | `./gradlew test --tests '*OnlineAuthorization*Test' --no-daemon --console=plain` | 10 / 9 / 0 / 0，3 suites | BUILD FAILED，预期安全断言失败 |
+| 修复后专项 | 同上专项命令 | 21 / 0 / 0 / 0，4 suites | BUILD SUCCESSFUL |
+| 修复后完整服务端 | `./gradlew clean test build --no-daemon --console=plain` | 293 / 0 / 0 / 0，24 suites | BUILD SUCCESSFUL，bootJar/build 成功 |
+| 原有共享 Core 回归 | `./gradlew test --rerun-tasks --no-daemon --console=plain` | 403 / 0 / 0 / 0 | BUILD SUCCESSFUL |
+
+逐项比较 JUnit testcase 的 class/name，原 272 项在最终 293 项中全部存在。既有协议/广播单测仅为新增构造依赖提供显式授权 stub，未删旧断言；安全保证来自真实授权/MySQL/HTTP/WS 专项，不能用 stub 单测替代。首次绿灯编译曾遗漏一处测试 principal 构造器参数，修正后重跑；编译错误未被算作安全红灯或通过。
+
+重现红灯应在单独隔离 clone 切到 `10a2afffaddb68e39ba0b354fefeed719af8580c`，执行上述专项命令（预期退出码 1）；绿灯切到 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946` 同样执行。不要在含用户未提交内容的工作树直接切换。本轮原始日志及 JUnit XML 长期本地路径：`/Users/kun/Documents/Reports/aircraft-war-android/2026-11-14-G03-S1-test-evidence/`；临时执行证据仍在 `/private/tmp/aircraft-g03-s1-evidence/`。`manifest.json` 记录阶段、计数、逐项名称、日志哈希和提交，原始 stdout XML 留本地，不把凭据或整个测试运行日志公开上传。
+
+###### 6. Android 规则、边界与后续整合
+
+Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s1-android-重新认证与连接恢复)：失效关闭后停止旧命令；有效 Refresh 必须 single-flight 串行使用并原子保存新凭据；轮换后建立新 WS，seq 从 1 开始；剩余窗口内显式 RESUME，ready 重新置为 true 需新的 READY。Logout/重放/禁用导致 Refresh 不可用时重新登录，数据库暂不可用退避，不用缓存身份继续提交。不能因未收到 ERROR 就认定命令已成功；关闭帧、ERROR 和网络故障都可能先后出现。未执行 Android 真机验收。
+
+仍不能保证的情况：
+
+- **多 JVM、外部 SQL、绕过应用的账号修改**不参加分段锁；支持入口与直接改库的保证不同。需要多实例时须重新设计协调，不能直接部署两份后宣称相同保证。
+- **空闲旧连接**没有后台授权扫描，PING 仍可回应，也可能收到其他成员的房间广播；此前合法提交的 ready 状态可保留至下次房间命令/替换/断线检测。没有固定撤销通知时限，也没有新增服务端心跳超时。对广播保密或“退出即消除既有 ready”的更强要求未实现。
+- **数据库失败发生在一次成功授权读之后**无法被瞬间发现；当前操作可按此前准入完成。下一次必要查询失败必拒绝。提交确认不明只能重新读真实数据库状态，不能把某个 KILL CONNECTION 确定回滚用例推广到全部网络分区。
+- **过载与死锁边界**：当前代码与受控测试未发现新增锁环，禁止外层事务/嵌套玩家边界；但分段碰撞、慢 MySQL、阻塞网络会增加延迟，没有完成负载容量或所有故障调度证明。公平锁不等于有界响应时间。
+- **未来 B05/B06 输入与游戏循环**：本轮基于 #15，不包含下游 RoomGameLoop/共享世界整合。未来 40ms tick 不得查询 MySQL，必须另行实现队列消费授权、撤销后已采纳方向停止及参与者授权，不能把本轮大厅门禁直接复制进 tick。没有 Android、多实例、外部 WSS 部署或 B06 验收。
+
+后续 Stacked PR 整合建议（本轮只记录，没有执行）：先审阅 #22 并在授权后把它集成到 #15；#15 head 随之变化，再依次将更新后的父分支正常合入 #16 → #17 → #18 → #19 → #20，各层核对祖先/差异和冲突，保留 `玩家锁 → 无 DB I/O 的 registry/room Monitor` 顺序。重点检查 #17 对房间阶段锁、#18/#19 对队列与 loop、#20 对共享世界的改动；不能把 DB 授权读放进它们的锁/40ms循环。每层运行新增专项及该层全部测试，明确网络 START_GAME/输入尚未接通的地方；#21 文档分支最后按 P-019 同一编号人工合并本轮记录，保留其后续章节，不整文件覆盖旧树。核对 main/#15～#21 的最新 SHA 后才安排正常 Merge Commit，不执行 force push、删除分支或改写 #12～#14。
+
+**工程能力与归属。** 本案例体现可区分身份、连接代际和业务授权；理解 Spring 代理提交时刻、TransactionTemplate 与 MyBatis 行锁；用有界 Java 锁保持跨数据库/内存的操作排序；用 fail-closed、最小凭据指纹和明确故障边界处理安全；用真实容器、CountDownLatch 和红绿测试证明具体不变量。用户提出任务、安全约束、横切关注点/AOP 思路及证据要求，Codex 实际完成本次代码、测试、执行和文档整理；不能表述为用户独立手写或已独立掌握。本人学习状态仍为 `NEEDS_LEARNING`，后续需能独立解释并修改上述路径。
+
+<a id="p019-g03-s2"></a>
+#### 2026-11-14 G03-S2：最终审查与过期准入补测
+
+**审查范围。** 从 #22 HEAD `44b26945979e46e9bea521968df0954724809ce4` 继续审查。当前工具无专用 Security Review/Bugbot 子代理，由 Codex 在同一会话直接审查实际 diff 和调用路径；不把此项写成独立第三方安全审计。玩家分段锁、TransactionTemplate 实际提交/回滚覆盖、精确 Access 哈希联查、无外层数据库事务、registry→room 锁序、失败离线和旧回调条件删除保持成立，仍限单 JVM 与受协调入口。
+
+**发现并修复的边界。** S1 的 `processCurrent()` 和登记路径在 `expireRooms()` 前判断到期。清理或序列化用时可能跨过截止，然后继续执行。固定于 `44b2694` 的原代码证据仍保留在上节；本轮不改写 S1 的历史验证记录。新增红灯提交 `1881129ca64f5e6f0aa2bec39301fe2075ef5d48`，在真实 HTTP/MySQL/WS 上通过 RoomManager spy 在真实 cleanup 返回处精确推进 Clock：6 项失败、错误/跳过为 0。CREATE/JOIN/READY/LEAVE 原来返回房间状态；RESUME 原来进入 RESUME_EXPIRED 业务错误而未按授权失效关闭；登记原来替换了现有连接。不能把这 6 项全说成成功修改了房间。
+
+**实际最小修复。** 提交 `f21432a9a7c943404c29f0e75cc131d0264ffcdc` 仅修改 Handler 生产逻辑：传递查询得到的 deadline，保留快速提前检查，在 cleanup 和 payload 校验完成后、每类受保护 RoomManager 调用前做最终检查；连接登记在 cleanup 后、replace 前再检查。登记清理产生的待发通知即使随后认证拒绝，也在锁外 flush，避免遗漏本次清理通知。认证机制和数据库查询策略未重新设计。
+
+**精确定义授权准入。** Access/会话期限取数据库与握手期限的最早值；最终时钟读发生在玩家锁及 registry Monitor 内，紧邻受保护 RoomManager 调用。此处 `now >= deadline` 必须拒绝；已在此处获得授权的短调用允许在 deadline 之后完成，不以网络响应到达时间或每条 Java 写指令的时间定义到期。账号撤销/Refresh/新登录/受协调禁用仍被同玩家锁挡到整个操作结束，故不会在已成功提交撤销后再准入旧命令。外部 SQL、多 JVM 和未来输入消费不在此保证内。
+
+真实修复源码（固定提交，连续节选）：
+
+[Handler L79–L81](https://github.com/kun520c/aircraft-war-android/blob/f21432a9a7c943404c29f0e75cc131d0264ffcdc/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L79-L81)
+
+```java
+                    expireRooms();
+                    requireUnexpired(deadline);
+                    previous[0] = connections.replace(player.playerId(), session);
+```
+
+[Handler L224–L227](https://github.com/kun520c/aircraft-war-android/blob/f21432a9a7c943404c29f0e75cc131d0264ffcdc/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L224-L227)
+
+```java
+                // Final admission after cleanup and payload validation; expiry does not cancel an admitted call.
+                requireUnexpired(deadline);
+                broadcast(rooms.create(state.player, session, payload.path("difficulty").asText()));
+            }
+```
+
+[Handler L78–L79](https://github.com/kun520c/aircraft-war-android/blob/f21432a9a7c943404c29f0e75cc131d0264ffcdc/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L78-L79)
+
+```java
+                    requireUnexpired(deadline);
+                    expireRooms();
+```
+
+**补测与回归。** `OnlineAuthorizationProcessingExpiryTest.expiryDuringCleanupRejectsEveryProtectedCommand` 的 5 个参数、`expiryDuringHandshakeCleanupCannotReplaceCurrentConnection` 均由红转绿；`commandAdmittedBeforeExpiryMayFinishAfterExpiry` 额外证明准入前有效、方法内跨期可完成，而下一条命令拒绝。7 项新增执行实例全通过；完整服务端 `./gradlew clean test build --no-daemon --console=plain`：25 suites / **300 tests**，失败/错误/跳过均 0，包含 S1 全部 293 项，构建通过。仍没有 Android 真机、多实例、负载容量或未来输入授权验收。原始红灯和完整回归日志保存在本轮独立 G03-S2 evidence 目录。
+
+**集成门禁。** #22 只在上述检查通过后以 Merge Commit 进入 #15；然后逐层普通 merge 向 #16～#20 传播，逐层运行完整服务端回归、核对安全文件保持、检查预期 main 合并树。测试或安全异常必须先修复并重验，不能因冲突选整文件旧版本。实际合并 SHA 和各层结果在本轮最终集成记录补齐；在该记录生成前不宣称主链已完成。
+
+<a id="p019-g03-s2-integration"></a>
+#### G03-S2：已完成的 Stacked PR 集成与最终证据
+
+**实际顺序。** #22 经审查及 300 项回归后，Merge Commit `7e84f115b5e86470c1da1e6e139fcec7e1518d90` 合入 #15 开发分支，完整文件树与审核 head `4ce92330b5c6a936be00f27e15b41846ac9f5b8a` 一致。随后把每层更新后的父开发分支以普通 Merge Commit 依次合入 #16～#20，分别完成真实回归，再以非强推原子 push 发布五个分支。每个 PR 转向 main 后按顺序合并，没有 squash、rebase、force push 或删除分支。
+
+| PR | 本轮已测 head | 合入 main 的 Merge Commit | 服务端测试 / 失败 / 错误 / 跳过 |
+| --- | --- | --- | --- |
+| [#15](https://github.com/kun520c/aircraft-war-android/pull/15) | `7e84f115b5e86470c1da1e6e139fcec7e1518d90` | `84b9dc9293f39a81878bb6d02e2be53ffb6e45b9` | 300 / 0 / 0 / 0 |
+| [#16](https://github.com/kun520c/aircraft-war-android/pull/16) | `05a47698d0aba853a49142ba9c685e83dac1f7b8` | `b5b61bf20c23bff64fc7769fad3a4f8b53cc7736` | 320 / 0 / 0 / 0 |
+| [#17](https://github.com/kun520c/aircraft-war-android/pull/17) | `b80054fea8ccdb944f8b83dea7f23a698a0e26ad` | `9294a31050a10b63ebe71a212b249438f6d6029d` | 327 / 0 / 0 / 0 |
+| [#18](https://github.com/kun520c/aircraft-war-android/pull/18) | `eb826d70cf613c739acc5ae4b068b2fa6d016878` | `ee9bfc10f83f43d5b3000ae4020d82c0af399590` | 355 / 0 / 0 / 0 |
+| [#19](https://github.com/kun520c/aircraft-war-android/pull/19) | `f47ac8ab4ed00ccb6daae6d5399fa00b1d754dde` | `d2114304c3c6b7474d78f027bee75db807dc2f25` | 376 / 0 / 0 / 0 |
+| [#20](https://github.com/kun520c/aircraft-war-android/pull/20) | `f178f117ee3a69a36c34db943948811e5d0e0327` | `902403ffec472833810899072dc30dae9f237f29` | 376 / 0 / 0 / 0 |
+
+每层分别在 `game-server/` 运行 `./gradlew clean test build --no-daemon --console=plain`，全部最终 BUILD SUCCESSFUL；suite 数依次 25、27、28、30、30、30。真实 Testcontainers MySQL、HTTP、WebSocket 包括故障测试均执行，无自动跳过。最终 #20 另在 `game-core/` 同命令通过 **39 suites / 425 tests，失败/错误/跳过均 0**。环境为 macOS ARM64、Temurin Java 21.0.13、Gradle 8.14.3、Docker Engine 29.9.2。原 272、S1 的 293、S2 的 300 测试集合均保留于每个下游结果；测试数不跨阶段相加。
+
+**真实中间失败。** #18 首次回归在 `compileTestJava` 失败：原 `RoomGameLoopTest` 手动构造 Handler 未传新增 AuthTransactions。暂停该层，补明确的测试认证 stub 和 principal 哈希夹具后重跑 355 项通过，没有放松 START_GAME/MOVE/ACTION 仍不可用的断言。#16/#17 的手动 principal 夹具同样只适配构造器。Core 证据集合比较初次发现 3 个参数用例名称含每 JVM 不同的 `DifficultyRules@...` 对象标识；只在证据比较时规范化显示名，原测试源码逐字不变，没有修改或跳过测试。
+
+**防止修复被旧代码覆盖。** 每层核对所有 Auth 生产 Java、Auth Mapper XML、Handler、ConnectionRegistry 与审核后的 #22 版本逐字相同，全部 OnlineAuthorization 专项测试也相同。RoomManager 保留 #16/#17 状态机和统一 Monitor；RoomGameLoop 保留 #18/#19 的队列、方向模型与停止边界，无 AuthTransactions/AuthMapper/JdbcTemplate/DataSource 或在线授权查询。每次 main 合并前用 `git merge-tree --write-tree` 计算结果，合并后验证实际 tree 完全相同、双亲恰为此前 main 和已测 head。S1 与 S2 修复提交均在最终 main 的祖先链，#12～#14 历史不变。
+
+**文档与证据。** #21 的 G03 静态审查、方案比较和历史结果与 #22 的 S1/S2 实施记录人工合并；没有重复 P-019、H-015 或 D-013，23 段固定 SHA 的 S1 Before/After 源码完整保留，另保留 S2 最小 diff/红灯。Android 指南同步实际 ERROR/关闭/重新认证/RESUME 规则。当前源码及协议共同进入文档收口，不代表 Android 已完成。原始日志、JUnit XML、每层 head/tree/双亲和代码保留检查在 `/Users/kun/Documents/Reports/aircraft-war-android/2026-11-14-G03-S2-test-evidence/`，以其中 manifest 为最终收据；S1 证据仍在独立 S1 目录。
+
+**开发基线与未解决项。** 业务代码基线为 main `902403ffec472833810899072dc30dae9f237f29`；#21 的收口只改文档，后续 B06-B 从包含该提交的最新 main 新建分支，不从旧 `177df6e` 继续覆盖。B06-B 的方向保持、回中、连接失效/超时停止和同一步顺序仍待实现；未来网络输入授权、入队与消费之间撤销、已采纳方向失效停止、真实开局参与者授权必须单独验收。当前仅单 JVM 且受协调入口有顺序保证，不含外部 SQL、多实例、空闲主动撤销、提交确认不明、WSS/负载或 Android 真机。Codex 实施、测试和集成，用户提出问题与横切思路；本人独立编码能力不据此自动验收。
 
 ### P-020｜Core tick/事件容量和极端位移仍有边界
 
@@ -946,6 +1514,14 @@ G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，�
 - **并发约定**：世界访问由外部串行安排；以后修改及复制都在同房执行权内、共享锁外。不可变快照只保证复制后的安全传递。状态所有权不等于完成原子开局、候选回收或运行中清理。
 - **证据与重评**：[f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf) 的 `SharedWorld.create/snapshot` 和 `SharedWorldTest`；详见 [B06-A 源码取舍](B06_A_SHARED_WORLD_GUIDE.md)。代价、22 项领域验证和未验证范围沿用 H-014；B06-B/C/D 与 B07 接线时再复评，不扩大本次范围。
 
+### D-013｜单实例玩家分段锁覆盖认证提交与房间授权准入
+
+- **状态**：2026-11-14 已在生产修复提交 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946` 实现并验证，G03-S2 审查、到期准入补强及 #22 → #15 → main 集成已完成；编号避开已有 D-011/D-012。
+- **决策**：256 段公平 ReentrantLock，认证变更在锁内用 TransactionTemplate 提交/回滚；低频命令在同锁内按 Access 哈希查库，再在 registry→room Monitor 中准入/修改；拒绝 ambient transaction 和嵌套玩家边界。
+- **理由**：与当前单 JVM 内存大厅匹配，避免代理事务在方法体解锁后才 commit；避免在全局 Monitor 查库；避免内存改动受之后的外层 DB 提交成败支配。
+- **代价和被否决方案**：同段玩家额外等待、每条低频命令一次联查；不采用动态锁 Map、单纯 AOP 前置检查、异步关闭替代授权或 DB 事务包内存修改。完整比较、调用链和源码见 [P-019](#p019-g03-s1)。
+- **保证范围**：仅协调当前进程的受支持入口；外部直接 SQL、多实例、成功查询后的外部故障、空闲通知与未来输入消费不作同等保证。后续扩展必须重审，不可把本锁当分布式事务。
+
 <a id="chapter-5"></a>
 ## 第五章：简历素材草稿
 
@@ -999,31 +1575,31 @@ G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，�
 ### 6.1 尚未实现，不得移入已完成亮点
 
 - [ ] **V-001 心跳超时**：目前heartbeatTimeoutMs=null。补真实静默断网、客户端休眠、超时窗口与重连提示测试；定时清理离线房间不等于心跳检测（P-019）。
-- [ ] **V-002 在线授权撤销与房间提交一致性**：未验证，详见 [G03 专项矩阵](#v002-g03)；连接关闭通知不能替代受保护操作的授权检查与并发保证。
+- [ ] **V-002 在线授权撤销与房间提交一致性（部分完成）**：G03-S1 的单实例五类 WAITING 命令已通过 21 项专项及 293 项回归，详见 [P-019 红绿矩阵](#p019-g03-s1)。G03-S2 又完成 7 项准入补测及 #16～#20 分层集成回归。整项继续开放：空闲撤销通知、未来高频输入的消费/持续方向停止、多实例与 Android 真机均未验收。不能把本轮通过扩展成全生命周期完成。
 - [ ] **V-003 双人权威战场与 Boss 战**：B06 在同一权威世界维护两位玩家并推进移动，接入实际开局、游戏输入、生产调度、快照和最小结束清理。B07 再接共享敌机、伤害归属与击毁单次结算，同步评审友伤、得分及胜利条件。单机 Core 仍只管理一架英雄飞机。
 - [ ] **V-004 RUNNING恢复**：实现战斗断线时输入/射击处理、全量SNAPSHOT与结束结果恢复；当前RESUME仅WAITING成员，无matchId/战场快照恢复。
 - [ ] **V-005 成绩与排行榜**：建表、事务写入、幂等键冲突、SOLO/COOP来源与排名资格、个人历史/离线补传全部单独验收；稳定账号只是前置。
 - [ ] **V-006 账号维护功能**：过期会话/refresh历史清理、密码修改/找回等尚无完整实现；清理须兼顾在线生命周期。
 
 <a id="v002-g03"></a>
-#### V-002｜2026-11-14 G03 专项验收矩阵（全部未验证）
+#### V-002｜G03 专项验收矩阵（G03-S2 当前范围）
 
-本矩阵沿用 V-002，不新增问题 ID。既有握手、连接替换、条件删除和 HTTP 认证测试是基线证据，不能自动勾选在线授权场景。要求使用真实 MySQL、HTTP 登录/变更与 WebSocket 房间消息完成集成测试；并发交错用 CountDownLatch、Barrier 或可控测试钩子构造，不能依赖随机 sleep。每项保留提交 SHA、步骤、实际提交/拒绝结果及两名玩家的状态；用例数量不能替代不变量证明。
+原 G03 的 14 项“全部未验证”矩阵保留在 [修复前文档提交](https://github.com/kun520c/aircraft-war-android/blob/8db6ac038b67b2643735129c50e5b166fe509317/docs/server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#v002-g03)。当前逐方法红绿对应见 [P-019 S1 矩阵](#p019-g03-s1) 和 [S2 到期证据](#p019-g03-s2)，不把原基线通过当成专项证明。以下勾选仅限所述范围，整项 V-002 不关闭。
 
-- [ ] **正常路径与玩家隔离｜未验证**：有效登录、握手、建房、准备与恢复仍可用；撤销 A 不得误伤 B 的授权或其他房间。
-- [ ] **Access 自然到期｜未验证**：固定时钟覆盖到期前、恰好到期及等锁期间跨过到期；提交边界拒绝旧授权，不只验证新握手。
-- [ ] **Refresh 轮换｜未验证**：刷新成功后旧 Access 的 WS 不得提交业务，新 Access 重新握手；覆盖 sessionId/authVersion 不变的正常轮换。
-- [ ] **正常退出｜未验证**：执行 P-019 最小场景；logout 成功返回后旧 READY/其他房间操作不再改变状态。
-- [ ] **新登录替换会话｜未验证**：新登录成功但新 WS 尚未建立时旧连接也应失去业务权限；随后建立新连接并验证恢复规则。
-- [ ] **Refresh 重放撤销｜未验证**：消费过的 refresh 重放导致撤销提交，包含并发刷新赢家凭据；事务外 401 不得回滚已提交撤销。
-- [ ] **账号禁用｜未验证**：区分受支持应用入口与直接改库；分别验证即时拒绝或已明确的检测窗口、部署限制。
-- [ ] **认证数据库故障｜未验证**：验证复核失败安全拒绝、不默认使用缓存身份；覆盖检查到提交间连接故障及撤销事务提交确认不明，不把确定回滚推广到全部故障。
-- [ ] **新旧连接竞争｜未验证**：控制旧握手/消息与新连接登记交错，失效身份不得覆盖新授权或修改新连接的房间状态。
-- [ ] **认证检查与房间修改并发｜未验证**：暂停在检查通过与提交之间，插入 refresh/禁用等变化，证明受保护提交没有 TOCTOU 空隙。
-- [ ] **撤销事务与房间提交并发｜未验证**：分别构造房间先完成、撤销先完成及交错竞争；记录事务真正提交和房间修改的顺序，证明成功撤销返回后不存在新的旧会话提交，且无死锁。
-- [ ] **旧连接迟到关闭回调｜未验证**：新连接登记并恢复后触发旧关闭/传输错误，不得删除新映射或清除新房间身份；在授权修复下重新验证已有条件删除保护。
-- [ ] **排队输入与已采纳方向｜未验证，后者待 B06 实现**：授权在入队后、消费前或方向采纳后失效时，旧输入不再消费，持续移动安全停止；不在高频消息或 40ms 步中查库。当前无真实网络移动路径。
-- [ ] **修复后回归｜未验证**：重跑原 HTTP、MySQL、WebSocket、大厅与下游 B05 测试，并保留原断言；新错误码、关闭码和重连提示按最终契约同步 Android 指南后验收。
+- [x] **有效授权、玩家隔离与恢复**：原 272 项全部保留，S1 的退出/替换用例核对另一玩家及恢复快照。
+- [x] **Access 到期**：精确到期、等玩家锁、等 registry、查库后与 cleanup 中跨期均拒绝；最终准入前有效的调用允许跨期完成，下一条再拒绝。
+- [x] **Refresh 轮换**：即使 sessionId/authVersion/expiry 不变，旧 Access 哈希也拒绝；新凭据重新握手。
+- [x] **正常退出**：`logoutRejectsOldReadyAndPreservesWaitingRecovery` 拒绝旧 READY、清 ready、保留 WAITING 恢复。
+- [x] **新登录**：`newLoginRejectsOldCreateWithoutNewWebSocket` 在尚未建立新 WS 时已经拒绝旧 CREATE。
+- [x] **Refresh 重放**：`refreshReplayRevokesConnectionUsingWinningAccess` 拒绝使用刷新赢家 Access 的连接。
+- [x] **账号禁用（限定入口）**：协调的 `disablePlayer` 提交并发通过；直接 SQL 已提交状态由下一次查询识别，不保证与应用命令线性化。
+- [ ] **数据库故障完整边界**：自有测试 MySQL 停止后查询失败拒绝、确定提交失败回滚已验证；查询成功后的外部故障与提交确认不明仍无全局原子性保证。
+- [x] **新旧登记竞争**：延迟旧握手不能覆盖有效新连接，cleanup 跨期登记亦拒绝。
+- [x] **授权通过后交错 Logout**：`logoutCannotCommitBetweenAcceptedAuthorizationAndRoomMutation` 证明同玩家操作先完成，随后才提交撤销事务。
+- [x] **认证事务实际提交**：`roomCommandWaitsForActualLogoutCommitThenRejects` 和 `roomCommandWaitsForEveryAuthMutationCommit` 在提交门禁处受控阻塞；原有真实 SQL 行锁/事务测试保留。
+- [x] **迟到旧回调**：`replacementAndLateCallbacksStillPreserveResumedRoom` 保留条件删除/新身份；失败连接离线不依赖物理关闭完成。
+- [ ] **排队输入与已采纳方向**：未来网络准入、消费前失效、持续方向安全停止分别验收；当前 START_GAME/MOVE_INPUT/ACTION_INPUT 仍拒绝，不在 40ms 循环查 MySQL。
+- [ ] **完整跨端验收**：HTTP/MySQL/WebSocket 及 #16～#20 服务端回归均通过，协议/Android 文档已同步；Android 真机、WSS、负载、多实例仍未执行。
 
 ### 6.2 已实现但验证不足
 
@@ -1108,6 +1684,18 @@ G03（2026-11-14）复核发现已有连接的授权生命周期尚未闭合，�
 - **更新条目**：扩充 P-019 与 V-002，未新增重复问题、H 亮点或 D 决策。根因、候选方案、线性化要求、最小复现计划与未验证矩阵见 [P-019](#p019-g03)。本人源码学习保持 `NEEDS_LEARNING`。
 - **实际证据**：#14 握手基线已合并；G03 重跑 #15 head 的 20 suites / 272 tests 全通过，只证明原有回归。本次仅补录文档并核对源码、XML 和 PR 状态，没有执行专项红灯、生产修复或修复后安全验证。
 - **Git 与交接**：main 核查基线仍为 `af5b00b02c3583f95d582ac5d22646baec62d37c`；#15～#20 安全门禁未通过，均未合并。#9/#10 已说明退役并关闭，#11 保留设计参考。同步 Git 收口记录、开发进度、现有 Android 指南和协议，不以文档更新宣称客户端联调通过。
+
+### 2026-11-14｜G03-S1 生产修复与前后源码证据
+
+- 沿用 P-019，保存 G03 静态审查历史并新增真实修复、方案比较、用户 AOP 思路、固定 SHA 代码节选、红绿测试与 Android 规则。
+- 新增 H-015 候选 / D-013，保留个人 `NEEDS_LEARNING` 与 Codex 实施归属；V-002 仅部分完成，不关闭下游/输入/通知未验收项。
+- 服务端 293、Core 403 项全通过，失败/错误/跳过均为 0；未合并任何业务 PR，未覆盖原工作区。
+
+### 2026-11-14｜G03-S2 最终审查与顺序集成
+
+- 复现并修复 cleanup 跨过 Token 期限的授权准入问题，6 红 → 7 绿；保持单 JVM/受协调入口边界。
+- #22 合入 #15，#15～#20 逐层回归并按 Merge Commit 合入 main，最终 server 376 / Core 425 全通过；详见 [P-019 集成收据](#p019-g03-s2-integration)。
+- #21 历史与当前文档协调，未来游戏输入授权/方向停止和 Android 实测仍未验收，原工作区未提交内容保留。
 
 ### 维护约定
 

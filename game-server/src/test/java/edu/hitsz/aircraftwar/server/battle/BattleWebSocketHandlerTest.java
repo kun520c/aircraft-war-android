@@ -24,10 +24,20 @@ import static org.mockito.Mockito.when;
 
 class BattleWebSocketHandlerTest {
 
+    private static edu.hitsz.aircraftwar.server.auth.AuthTransactions authorization() {
+        var auth = org.mockito.Mockito.mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
+        org.mockito.Mockito.doAnswer(call -> {
+            java.util.function.Consumer<java.time.Instant> action = call.getArgument(1);
+            action.accept(java.time.Instant.MAX);
+            return null;
+        }).when(auth).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        return auth;
+    }
+
     private final UUID playerId = UUID.randomUUID();
     private final ConnectionRegistry registry = new ConnectionRegistry();
     private final BattleWebSocketHandler handler =
-            new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC(), new RoomManager(Clock.systemUTC()));
+            new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC(), new RoomManager(Clock.systemUTC()), authorization());
 
     @Test
     void missingOrWrongPrincipalFailsClosed() throws Exception {
@@ -107,6 +117,6 @@ class BattleWebSocketHandlerTest {
 
     private AuthenticatedPlayer player() {
         return new AuthenticatedPlayer(playerId, "pilot", "玩家", UUID.randomUUID(), 1,
-                Instant.now().plusSeconds(900), Instant.now());
+                Instant.now().plusSeconds(900), Instant.now(), new byte[32]);
     }
 }

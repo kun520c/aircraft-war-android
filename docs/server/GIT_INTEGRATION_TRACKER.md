@@ -2,7 +2,7 @@
 
 记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
-最新状态见 [G03 安全门禁](#g03-security-gate)：#15～#20 尚未合并，安全修复未完成；旧的“可继续开发 B06-B”等表述保留为历史记录，不能作为已完成安全集成的基线。
+最新状态见 [G03-S2 最终集成](#g03-s2-integration)：#22 已合入 #15，#15～#20 已按序 Merge Commit 合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。以下 G01/G02/G03 各段保留当时结论，不代表当前仍阻塞。
 
 - 整理前及本次结束时远端 main：`7124539f094001ff28c4b949549fd6372c4c300c`；本地 main 为 `ce2d0647c99d08f3d8376acc5b7ca46e249e4498`，未更新。
 - 正式依赖顺序：#12 → #13 → #14 → #15 → #16 → #17 → #18 → #19 → #20。每个 head 包含前一 head；当前 #12 base 为 main，后续 PR 的 base 是前一 PR 的 head 分支。
@@ -49,3 +49,26 @@
 - **文档保存与提交边界**：本次扩充既有主档案并同步本记录、路线图、现有 Android 指南与 PROTOCOL，不创建重复指南或问题档案。原工作树留在 `feature/server-shared-world`；原有文档成果继续保留，Handler 空行、Core 学习稿、课程 ZIP 与未命名目录不纳入文档提交。文档须基于最新开发链独立保存，待 G03 修复与文档收口时核查最终增量，不能把 #15 引入、后续持续修改的路线图提前覆盖到旧 main；文档提交不构成生产修复或解除合并门禁。
 - **本次文档分支**：在临时独立 clone `/private/tmp/aircraft-g03-docs-k0uxuq2j/repository` 创建 `docs/g03-online-authorization-20261114`，基于当前最新开发链 `177df6ec2ca4ec686a870e1f6b7352f6a70f6f98`，只保存上述五份文档（包含其已有交接成果）。本分支用于单独提交及 Draft 审阅，后续随 G03 修复收口，不直接合入旧 main；原工作区不切分支、不暂存或提交其他用户内容。
 - **补录检查**：五份文档的 31 个 JSON 样例解析通过，78 处本地链接目标、新增显式锚点及引用式链接检查通过；P/H/D 原有编号保持，P-019 未重复，V-002 的 14 项均未勾选。文档差异空白检查通过。范围外原有未提交文件经 SHA-256 比对未变；本次没有改生产代码、重跑 Java 测试或执行 Android 联调。
+
+
+<a id="g03-s2-integration"></a>
+## 2026-11-14 G03-S1/S2 最终集成收据
+
+- 起始重新核对 main `af5b00b02c3583f95d582ac5d22646baec62d37c`、#15 `1f3320540e915b54049d2358ea2b99f5ab42c0ce`、#21 `8db6ac038b67b2643735129c50e5b166fe509317`、#22 `44b26945979e46e9bea521968df0954724809ce4`。复用 `/private/tmp/aircraft-g03-20261114` 隔离 clone，未操作原工作区分支和未提交内容。
+- S1 红灯 `10a2afffaddb68e39ba0b354fefeed719af8580c`、生产修复 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946`；S2 红灯 `1881129ca64f5e6f0aa2bec39301fe2075ef5d48`、最小修复 `f21432a9a7c943404c29f0e75cc131d0264ffcdc`、#22 最终审核 head `4ce92330b5c6a936be00f27e15b41846ac9f5b8a`。
+- [#22](https://github.com/kun520c/aircraft-war-android/pull/22) 以 Merge Commit `7e84f115b5e86470c1da1e6e139fcec7e1518d90` 合入 `feature/server-room-lobby`，与审核 head 全树一致；正常向每层合入更新父分支后，原子、非强推发布五个分支。
+
+| PR | 通过回归的开发分支 head | 合入 main 的 Merge Commit | server 测试 / 失败 / 错误 / 跳过 |
+| --- | --- | --- | --- |
+| [#15](https://github.com/kun520c/aircraft-war-android/pull/15) | `7e84f115b5e86470c1da1e6e139fcec7e1518d90` | `84b9dc9293f39a81878bb6d02e2be53ffb6e45b9` | 300 / 0 / 0 / 0 |
+| [#16](https://github.com/kun520c/aircraft-war-android/pull/16) | `05a47698d0aba853a49142ba9c685e83dac1f7b8` | `b5b61bf20c23bff64fc7769fad3a4f8b53cc7736` | 320 / 0 / 0 / 0 |
+| [#17](https://github.com/kun520c/aircraft-war-android/pull/17) | `b80054fea8ccdb944f8b83dea7f23a698a0e26ad` | `9294a31050a10b63ebe71a212b249438f6d6029d` | 327 / 0 / 0 / 0 |
+| [#18](https://github.com/kun520c/aircraft-war-android/pull/18) | `eb826d70cf613c739acc5ae4b068b2fa6d016878` | `ee9bfc10f83f43d5b3000ae4020d82c0af399590` | 355 / 0 / 0 / 0 |
+| [#19](https://github.com/kun520c/aircraft-war-android/pull/19) | `f47ac8ab4ed00ccb6daae6d5399fa00b1d754dde` | `d2114304c3c6b7474d78f027bee75db807dc2f25` | 376 / 0 / 0 / 0 |
+| [#20](https://github.com/kun520c/aircraft-war-android/pull/20) | `f178f117ee3a69a36c34db943948811e5d0e0327` | `902403ffec472833810899072dc30dae9f237f29` | 376 / 0 / 0 / 0 |
+
+- 每层真实执行 `game-server/./gradlew clean test build --no-daemon --console=plain`，MySQL Testcontainers、HTTP/WebSocket 均执行；最终 Core 同命令 39 suites/425 项全通过，0 失败/错误/跳过。#18 首次因 Handler 构造器测试夹具未适配编译失败，修复后完整重跑 355 项通过。未声称 GitHub Actions、Android、WSS 或多实例通过。
+- 每层安全生产文件及专项测试与 #22 一致；保留 RoomManager 状态机/Monitor 和 RoomGameLoop 队列/方向模型，40ms 步不查库。合入 main 前后逐次核验预期 tree、实际双亲及安全提交祖先关系；没有重写 #12～#14 或丢弃后续业务改动。
+- #21 文档分支从原 head 普通 merge 最新 main，人工保留历史与当前证据。相对业务 main 只修改文档；Before/After 的 23 个 S1 固定源码片段、S2 到期补测、Android 规则和原有工程记录共同保留。文档 PR 的最终合并状态及 main SHA 由 GitHub PR 和最终 evidence manifest 记录，本文不自引尚未生成的提交 SHA。
+- B06-B 以包含 `902403ffec472833810899072dc30dae9f237f29` 的最新 main 为基线；文档收口不会改变已测代码。#11 仍为设计参考，本轮未处理其他历史 PR；全部远端源分支保留。未来网络游戏输入授权、消费时撤销及方向安全停止尚待独立验收，不因本次合并视为完成。
+- 长期证据：`/Users/kun/Documents/Reports/aircraft-war-android/2026-11-14-G03-S2-test-evidence/`，含原始红/绿/各层回归日志、XML、preflight/merged 收据及 manifest；S1 的原证据目录保留。原工作区 `feature/server-shared-world`/`177df6e` 的 tracked diff、status 与 untracked 哈希单独核对，未 stash/reset/clean、未改分支、未纳入提交。

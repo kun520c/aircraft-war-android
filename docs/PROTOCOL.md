@@ -2,7 +2,7 @@
 
 协议版本为 `1`，当前作为后端暂定开发基线；Android 客户端尚未开发，客户端开发时再进行双方联合验收，尚不能视为双方已批准。客户端开发时按会话与房间、战场与恢复、成绩三批联合验收对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；战场、战斗恢复和战绩仍未实现。
 
-安全门禁（2026-11-14 G03）：main `af5b00b02c3583f95d582ac5d22646baec62d37c` 仅合入 #12～#14，下述房间及 B04～B06-A 能力仍在 #15～#20 开发链，尚未合并。仅对握手认证后的 PING/PONG 有限接受在线撤销未实现的边界；受保护房间操作必须先修复在线授权及撤销竞态。G03 的目标是旧授权在到期、refresh 轮换、退出、新登录替换、重放撤销或禁用后不能继续提交房间操作，认证数据库故障时安全拒绝；尚未完成生产修复，不再将其作为可沿用到房间业务的例外。不得以高频消息逐条或每帧查 MySQL 作为解决方案。详见 [P-019 审查](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03)。本协议仍是**后端暂定基线，Android 联调待验收**。
+安全状态（2026-11-14 G03-S2）：#22 安全修复已随 #15～#20 顺序合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。受保护 WAITING 命令在单 JVM 玩家协调锁下复核数据库授权，认证变更持锁至实际事务提交；数据库查询失败拒绝。具体授权准入、失效、关闭与恢复规则以下述已实现章节为准，见 [P-019 最终证据](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s2-integration)。不得把当前低频房间门禁扩展为未来高频游戏输入的已完成保证；40ms 循环不得查 MySQL。本协议仍是**后端暂定基线，Android 联调待验收**。
 
 B06-A 新增纯 Java 双玩家世界与只读领域快照，尚未接线；本阶段没有网络字段或版本变更，不能把领域快照直接视为已开放的 SNAPSHOT 消息。见 [B06-A 指南](server/B06_A_SHARED_WORLD_GUIDE.md)。
 
@@ -47,20 +47,21 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 入口为 `GET /ws/v1/battle` 的原生 WebSocket Upgrade；只从一个 `Authorization: Bearer <accessToken>` 请求头认证。复用 HTTP 安全链与数据库 Access 校验，无/无效/过期/撤销凭据返回 HTTP 401、`UNAUTHENTICATED` 和 `WWW-Authenticate: Bearer`，不会升级连接。数据库不可用沿用 HTTP 503。
 - 不接受 Query、Cookie、Basic 或 Refresh Token 作为认证来源。客户端不得把 Token 放入 URL；Query 中的 playerId 也不影响身份。握手路径要求 authenticated，保留默认同源检查，未开放跨域浏览器客户端。
 - Spring 默认握手把 HTTP `Authentication` 作为 WebSocket principal；Handler 从其内部 `AuthenticatedPlayer` 取得真实 playerId。每个玩家只登记当前连接，新连接替换后关闭旧连接（1008）。旧关闭/错误回调只能条件删除自己的映射，不影响新连接。
-- 本阶段只校验握手时的身份；已经建立的连接不逐消息查库。后续 Token 到期、刷新、退出、禁用或重新密码登录，不主动推送撤销到已有连接；失效凭据不能再握手。主动撤销在线连接和心跳超时尚未实现；B03-A 的恢复只针对 WAITING 成员身份。
+- G03-S1 在连接登记前再次复核认证，并在 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME 前校验数据库中的当前 Access 哈希、账号状态、会话、版本及有效期。同玩家认证变更与这些操作在单 JVM 内串行化，认证事务提交完成后才释放协调锁。
+- Access 到期、Refresh 轮换、退出、新登录、重放撤销及账号禁用均使旧授权失效。旧连接下一条房间命令返回 `ERROR / UNAUTHENTICATED` 并关闭 1008；认证查询失败返回 `ERROR / AUTH_SERVICE_UNAVAILABLE` 并关闭 1011。ERROR 的 requestSeq 对应来包合法数值序号。认证拒绝优先于该房间命令的业务/序号错误；失效授权绝不以业务校验失败为理由继续存活。
+- 拒绝时立即阻止该连接后续命令、标记成员离线并清除 ready；网络发送/关闭在业务锁外。消息因网络故障或队列满可能无法送达，物理关闭没有时限保证，成员离线不等待关闭回调。保持原 WAITING 30 秒保留期、条件删除和 RESUME 规则。
+- 空闲连接和 PING 不执行数据库复核，不新增后台认证扫描或撤销推送；已提交的准备状态不会在 HTTP 退出时立即重置，要等房间命令检测失效、连接替换或断线。本阶段没有开局，未来 START_GAME 必须另行复核参与者授权。静默断网心跳检测仍未实现。直接 SQL 禁用只保证下一次查询看到提交后拒绝，不参与应用锁的线性化。
 - B02.2-A 基线只实现 `PING`；B03-A 在此基础上增加下节房间消息。`PING` 的 payload 仍必须为 `{}`，roomId/playerId/tick 仍必须为 null（即使玩家已在房间内）；PONG 的这三个字段也为 null，只带 requestSeq/serverTimeMs。
 
-### G03 在线授权与重连约束（目标未实现）
+### G03 在线授权与重连约束（WAITING 已实现）
 
-当前连接归属校验不证明账号授权仍有效；HTTP 刷新/退出成功也不表示现有实现已关闭旧 WS。G03 要求撤销生效前已完成的房间操作可以保留，成功撤销返回后不得提交新的旧会话操作；授权复核与内存提交须有可验证的并发边界。具体方案尚未选定，异步通知、先查库后无保护修改均不能作为该保证的证据。
+- Token 失效后停止使用旧凭据。Access 到期按 single-flight 刷新；refresh 失效、重放或刷新响应丢失则密码登录，不重复旧 refresh。新 WS 携带有效 Access，登记时再次查库并在 cleanup 后检查到期。
+- Refresh 轮换、退出、新登录、重放撤销和禁用后的旧 WS，下一条房间命令以 `UNAUTHENTICATED` / 1008 拒绝；查询故障为 `AUTH_SERVICE_UNAVAILABLE` / 1011。拒绝同时清 ready 并按 WAITING 离线保留，不依赖物理关闭回调。ERROR 可能因传输失败而未送达，1008 也可能是连接替换，不能只凭关闭码区分原因。
+- 客户端退出或刷新时主动停用/关闭旧 WS，原子保存新凭据。离线退出提示服务器撤销尚未确认；客户端配合不能代替服务端授权。服务端没有空闲扫描/HTTP 撤销主动通知，PING 不查库，不能用仍收到 PONG 推断授权有效。
+- 新连接不自动恢复房间。有效身份重新握手后，新连接 seq 从 1 开始，在原 WAITING 剩余 30 秒窗口发送 RESUME，应用 ROOM_STATE 后重新准备；窗口从服务端识别断线开始，不因刷新重新获得完整窗口。
+- 受协调认证变更与整次房间操作排序；到期按最终准入时钟判断，详见文末 G03-S2 规则。外部直接 SQL 只在下一次查询看到提交后拒绝，不享有同等线性化；多实例、未来排队输入/方向停止另行验收。
 
-- Token 失效后客户端停止使用旧凭据，重新认证；Access 到期可按既有 single-flight 规则刷新，refresh 失效或刷新响应丢失则密码登录，不重复旧 refresh。新 WS 必须携带有效 Access 握手。
-- Refresh 轮换后旧 Access 已不能进行新的 HTTP 认证或 WS 握手；**当前旧 WS 不自动失效是待修复缺口**。G03 目标要求旧连接停止受保护操作并用新 Access 重建连接；服务端确切关闭时机、ERROR code、关闭码和提示以最终修复契约及测试为准，当前不新增或承诺这些行为。
-- 客户端退出或刷新时应主动关闭自己的旧连接；退出后清除本机凭据并停止业务发送。离线退出须提示服务器撤销未完成，客户端配合不能替代服务端拒绝旧授权。1008 现有连接替换关闭码不能单独解释为退出、过期或重放撤销。
-- 连接替换不等于自动恢复房间。#15 的 WAITING 成员须在有效身份的新连接上按现有 30 秒窗口发送 RESUME，应用 ROOM_STATE 后重新准备；窗口从服务端发现断线开始，不因刷新成功重新承诺 30 秒。未来战场恢复、方向安全停止与运行中清理另行实现。
-- 单实例之外、直接改库禁用以及数据库异常的检测边界/最长容忍窗口尚未实现或验证，不承诺即时主动关闭。G03 专项验收见 [V-002](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#v002-g03)。
-
-后续联调场景（未执行，无新增消息字段）：登录并握手 → CREATE_ROOM(seq=1) → logout 返回 204 → 原连接 READY(seq=2)。G03 的期望是拒绝且房间不变；当前仅由源码审查支持存在缺口，没有专项红灯或修复后绿灯。刷新重连场景为 single-flight refresh → 保存新凭据/停用旧 WS → 新 Access 握手 → 新连接 RESUME(seq=1)，其线上授权失效与提示细节待最终实现后联调；不能把此顺序写成已经验收。
+真实后端专项已覆盖 logout → 旧 READY 拒绝及 WAITING 恢复、refresh → 旧 JOIN 拒绝、延迟登记与旧回调、数据库故障与受控并发，见 [红绿矩阵](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s1)。Android 联调仍未执行；客户端应按上述实际行为验证错误展示与恢复流程。
 
 ### B02.2-A 输入、序号与错误细则
 
@@ -124,7 +125,7 @@ ROOM_STATE 中 `heartbeatIntervalMs=10000` 只是建议客户端发送 JSON PING
 - `RESUME_EXPIRED`：指定房间没有该账号可恢复的成员身份，或窗口已到期；不泄露其他玩家的归属。
 - `INVALID_INPUT`：未知或尚未实现消息、无效房间码、错误的 payload 字段/类型。非法身份字段、版本及序号继续遵守前节校验顺序。
 
-未实现 START_GAME、MOVE_INPUT、ACTION_INPUT、SNAPSHOT、GAME_STARTED、PLAYER_JOINED/PLAYER_LEFT、战斗重连、排行榜、持久化房间和多实例共享。重启会丢失全部房间，客户端旧 RESUME 返回 RESUME_EXPIRED。已有连接仍沿用 B02.2-A 的握手认证边界，不逐消息查库，也不因账号退出或 Token 到期主动撤销。
+未实现 START_GAME、MOVE_INPUT、ACTION_INPUT、SNAPSHOT、GAME_STARTED、PLAYER_JOINED/PLAYER_LEFT、战斗重连、排行榜、持久化房间和多实例共享。重启会丢失全部房间，客户端旧 RESUME 返回 RESUME_EXPIRED。在线授权边界以 G03-S1 条款为准；仅低频房间命令和连接登记复核 MySQL，未来高频输入和 40ms 循环不得调用此查库门禁，必须先完成独立授权代际/失效消费设计。
 
 ### 可执行的双客户端顺序
 
@@ -344,13 +345,40 @@ MOVE 不得携带 `action`；ACTION/DASH 不得携带 `axisX/axisY`。当前只�
 {"clientMatchId":"solo-local-42","difficulty":"MEDIUM","score":240,"finishedAtMs":1794224000000}
 ```
 
+## G03-S2 授权准入时点
+
+连接登记在房间清理后、replace 前复核期限；房间命令在清理及 payload 校验后、调用 RoomManager 前作最终到期判断。此处 now >= deadline 即拒绝，已在到期前获准的短操作允许完成；客户端不能以响应到达时间判断是否过期。认证变更与操作的玩家锁仍保持至事务完成或房间操作完成，保证范围仍仅单 JVM、受协调入口。
+
+## G03-S1 Android 重新认证与连接恢复
+
+1. 收到 UNAUTHENTICATED / 1008 时停止发送旧连接房间命令；1008 也可能表示同玩家连接替换，结合 ERROR/关闭原因处理，不能反复用旧 Access 重连。
+2. Access 到期且仍持有当前 Refresh 时，客户端以 single-flight 串行刷新，原子替换 Access/Refresh。普通 Refresh 不改变 sessionId，但旧 Access 对应 WS 已失去房间权限，必须用新 Access 建立新连接。
+3. HTTP logout、重新登录、Refresh 重放返回 INVALID_REFRESH_TOKEN 后按各自状态处理：主动退出清除凭据；被撤销或 Refresh 无效时重新登录。网络结果不明时不得并发重放已可能消费的 Refresh；严格重放会撤销赢家会话。
+4. 新连接序号从 1 开始，在剩余 30 秒窗口内用原 roomId 发送 RESUME；建立连接不会自动恢复，也不会延长窗口。成功后 ready=false，重新准备。RESUME_EXPIRED 后回大厅重新创建/加入，不能静默重放旧 READY/LEAVE_ROOM。
+5. AUTH_SERVICE_UNAVAILABLE / 1011 时展示服务暂不可用，退避后重新认证/建立连接；不要绕过错误沿用缓存身份提交操作。认证拒绝和网络关闭帧都可能丢失，客户端应容忍任一信号先到。
+6. 未在 Android 真机验收；协议仍待双方审核。当前服务器不对空闲连接主动推送 HTTP 撤销事件，Android 主动退出应自行关闭 WS。
+
+在线失效 ERROR 示例（七字段 v1）：
+
+```json
+{"version":1,"type":"ERROR","roomId":null,"playerId":null,"seq":3,"tick":null,"payload":{"code":"UNAUTHENTICATED","message":"请重新认证并建立连接","requestSeq":2}}
+```
+
+```json
+{"version":1,"type":"ERROR","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"code":"AUTH_SERVICE_UNAVAILABLE","message":"请重新认证并建立连接","requestSeq":1}}
+```
+
 ## 版本记录
 
-- `v1 / G03 审查补录`（2026-11-14，后端暂定基线，Android 联调待验收）：记录在线授权缺口、旧授权拒绝目标、重认证/WAITING 恢复约束和待验证场景；未实现安全修复，未改变网络字段或新增错误/关闭码。#15～#20 继续受安全门禁阻塞，最终修复须同步实现、协议、Android 指南及真实测试证据。
+- `v1 / G03-S1/S2`（2026-11-14，已合入 main，Android 联调待验收）：统一 WAITING 在线授权门禁、认证失效 `UNAUTHENTICATED` / 1008、认证查询故障 `AUTH_SERVICE_UNAVAILABLE` / 1011，立即清 ready 并保留恢复窗口。S2 补强 cleanup 后的到期准入，#15～#20 顺序回归集成完成；未开放网络游戏输入。
+
+- `v1 / G03 审查补录`（2026-11-14，修复前历史，现已由 S1/S2 更新）：记录在线授权缺口、旧授权拒绝目标、重认证/WAITING 恢复约束和待验证场景；未实现安全修复，未改变网络字段或新增错误/关闭码。#15～#20 继续受安全门禁阻塞，最终修复须同步实现、协议、Android 指南及真实测试证据。
 
 - `v1 / B05.1`（2026-11-14，Draft）：用户在源码学习中发现旧目标坐标输入不符合 Android 360° 虚拟摇杆玩法。尚未对外开放的 MOVE 草案由 `targetX/targetY` 改为 `axisX/axisY`；旧坐标字段已被取代，不作为兼容别名。保留 v1 七字段信封、身份与 seq 规则、ACTION/DASH 语义。包内模型校验有限分量及 `[-1, 1]`，保留原始小数；明确 B06 的径向死区 0.1、单位方向、固定基础速度、方向保持/安全停止、同一步输入评审及两类有效期。真实移动、网络接线和 Android UI 均未在本次实现。
 
 - `v1 / B04`（2026-11-12，Draft）：补充内部生命周期与未接线边界、START_GAME 仍拒绝的联调样例。公开信封/字段/错误码与 B03-A 一致；状态机规则不代表真实双人开局，仍待双方协议审核。
+
+- `v1 / G03-S1`（2026-11-14，Draft）：增加在线房间命令授权复核、UNAUTHENTICATED/1008 与 AUTH_SERVICE_UNAVAILABLE/1011、认证拒绝时的 WAITING 生命周期和客户端重新认证规则；信封与房间操作字段不变。没有实现后台撤销扫描、心跳检测、高频输入授权或多实例支持。
 
 - `v1 / B03-A`（2026-11-12，Draft）：实现 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME 和 ROOM_STATE；细化 12 位随机房间码、离开确认、CLOSED 销毁通知、30 秒恢复及错误码。heartbeatTimeoutMs 明确为 null（未实现检测），heartbeatIntervalMs=10000 只作建议。补充双客户端样例；保持七字段信封，尚待 Android 评审，未实现战场。
 
