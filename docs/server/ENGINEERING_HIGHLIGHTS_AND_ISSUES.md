@@ -47,6 +47,8 @@ B05 调度与输入基础已实现，真实战场接入待 B06。生产源码提
 
 B05.1（2026-11-14）纠正了用户源码学习发现的移动语义偏差：内部 MOVE 从目标坐标改为 360° 摇杆方向分量，完整回归通过。首版固定基础速度、径向死区 0.1、归一化、方向保持与安全停止均为 B06 实现契约，未实现权威移动。沿用 H-012、D-011、V-017，问题另记 P-025；不新增重复亮点。
 
+B06-A（2026-11-14）完成真实双玩家世界、稳定实体关联、状态隔离与不可变快照，见 H-014、D-012。B06-B/C/D 尚未完成；世界未接到房间或网络，不代表可玩联机战场。
+
 ### 1.4 证据等级与初次归档的验证口径
 
 - **源码已核对**：引用使用完整 Commit SHA 固定的 GitHub 文件链接；类、方法及测试名对应真实文件。固定源码链接默认取 `88267e4`，历史访客和原设计单独固定到各自 SHA。PR 链接提供讨论与当次记录，不能代替源码。
@@ -304,6 +306,17 @@ B05.1（2026-11-14）纠正了用户源码学习发现的移动语义偏差：�
 - **当前局限**：B05 的输入提交点只决定哪些输入进入当前内部逻辑步，B06 要将实际世界推进放在同房执行权内和共享锁外。运行中断线保留、重连、退出与结算尚待接线。
 - **学习进展（2026-11-14）**：本条主要方法第一轮讲解及部分口头复核完成；独立实现与修改仍待验收，不自动改为 READY。
 - **简历与学习**：`NEEDS_LEARNING`。可作“异步输入消费的身份复核和资源边界”的候选。本人仍需解释稳定玩家 ID 与连接身份的区别，演示入队后换连接，以及说明连接变更和逻辑步提交的先后顺序。
+
+### H-014｜组合复用单机实体的双玩家共享世界基础
+
+- **阶段与业务挑战**：B06-A，`DONE_DRAFT`。两名玩家属于同一对局，但飞机状态必须互相独立，且不能污染另一局的相同账号；读取不得泄漏可变对象。
+- **实际方案与源码**：[SharedWorld.create/playerView/applyDamage/snapshot](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) 在一个世界内按成员顺序建立 UUID → 私有飞机关联，复用 `HeroAircraft`、`EntityView.of` 和逻辑尺寸。实体号为局内 1/2，跨局使用 matchId + entityId；不依赖昵称或连接 ID。初始生命明确由服务端传入，不宣称应用完整三档难度。
+- **初始化完整性**：复制输入列表，先验证恰好两名不同 UUID、非空对局、正数生命及出生完整矩形，再创建/返回两架独占飞机。不修改外部集合或房间 RUNNING，不将半成品登记出去；不等于已解决多个候选初始化或并发重复开局。
+- **只读结果**：[PlayerAircraftView](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/PlayerAircraftView.java) 与 [SharedWorldView](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorldView.java) 为 final 类，成员列表复制后只读，元素和嵌套 `EntityView` 均不可变。真实伤害沿用实体 HP 归零与失效规则，旧快照不会变化；不维护平行的 HP/位置/死亡状态。
+- **固定提交与验证**：[f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[SharedWorldTest](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedWorldTest.java) 22 项通过。`createsTwoPlayersInOneWorldWithStableIdentityAndDeclaredOrder`、`actualDamageAndDeathDoNotPolluteTeammateOrAnotherWorldWithSameAccounts`、`spawnsFullLogicalRectanglesInsideFieldWithoutOverlap`、`snapshotsAndSinglePlayerViewsRemainHistoricalAfterWorldMutation`、`snapshotCopiesListAndExposesOnlyFinalImmutableValueFields`、`initializationFailureDoesNotPublishPartialWorldOrMutateCallerData` 分别提供身份、真实状态隔离、边界、历史/嵌套快照和初始化失败证据，其他反例验证非法入参与未知身份。完整 Core 425 / server 348 项通过，见[本轮执行记录](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)。
+- **理由与代价**：旧 `CoreWorld` 和单英雄视图不动，新世界只复用实体/快照能力，不复制千行碰撞/难度逻辑。代价是新增三类及每次快照复制，世界必须由外部串行调用；不是任意线程安全。后续规则提取、实体 ID 扩展和开局发布仍需设计。
+- **尚未实现/验证**：移动、控制超时、调度、开局事务、网络快照、敌机/Boss/伤害归属、双设备、高负载、Android 最低 API 真机。快照复制不能与世界修改并发；现有 `TickResult` 返回后的 CAS 已释放，不能在其外部补做世界计算。
+- **学习与简历**：`NEEDS_LEARNING`，待本轮生产源码复盘、独立修改及解释反例。只可表述“双玩家世界模型和快照基础已实现”，不能写“已实现可玩双人联机”。这是新能力及预防性不变量验证，没有虚构串号/血量污染线上事故。
 
 <a id="chapter-3"></a>
 ## 第三章：开发难题与问题解决日志
@@ -892,6 +905,13 @@ B05.1（2026-11-14）纠正了用户源码学习发现的移动语义偏差：�
 - **同步方案边界**：保留 `connections → RoomManager` 的共享短临界区，先不细化锁。CAS 只保护同房执行，不消除跨房 Monitor 竞争。固定窗口允许边界突发，FIFO 没有完全公平的玩家槽位隔离，拒绝最新输入可能丢掉转向或回中。不能宣称绝不丢操作或稳定 25 TPS。
 - **重评条件与证据**：B06/B11 按实际步耗时、输入与广播节奏和持续压力决定是否调参，评审 MOVE 合并或配额隔离。见 [RoomGameLoop][b05-loop]、[B05 学习指南](B05_ROOM_LOOP_GUIDE.md)、H-012、V-017。
 
+### D-012｜多人世界组合实体，保留单机世界接口
+
+- **选择及理由**：B06-A 采用新增 `SharedWorld`，不直接扩展唯一 hero 的 `CoreWorld` 或改变 `WorldView` 的单英雄含义。`AbstractDifficultyRules` 绑定旧世界、安装并推进完整规则，不能直接当多人参数对象，也不创建临时单机代理。
+- **最小范围与代价**：新类型在纯 Java game-core，仍 `--release 11`；复用已有英雄、尺寸、实体视图，不引入 record 或服务器依赖。显式初始 HP 参数避免本阶段复制难度表；后续确有需要再提取无状态规则能力，当前并未安装完整难度系统。
+- **并发约定**：世界访问由外部串行安排；以后修改及复制都在同房执行权内、共享锁外。不可变快照只保证复制后的安全传递。状态所有权不等于完成原子开局、候选回收或运行中清理。
+- **证据与重评**：[f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf) 的 `SharedWorld.create/snapshot` 和 `SharedWorldTest`；详见 [B06-A 源码取舍](B06_A_SHARED_WORLD_GUIDE.md)。代价、22 项领域验证和未验证范围沿用 H-014；B06-B/C/D 与 B07 接线时再复评，不扩大本次范围。
+
 <a id="chapter-5"></a>
 ## 第五章：简历素材草稿
 
@@ -959,14 +979,14 @@ B05.1（2026-11-14）纠正了用户源码学习发现的移动语义偏差：�
 - [ ] **V-010 精确并发场景**：同playerId并发join两个不同房间、并发新登录与旧logout要补专项。当前已有同玩家并发create、延迟旧logout、新登录/旧refresh。H-010 还缺发送权释放前后精确控制入队、通知出队和 CAS 失败的专项测试。
 - [ ] **V-011 Core平台与容量**：API26真机、D8/R8、JVM/ART轨迹、极端位移/tick/event容量和实机平衡；Java11运行时本身亦未实跑。参照P-020。
 - [ ] **V-012 数据库故障边界**：同库重建Spring上下文已测，不是数据库进程重启/崩溃恢复；提交确认不明、网络分区及生产权限还需针对性验证。
-- [ ] **V-017 权威摇杆移动、战斗调度与输入容量**：没有高负载、Android 双设备或生产持续调度验收；`TickResult` 是内部消费结果而非战场快照，B05 未移动飞机。未来世界更新/快照必须在同房 CAS 执行权内，不能在 `tickOnce()` 返回后随意更新。B05.1 只完成输入模型与约定。B06 验证 360° 任意角度、死区内/边界/外、归一化后的等速斜移、服务端速度与权威位置、边界/碰撞/冻结/减速/冲刺；验证方向持续、回中、连接替换/失效及控制超时停止，并区分方向有效期与队列 TTL。明确同一步转向对轨迹/碰撞和 DASH 顺序的影响，评估保留最新方向前提供测试。确认基础速度值、控制超时、上行刷新频率、超额提示和快照节奏，补 Android 手感与双设备联调。真实战场接通后记录步耗时/抖动，以持续输入和双房间验证过载公平性。当前状态仅存单实例内存，不能跨进程共享或恢复。
+- [ ] **V-017 权威摇杆移动、战斗调度与输入容量**：B06-A 仅完成世界与快照所有权（H-014），该项仍未勾选。B06-B 负责移动/停止，B06-C 负责原子开局/同房推进/调度，B06-D 负责网络与最小结束清理，B07 负责共享战斗。没有高负载、Android 双设备或生产持续调度验收；`TickResult` 是内部消费结果而非战场快照，B05 未移动飞机。未来世界更新/快照必须在同房 CAS 执行权内，不能在 `tickOnce()` 返回后随意更新。B05.1 只完成输入模型与约定。B06 验证 360° 任意角度、死区内/边界/外、归一化后的等速斜移、服务端速度与权威位置、边界/碰撞/冻结/减速/冲刺；验证方向持续、回中、连接替换/失效及控制超时停止，并区分方向有效期与队列 TTL。明确同一步转向对轨迹/碰撞和 DASH 顺序的影响，评估保留最新方向前提供测试。确认基础速度值、控制超时、上行刷新频率、超额提示和快照节奏，补 Android 手感与双设备联调。真实战场接通后记录步耗时/抖动，以持续输入和双房间验证过载公平性。当前状态仅存单实例内存，不能跨进程共享或恢复。
 
 ### 6.3 证据与学习待补
 
 - [ ] **V-013 历史服务端红灯制品**：P-007（SQL正则）、P-008（chunk阻塞）、P-009（访客Instant）和P-018（构建/故障测试）有明确历史报告及最终代码，但修复前独立日志/版本未全部找到。若补到，更新原ID；找不到则保持“报告记载”，不编造独立fix SHA。
 - [ ] **V-014 原始证据可长期访问**：Core归档在仓库外，build目录会覆盖；未来按授权保存去敏、可关联提交的测试制品并记录hash/执行命令。此轮不复制大量XML/日志、不上传凭据。
 - [ ] **V-015 规则与旧文档状态**：普通英雄固定20与Lab1部分表述仍需课程人工确认；M10火力先到期、M11正式射击公式已批准，不能沿用Astra早期未批准结论。Astra的完整模板/HUD缺口已由M09的55c43f3/4e20381处理，不再列为未完成。README/ARCHITECTURE/WORK_SPLIT 的过时阶段文字已在本日路线图建设时同步；课程规则确认仍待完成。
-- [ ] **V-016 本人掌握程度**：B05 主要生产方法第一轮讲解完成，部分关键场景已口头复核；独立编码、调试与修改待验收。对 H-004/H-005/H-007/H-008/H-011/H-012/H-013 完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录。未核实前保留 NEEDS_LEARNING。READY 也不是独立贡献证明。
+- [ ] **V-016 本人掌握程度**：B05 主要生产方法第一轮讲解完成，部分关键场景已口头复核；独立编码、调试与修改待验收。对 H-004/H-005/H-007/H-008/H-011/H-012/H-013/H-014 完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录。未核实前保留 NEEDS_LEARNING。READY 也不是独立贡献证明。
 
 <a id="chapter-7"></a>
 ## 第七章：长期更新日志
@@ -1022,6 +1042,12 @@ B05.1（2026-11-14）纠正了用户源码学习发现的移动语义偏差：�
 
 - 复核 [36665a8](https://github.com/kun520c/aircraft-war-android/commit/36665a860a1cc9ee7eab90156692aca48df0577d) 的实际源码，完善 H-012、H-013、P-024、P-025、D-011、V-017，并补 V-016 学习进度。
 - 明确共享 Monitor 竞争、队列与时间语义、提交点及停止顺序；历史测试证据沿用各条固定链接，本次补录本身不构成新压测或个人独立验收。
+
+### 2026-11-14｜B06-A 双玩家世界基础
+
+- **实际成果**：新增 H-014、D-012，更新 V-016/V-017。保持已有稳定 ID，不新增虚构 Bug；本人掌握程度仍待复盘。
+- **固定证据**：[实现 f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)，Core 39 套件/425 项、服务端 25 套件/348 项，失败/错误/跳过均为 0；源码、命令、环境与 PR 状态见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)。
+- **阶段边界**：B06-A 双玩家世界基础完成，B06-B/C/D 尚未完成，不把领域初始化成功写成正式 RUNNING 发布或可玩的联机战场。
 
 ### 维护约定
 
