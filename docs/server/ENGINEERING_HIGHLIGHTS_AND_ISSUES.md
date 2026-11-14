@@ -18,7 +18,7 @@
 
 本人贡献以实际完成的需求取舍、源码审阅、修改、调试和验证为依据。对 Codex 辅助生成的实现，能在 IDEA 跟踪关键调用、独立修改并解释设计取舍后，再记录本人已掌握的范围。
 
-证据分四类：**实际问题**须有历史失败或修复记录；**设计风险**表示主动防范，不能说成发生过的线上事故；**已实现待验证**须写明验证层次；**未实现**只能列计划。方案比较中标为“复盘对照”的内容是本次分析，不冒充当时实际讨论过的备选方案。所有状态均限定于本次基线。
+证据分四类：**实际问题**须有历史失败或修复记录；**设计风险**表示主动防范，不能说成发生过的线上事故；**已实现待验证**须写明验证层次；**未实现**只能列计划。方案比较中标为“复盘对照”的内容是本次分析，不冒充当时实际讨论过的备选方案。历史状态限定于各条目注明的基线；后续增量见长期更新日志与进度文档。
 
 ### 1.2 初次归档的 Git / PR 状态（2026-11-12）
 
@@ -38,19 +38,21 @@
 
 ### 1.3 已完成和未完成
 
-已实现：平台无关的单机 Core；MyBatis/MySQL/Flyway 账号持久化；Spring Security 注册、登录、查询、刷新、退出；经认证的原生 WebSocket 及应用层 JSON PING/PONG；两人 WAITING 房间创建、加入、准备、离开、30 秒成员恢复和状态广播。
+已实现（B03-A 基线）：平台无关的单机 Core；MyBatis/MySQL/Flyway 账号持久化；Spring Security 注册、登录、查询、刷新、退出；经认证的原生 WebSocket 及应用层 JSON PING/PONG；两人 WAITING 房间创建、加入、准备、离开、30 秒成员恢复和状态广播。
 
-尚未实现：双人权威战场、START_GAME、RUNNING/FINISHED 战斗状态流转、双人 Boss 伤害与计分、战场快照恢复、排行榜持久化、WebSocket 心跳超时和在线认证撤销通知。双方 ready=true 仍是 WAITING，matchId=null；Core 单机 Boss 已存在，不能据此宣称共享 Boss 战完成。
+当前尚未接入真实业务：双人权威战场、START_GAME、RUNNING/FINISHED 战斗状态流转、双人 Boss 伤害与计分、战场快照恢复、排行榜持久化、WebSocket 心跳超时和在线认证撤销通知。双方 ready=true 仍是 WAITING，matchId=null；Core 单机 Boss 已存在，不能据此宣称共享 Boss 战完成。
 
 初次归档的[架构说明][architecture]、README 和[分工][work-split]留有早期阶段描述。这里以固定提交源码和[协议 B03-A][protocol]界定该阶段的实现范围，持续进度另见[开发进度与路线图](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+
+B04 增量建立了四态枚举、开局条件和同对局结束规则，生产仅接入 WAITING 关闭及大厅状态门禁。状态机规则已准备，真实 RUNNING/FINISHED 业务接入尚未完成。验证与提交见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，生产源码解释见[B04 指南](B04_ROOM_STATE_MACHINE_GUIDE.md)。
 
 ### 1.4 证据等级与初次归档的验证口径
 
 - **源码已核对**：引用使用完整 Commit SHA 固定的 GitHub 文件链接；类、方法及测试名对应真实文件。固定源码链接默认取 `88267e4`，历史访客和原设计单独固定到各自 SHA。PR 链接提供讨论与当次记录，不能代替源码。
-- **历史执行、本次复核**：本次直接解析现存 JUnit XML。服务端 `game-server/build/test-results/test/` 为 20 suites、272 tests，Core `game-core/build/test-results/test/` 为 38 suites、403 tests；两者实际 testcase 数一致，失败/错误/跳过均为 0。服务端 XML 时间为 2026-11-12 07:41–07:42 UTC（北京时间 15:41–15:42），与 B03-A 验证记录相符。本地 build 目录会被后续构建覆盖，不能视为不可变的 CI 制品或单凭 XML 证明源树身份。
+- **历史执行、初次归档复核**：初次归档时直接解析当时的 JUnit XML。服务端 `game-server/build/test-results/test/` 为 20 suites、272 tests，Core `game-core/build/test-results/test/` 为 38 suites、403 tests；两者实际 testcase 数一致，失败/错误/跳过均为 0。服务端 XML 时间为 2026-11-12 07:41–07:42 UTC（北京时间 15:41–15:42），与 B03-A 验证记录相符。本地 build 目录会被后续构建覆盖，不能视为不可变的 CI 制品或单凭 XML 证明源树身份。
 - **独立归档复核**：M12 的 `core-final-xml/` 为 403 项，`desktop-regression-xml/legacy/` 为 29 项，`desktop-regression-xml/geometry/` 为 58 项，均零失败/错误/跳过。读取三类缺陷红灯日志、难度/几何红灯 XML、Astra 终局/数值红灯 XML及 `differential-replay.json`；后者记录 9 场景 × 1600 步 = 14,400 步、前后指纹一致。该比较是 **M12 起始与最终 Core**，不是旧 Swing 与新 Core 的所有随机轨迹等价证明。
-- **仅历史报告支持**：#10 的 194 项、#12 的 111 项、#13 的 202 项、#14 的 249 项是各阶段记录，不相加为独立用例总数；本次未逐阶段重跑，也未为这些历史版本找到逐次不可变服务端制品。当前 272 项可佐证保留测试在后续阶段通过。
-- **本次未执行**：Gradle/Java 测试、数据库启动或迁移、Android 构建和真机联调、WSS 部署及压测。此次实际执行的是历史读取、XML 计数、引用/结构/范围检查。没有业务代码改动，不把历史构建成功伪称为本次重新构建成功。
+- **仅历史报告支持**：#10 的 194 项、#12 的 111 项、#13 的 202 项、#14 的 249 项是各阶段记录，不相加为独立用例总数；本次未逐阶段重跑，也未为这些历史版本找到逐次不可变服务端制品。初次归档时的 272 项可佐证保留测试在后续阶段通过。
+- **初次归档未执行**：Gradle/Java 测试、数据库启动或迁移、Android 构建和真机联调、WSS 部署及压测。此次实际执行的是历史读取、XML 计数、引用/结构/范围检查。没有业务代码改动，不把历史构建成功伪称为本次重新构建成功。
 
 原始 Core 证据根目录为 `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/`，使用子目录 `astra-20261111/`、`m12-20261111/`。本机可复查，未上传仓库；远端读者先看[M12 报告][m12]及[Astra 报告][astra]。原始日志缺失时应降级结论，不补写事故故事。
 
@@ -210,6 +212,8 @@
 - **尚未验证的边界**：无RUNNING状态、开局规则或战斗循环；同玩家并发加入不同房间由共同锁/requireOutside推导受控，现有专项并发用例是同玩家create，仍宜补cross-room join专项测试。
 - **是否适合 Java 后端实习简历**：NEEDS_LEARNING；适合并发不变量和有限状态管理，勿写完整对局状态机。
 - **是否需要本人进一步学习或独立复现**：需要：列出容量≤2、玩家至多一房及索引相符三项不变量，手推两种并发交错。
+
+**2026-11-12 B04 增量（沿用 H-008）：** [RoomPhase][b04-phase] 只允许四条合法边；[GameRoom][b04-room] 用私有相位/对局标识和同步业务方法，在校验完毕后一起提交状态，避免重复开局覆盖 matchId。RoomManager 继续保护成员与双索引，关闭时先保留清理名单，转换成功后再删索引。模型锁不替代管理器锁或当前连接检查。开局/结束方法没有生产调用者，仅用独立对象或测试夹具验证规则；非空 matchId 不证明战场存在。H-008 保持 NEEDS_LEARNING，不能写作已完成真实对局。
 
 ### H-009｜成员身份独立于连接的 30 秒 WAITING 恢复
 
@@ -550,6 +554,8 @@
 - **后续是否还有改进空间**：全局锁限制扩展；多实例需改变所有权/存储方案，不能仅增加线程数。
 - **面试时如何解释这个问题**：先写出不变量，再划临界区；说明为什么每个Map线程安全仍可能业务不一致。
 
+**2026-11-12 B04 增量（沿用 P-014）：** 大厅显式限制 WAITING，CLOSED 通知与双索引删除保持原行为。新增状态模型测试检查重复启动不覆盖标识，Manager 规则测试检查非 WAITING 的非法大厅请求不改变玩家归属。属于预防性验证，不是已发生的线上 Bug；真实初始化与成员变动竞争尚待 B05/B06。
+
 ### P-015｜离开、断线、恢复与房主生命周期不能混为一谈
 
 **问题 ID：P-015**
@@ -568,6 +574,8 @@
 - **相关 PR / Commit / 测试证据**：[PR #15][pr15] / [88267e4][c-88267e4]；[协议断线章节][protocol]。
 - **后续是否还有改进空间**：需Android实测网络切换、休眠和提示；RUNNING恢复另行设计，不能套用等待房间删除规则。
 - **面试时如何解释这个问题**：把playerId成员身份与WebSocketSession分开，再逐条解释普通离开、房主离开、断线保留和超期。
+
+**2026-11-12 B04 增量（沿用 P-015）：** 断线回调和到期扫描只执行 WAITING 规则，不能把运行中的房主超时误当等待关闭。当前网络不可进入 RUNNING；B06 开放前须先接最小运行中断线、退出、异常结束和资源清理，B09 再完善保留与恢复。FINISHED 的结果保留时长未冻结，本轮不设置定时关闭。
 
 ### P-016｜锁外发送后的顺序、慢连接和队列上限
 
@@ -1373,6 +1381,8 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 - **适用边界／何时重评**：只有单机Core及WAITING大厅已完成。权威不代表绝对防作弊；个人伤害/胜利/友伤/成绩规则仍须评审实现。
 - **证据**：[ARCHITECTURE房间所有权][architecture]、[PROTOCOL战场/结算提案][protocol]、[WORK_SPLIT B05–B10][work-split]。标记NOT_FOR_RESUME作为已完成成果。
 
+**2026-11-12 B04 决策补充：** 先实现小枚举和内部规则，保持 START_GAME 未实现。没有初始化成功的真实双人战场时，不生成 GAME_STARTED、对局标识、tick 或结算；模型测试使用的标识仅是夹具。后续接线必须重新审查初始化失败清理、重复请求及连接替换，不能把模型的两线程单赢家当作端到端开局证明。
+
 ### D-010｜优先可读性和局部重构，使用证据保护规则
 
 - **阶段与状态**：M09–M12，后端学习导航持续沿用。
@@ -1475,7 +1485,7 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 - **新增亮点ID**：H-001～H-011，共11条。
 - **新增或更新的问题ID**：P-001～P-023，共23条；11条实际Bug、9条设计风险、2条技术选型、1条未解决问题。P条目按复盘主题计数，例如P-004合并终局/初始生命入口，P-006合并相关数值问题；不等同于每次审计的缺陷数量。
 - **新增架构决策**：D-001～D-010，共10条；D-009为未来架构目标，不能计作实现。
-- **证据来源**：GitHub实时PR #7–#15与main；本地各分支历史、固定SHA生产/测试源码；core-migration各阶段报告、server设计与学习指南、协议/架构/分工；Core原始红绿/回放档案；当前272/403项JUnit XML。P-021～P-023补齐早期难度原子性、重复Boss及M09架构缺口的历史链。未跟踪Core学习稿不作为权威历史引用。
+- **证据来源**：GitHub实时PR #7–#15与main；本地各分支历史、固定SHA生产/测试源码；core-migration各阶段报告、server设计与学习指南、协议/架构/分工；Core原始红绿/回放档案；初次归档时的272/403项JUnit XML。P-021～P-023补齐早期难度原子性、重复Boss及M09架构缺口的历史链。未跟踪Core学习稿不作为权威历史引用。
 - **状态变化**：初始登记READY 3条（H-002/H-003/H-006）、NEEDS_LEARNING 6条（H-001/H-004/H-005/H-007/H-008/H-011）、NEEDS_VALIDATION 2条（H-009/H-010）。确认#7/#8实际已合并，#9～#15保持Draft；不把历史“继续Draft”当作现在状态。
 - **本次验证**：只读历史与源码、解析既有XML、验证主档案结构/ID/链接/引用目标、检查改动范围和原文件内容保护；未重跑Java、MySQL、Android或部署测试。文档定向空白检查通过；全仓 `git diff --check` 因开工前 `BattleWebSocketHandler.java:49` 的尾随空格失败，该用户改动保留，不计为本次文档缺陷。
 - **本次文件范围**：新增本主文档，在README项目文档导航增一条链接；保留原BattleWebSocketHandler.java空白改动、未跟踪CORE_MIGRATION_STUDY_GUIDE.md、课程ZIP和未命名目录。核验期间还观察到该Java文件有新的空白编辑，非本任务写入，继续保留；源码结论固定到HEAD，不依赖脏工作区。未提交或推送，不修改业务源码、测试、SQL和构建配置。
@@ -1486,6 +1496,14 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 - **更新条目**：H-010 补充业务锁外发送、每连接限量和发送权交接。P-016 保留设计风险分类，补充通知已被消费时的竞态。D-008、D-010 明确技术选型与实现约束，R-005 更新学习问题。
 - **证据与状态**：基于 [PR #15][pr15] / [88267e4][c-88267e4] 核对源码，复核已有 RoomBroadcastTest XML 的 6 项通过记录。此步未重跑测试。H-010 保持 NEEDS_VALIDATION。
 - **待验证**：V-009 真实慢连接、总容量和收件人延迟，V-010 发送权交接的精确并发场景。
+
+### 2026-11-12｜B04 状态规则与大厅兼容验证
+
+- **实现证据**：[Draft PR #16](https://github.com/kun520c/aircraft-war-android/pull/16)，生产/测试提交 [31993ba](https://github.com/kun520c/aircraft-war-android/commit/31993ba951ab30656d617c5fa4bf4b265cb2d0c8)；[RoomManager][b04-manager]、[模型测试][b04-model-tests]与[阶段门禁测试][b04-manager-tests]。当前状态机范围 DONE_DRAFT，真实业务接入待 B05/B06，未合并。
+- **更新条目**：H-008 的有限状态与一致性设计、P-014 的状态门禁、P-015 的生命周期边界、D-009 的真实开局原则；原稳定 ID 和问题分类保留，无新增“实际 Bug”故事。
+- **实际验证**：在 game-server 与 game-core 分别执行 `./gradlew clean test build --no-daemon --console=plain`。服务端 22 suites / 292 tests，Core 38 suites / 403 tests，失败、错误和跳过均 0。新增 15 项 GameRoomLifecycleTest 与 5 项 RoomManagerPhaseTest，包含同对象两线程启动仅一次转换成功；原 272 项认证/大厅/连接/广播测试全部通过。
+- **验证层次**：规则测试未经过真实战场初始化。START_GAME 仍未实现，网络只可进入 WAITING 和关闭通知；没有新的 GAME_STARTED 或结算。源码、分支/提交/PR、环境、学习和残余边界统一见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)和[B04 指南](B04_ROOM_STATE_MACHINE_GUIDE.md)。
+- **待办**：真实初始化和原子提交、运行中最小清理、B09 战场恢复及 FINISHED 结果保留策略未完成。H-010 既有模拟并发/队列用例已重跑，但精确交接窗口和真实慢连接压测仍未完成。未验证 Android/双真机、WSS 或个人独立修改能力。
 
 ### 2026-11-14｜G03-S1 生产修复与前后源码证据
 
@@ -1611,3 +1629,9 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 [c-6110961]: https://github.com/kun520c/aircraft-war-android/commit/61109615164f256e704b1f301e6326425ca68134
 [c-7124539]: https://github.com/kun520c/aircraft-war-android/commit/7124539f094001ff28c4b949549fd6372c4c300c
 [c-ce886b2]: https://github.com/kun520c/aircraft-war-android/commit/ce886b247e2c8ee4e53d697a59eb5a25d71f5430
+
+[b04-phase]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomPhase.java
+[b04-room]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java
+[b04-manager]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java
+[b04-model-tests]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/GameRoomLifecycleTest.java
+[b04-manager-tests]: https://github.com/kun520c/aircraft-war-android/blob/31993ba951ab30656d617c5fa4bf4b265cb2d0c8/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomManagerPhaseTest.java

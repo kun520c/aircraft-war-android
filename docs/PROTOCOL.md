@@ -141,11 +141,23 @@ B 主动离开使用 seq=3、type=LEAVE_ROOM、payload={}；A/B 都收到只剩 
 
 两端得到最新 ROOM_STATE。再由 A 使用尚未用过的 seq 发送 LEAVE_ROOM，可观察 CLOSED 通知。自动化的真实 HTTP/MySQL/WebSocket 样例位于 `BattleWebSocketIntegrationTest`。
 
+## B04 内部生命周期规则（客户端行为不变）
+
+RoomPhase 明确 `WAITING → RUNNING → FINISHED → CLOSED` 和 `WAITING → CLOSED`。B04 的生产接入只包括等待房间关闭和大厅状态门禁；内部开局资格、同对局结束和重复/非法转换已建立规则，真实 RUNNING/FINISHED 业务接入尚未完成。具体方法、同步范围和验证层次见 [B04 学习指南](server/B04_ROOM_STATE_MACHINE_GUIDE.md)。
+
+START_GAME 继续按未实现消息返回 `INVALID_INPUT`，不会产生 GAME_STARTED、matchId、tick 或快照。可沿前节双客户端样例先让双方准备，再用房主下一条合法 seq 发以下消息（房间码替换为真实值）：
+
+```json
+{"version":1,"type":"START_GAME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
+```
+
+预期为 ERROR/INVALID_INPUT，payload.requestSeq=3，ERROR 信封 roomId=null；房间仍为 WAITING，之后按新 seq 继续 READY/LEAVE_ROOM/PING。下行 seq 取决于该连接已收消息，不固定写死。当前客户端不能主动触发 RUNNING 或 FINISHED。此说明未改变 JSON v1 字段、已有错误码及等待恢复语义，公共协议审核状态仍为 Draft。
+
 ## 连接与房间（当前大厅与后续战场约定）
 
 1. 客户端先通过 `POST /api/v1/auth/register` 建立长期账号，再通过 `/auth/login` 获取 Access/Refresh Token。注册不自动登录；两名玩家使用不同 username，可同 nickname。playerId 跨登录保持不变；旧 `/api/v1/sessions` 统一 404，不作为兼容入口。
 2. 客户端连接 `/ws/v1/battle`，握手带 `Authorization: Bearer <accessToken>`。服务端从会话确定身份，再校验房间成员资格。共享环境使用 HTTPS/WSS，令牌放请求头并从日志脱敏。
-3. 房间码 `roomId` 是服务端生成的不透明字符串，容量为 2。创建者是房主。后续计划按 `WAITING → RUNNING → FINISHED → CLOSED` 推进；当前只实现 WAITING 及其关闭通知。仅 WAITING 接收新成员，双方在线且准备后的房主开局能力尚未实现。等待时房主离开则关闭，另一人离开则释放名额并重置房主的准备状态。掉线超过保留期按离开处理。
+3. 房间码 `roomId` 是服务端生成的不透明字符串，容量为 2。创建者是房主。内部已定义 `WAITING → RUNNING → FINISHED → CLOSED` 规则；当前网络仍只提供 WAITING 及其关闭通知。仅 WAITING 接收新成员，双方在线且准备后的房主真实开局尚未接入。等待时房主离开则关闭，另一人离开则释放名额并重置房主的准备状态。WAITING 掉线超过保留期按离开处理。
 4. **以下战斗规则尚未实现：**每次开局生成唯一 `matchId`，一房一局。主动离开或掉线超时由房间执行者结束正在进行的对局；`FINISHED` 在结果保留期后关闭并回收。心跳间隔、超时、重连与结果保留期由双方在实现前确定，前三项通过 `ROOM_STATE` 下发。
 
 ## WebSocket 消息信封
@@ -323,6 +335,8 @@ B 主动离开使用 seq=3、type=LEAVE_ROOM、payload={}；A/B 都收到只剩 
 ```
 
 ## 版本记录
+
+- `v1 / B04`（2026-11-12，Draft）：补充内部生命周期与未接线边界、START_GAME 仍拒绝的联调样例。公开信封/字段/错误码与 B03-A 一致；状态机规则不代表真实双人开局，仍待双方协议审核。
 
 - `v1 / G03-S1`（2026-11-14，Draft）：增加在线房间命令授权复核、UNAUTHENTICATED/1008 与 AUTH_SERVICE_UNAVAILABLE/1011、认证拒绝时的 WAITING 生命周期和客户端重新认证规则；信封与房间操作字段不变。没有实现后台撤销扫描、心跳检测、高频输入授权或多实例支持。
 

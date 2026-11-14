@@ -14,7 +14,7 @@
 
 ## 2. 已实现范围和基线
 
-以下记录截至 2026-11-12。服务端正式账号到等待大厅的提交链为 `main → #12 → #13 → #14 → #15`，相邻 PR 分支为 base。#11 是设计依据，#9/#10 是早期访客探索。下列测试数字是对应阶段历史结果，测试会沿后续分支继承，不能累加。本次建档核对了记录及现存 B03-A/Core JUnit XML，尚未重跑。
+以下记录截至 2026-11-12。服务端正式账号到等待大厅的提交链为 `main → #12 → #13 → #14 → #15`，相邻 PR 分支为 base。#11 是设计依据，#9/#10 是早期访客探索。下列测试数字是对应阶段历史结果，测试会沿后续分支继承，不能累加。建档阶段核对了记录及当时的 B03-A/Core JUnit XML；下节 B04 另记录本轮完整重跑，历史数量不随新构建回写。
 
 ### B01 · Spring Boot 初始化
 
@@ -48,23 +48,46 @@
 
 - **实现** `DONE_DRAFT`，2026-11-12。支持 CREATE_ROOM、JOIN_ROOM、READY、LEAVE_ROOM、RESUME 和 ROOM_STATE。等待时断线保留 30 秒，房主离开或恢复超时关闭房间。普通成员离开后释放位置并重置房主准备。双方准备后仍为 WAITING。
 - **Git** `feature/server-room-lobby`，[PR #15](https://github.com/kun520c/aircraft-war-android/pull/15) 为 Draft，未合并，业务基线 [88267e4](https://github.com/kun520c/aircraft-war-android/commit/88267e4aa22d886753e85e1644f8a8635b7d63fc)。
-- **测试** 现存 B03-A JUnit XML 为 20 个套件、272 项通过，0 失败、错误或跳过。包含两账号通过真实 HTTP/MySQL/WebSocket 走大厅、恢复和关闭的测试，以及模拟阻塞发送的有界队列测试。[大厅导航](B03_A_ROOM_LOBBY_GUIDE.md) · [历史证据](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-1)
+- **测试** 建档时 B03-A JUnit XML 为 20 个套件、272 项通过，0 失败、错误或跳过。包含两账号通过真实 HTTP/MySQL/WebSocket 走大厅、恢复和关闭的测试，以及模拟阻塞发送的有界队列测试。[大厅导航](B03_A_ROOM_LOBBY_GUIDE.md) · [历史证据](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-1)
 - **源码学习** 已有阅读导航，独立验收待记录。**联调** Android 房间页面、等待恢复和跨设备网络待实测。START_GAME、权威战场和运行中恢复仍待后续阶段。
 
 ### game-core · 单机规则迁移
 
 - **实现** `DONE_MERGED`，2026-11-11。完成单机世界与状态隔离、三档难度、实体生成、弹道、碰撞、道具、升级、冲刺、单机 Boss 和结算等核心规则。多人归属、两架独立英雄同场与服务端权威战场仍待 C02 多人增量和 B06/B07。
 - **Git** `feature/core-02b2-shoot-factory` [3a9a3d4](https://github.com/kun520c/aircraft-war-android/commit/3a9a3d4dbc9316722057fbb77c4f9cbaff747c44) 经 [PR #7](https://github.com/kun520c/aircraft-war-android/pull/7) 合并为 `71f6e7770f122d159a363a4a8729c491fc63380e`，`feature/core-legacy-completion` [b56c0c6](https://github.com/kun520c/aircraft-war-android/commit/b56c0c604386519558c7af97fd3882bb46f45a19) 经 [PR #8](https://github.com/kun520c/aircraft-war-android/pull/8) 合并为 `7124539f094001ff28c4b949549fd6372c4c300c`，均在远端 `main`。
-- **测试** M12 Core 38 个套件、403 项通过，独立桌面回归 29 项、桌面几何 58 项均通过，三组均 0 失败、错误或跳过。B03-A 之后现存 Core XML 仍为 403 项通过。[M12 验证记录](../core-migration/M12_FINAL_CORE_AUDIT.md)
+- **测试** M12 Core 38 个套件、403 项通过，独立桌面回归 29 项、桌面几何 58 项均通过，三组均 0 失败、错误或跳过。B03-A 建档时 Core XML 为 403 项通过。[M12 验证记录](../core-migration/M12_FINAL_CORE_AUDIT.md)
 - **源码学习** 有迁移与审查记录，个人独立验收待记录。**联调** Android 单机从菜单、触控和渲染到结算的真机闭环及最低 API 验证待提供证据。
 
 **B02 与 B03 均只完成上述子阶段。** 已有 JSON PING/PONG 与 WAITING 恢复不能替代故障检测或战场恢复。C05 的会话/大厅、战场/恢复、成绩三批协议均需双方评审，当前 v1 为 Draft。C06 首轮可在 A08/A09 与设备可达后先验证认证、握手、准备、离开和 WAITING 恢复，真实开局、移动及结束随 B05/B06 联调。C07 依赖 B07、B09 与 A11，成绩回归另需 B10、A12。队友实现进度以其交付和联调记录为准，目前未核实。
+
+### B04 · 房间状态机（本轮实际完成范围）
+
+- **实现** `DONE_DRAFT`，2026-11-12 完成规则与兼容回归。`WAITING → RUNNING → FINISHED → CLOSED` 及 `WAITING → CLOSED`，非法/重复转换拒绝；开局检查房主、绑定连接、恰好两人、在线和准备，校验内部对局标识；结束校验同一 matchId。关闭前保留成员 ID 和收件人，之后清理双索引。
+- **Git** `feature/server-room-state-machine`，base 为 `feature/server-room-lobby`。文档基线 [1f33205](https://github.com/kun520c/aircraft-war-android/commit/1f3320540e915b54049d2358ea2b99f5ab42c0ce) 已先提交并推送至 B03。实现提交 [31993ba](https://github.com/kun520c/aircraft-war-android/commit/31993ba951ab30656d617c5fa4bf4b265cb2d0c8) 已推送，[PR #16](https://github.com/kun520c/aircraft-war-android/pull/16) 为 OPEN / Draft，base/head 均已核对；未合并。
+- **真实业务边界** 状态机规则已准备，真实 RUNNING/FINISHED 业务接入尚未完成。当前仅 WAITING 关闭和大厅门禁在生产路径执行。开局/结束方法没有生产调用者；START_GAME 仍返回 INVALID_INPUT，不生成 GAME_STARTED、假 matchId/tick、快照或结算。未修改 game-core 单机实现。
+- **源码学习** [B04 中文指南](B04_ROOM_STATE_MACHINE_GUIDE.md) 已提供，本人独立解释/修改能力待验收。**联调** 原真实 HTTP/MySQL/WebSocket 测试已重跑，Android 真机与双方协议审核未完成。
+- **下一步** B05 实现有界输入和串行循环；B06 准备真实双人世界、初始化失败清理与原子提交，再接本轮规则。运行中断线/退出/异常的最小清理必须随首次开放完成；B09 后续补保留与恢复。FINISHED 结果保留时间尚未冻结。
+
+#### 本轮实际验证（2026-11-12）
+
+环境实测为 macOS 26.7.1 / arm64、Temurin Java 21.0.13、Gradle 8.14.3、Docker Desktop 4.96.3 / Engine 29.9.2，使用现有隔离 MySQL Testcontainers。没有降低安全检查、修改数据库配置或自动跳过测试。
+
+```sh
+cd game-server
+./gradlew clean test build --no-daemon --console=plain
+# 另在 game-core 目录执行同一命令
+```
+
+- 服务端：BUILD SUCCESSFUL，22 个套件、292 项通过，失败 0、错误 0、跳过 0。原 272 项保留，新增 GameRoomLifecycleTest 15 项、RoomManagerPhaseTest 5 项。覆盖枚举全部 16 种状态对、业务资格、重复/非法转换、失败不变、两线程单赢家和状态门禁；原账号认证、真实大厅/握手、恢复/替换、慢连接队列及序号测试全部通过。
+- Core：BUILD SUCCESSFUL，38 个套件、403 项通过，失败 0、错误 0、跳过 0。此次未重跑旧桌面 29 项与几何 58 项，其结果仍仅是 M12 历史证据。
+- XML 位于仓库的 `game-server/build/test-results/test/`、`game-core/build/test-results/test/`，数量来自 XML suite 属性和 testcase 双重计数。它们会被后续构建覆盖，未将构建产物提交仓库。
+- 验证层次：新增用例属于状态机/Manager 规则测试，未来态通过独立模型或测试反射准备；不是实际战场初始化或端到端开局。原真实 WebSocket 用例验证双方准备后 START_GAME 仍拒绝。未验证真实战场初始化竞争/失败回收、战斗循环、Android、外部 WSS、真实慢连接压力或性能收益。
 
 ## 3. 后续任务和验收
 
 | 任务 | 当前状态与依赖 | 完成门槛 |
 | --- | --- | --- |
-| B04 房间状态机 | `PLANNED`。下一步基于 B03-A，沿用 C05 房间契约。 | 四态规则及非法/重复转换、权限与并发测试通过，WAITING 关闭接入生产并通过兼容回归。模型同步保护状态转换，RoomManager 仍保护成员和双索引，ConnectionRegistry 仍保护当前连接归属。真实 RUNNING/FINISHED 事件待 B05/B06 接入。 |
+| B04 房间状态机 | `DONE_DRAFT`（状态规则及大厅兼容）；真实业务接入 `BLOCKED`（待 B05/B06）。基于 B03-A，沿用 C05 房间契约。 | 四态规则及非法/重复转换、权限与并发测试通过，WAITING 关闭接入生产并通过兼容回归。模型同步保护状态转换，RoomManager 仍保护成员和双索引，ConnectionRegistry 仍保护当前连接归属。真实 RUNNING/FINISHED 事件待 B05/B06 接入。 |
 | B03 后续 · START_GAME | `BLOCKED`。依赖 B04 规则和 B05/B06 的真实战场初始化。 | 房主、两名在线且已准备的成员通过校验后，只启动一场权威对局。真实初始化成功才发布 GAME_STARTED，失败仍留在 WAITING。 |
 | B05 房间循环与输入队列 | `PLANNED`。依赖 B03-A、B04 与 C03/C04 的玩家 ID、输入和固定步约定。 | 房间内按步串行应用有界队列，拒绝非法/过期输入和已替换连接，两房间独立，队列有过载策略。 |
 | B06 双人权威状态与快照 | `PLANNED`。依赖 B05、C02/C03 多人状态与 C05 战场契约。 | 两人独立移动并看到同一 `matchId/tick` 下的状态，可真实开局、结束。开放 RUNNING 前覆盖运行中断线、主动退出和异常结束的最小清理，不能沿用 WAITING 超时删除规则。完整保留和恢复由 B09 补齐。测试慢连接和发送异常不阻塞房间步进。 |
@@ -98,6 +121,8 @@ B09 与 B10 日期重叠时共享同一人的每日工时，只把不依赖战�
 - **架构与学习。** 外部 MQ、Redis、微服务和分布式锁标为 `DEFERRED`，有可测瓶颈或明确扩展需求时再复评。保留认证、事务、并发保护、输入校验与必要测试。个人源码学习以能独立复现、修改和解释为验收，提交和测试数量不能替代。见 D-008、D-010。
 
 ## 6. 更新记录与维护
+
+- **2026-11-12 · B04 规则与兼容验证。** 完成四态、条件和门禁；实现提交 [31993ba](https://github.com/kun520c/aircraft-war-android/commit/31993ba951ab30656d617c5fa4bf4b265cb2d0c8)、[Draft #16](https://github.com/kun520c/aircraft-war-android/pull/16) 已推送且未合并。本轮服务端 292/Core 403 全绿。工程档案沿用 H-008、P-014、P-015、D-009 补充状态转换边界，H-010 的压力与精确调度验证缺口保留。计划窗口暂不调整，后续仍先 B05；真实业务接入和本人源码学习分别待验收。
 
 - **2026-11-12 · 建立基线。** 核对主线、分支、PR 与历史验证，记录 B03-A 的发送设计复核。工程档案更新 H-010、P-016、D-008、D-010，状态分别保留在原条目。下阶段先做 B04 状态规则和兼容验证，实际开局继续等待 B05/B06。
 
