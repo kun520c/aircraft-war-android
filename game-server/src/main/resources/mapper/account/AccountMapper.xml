@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="edu.hitsz.aircraftwar.server.account.AccountMapper">
+
+    <!-- 构造器逐字段映射，不使用自动映射；_long 明确匹配 record 的原始 long 参数。 -->
+    <resultMap id="accountRow" type="edu.hitsz.aircraftwar.server.account.AccountRow" autoMapping="false">
+        <constructor>
+            <idArg name="playerId" column="player_id" javaType="java.lang.String" jdbcType="CHAR"/>
+            <arg name="username" column="username" javaType="java.lang.String" jdbcType="VARCHAR"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String" jdbcType="VARCHAR"/>
+            <arg name="status" column="status"
+                 javaType="edu.hitsz.aircraftwar.server.account.PlayerAccount$Status" jdbcType="VARCHAR"
+                 typeHandler="org.apache.ibatis.type.EnumTypeHandler"/>
+            <arg name="authVersion" column="auth_version" javaType="_long" jdbcType="BIGINT"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"
+                 typeHandler="org.apache.ibatis.type.LocalDateTimeTypeHandler"/>
+            <arg name="lastLoginAt" column="last_login_at" javaType="java.time.LocalDateTime" jdbcType="TIMESTAMP"
+                 typeHandler="org.apache.ibatis.type.LocalDateTimeTypeHandler"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 不查询 password_hash，避免凭据进入通用账号对象。 -->
+    <sql id="accountColumns">
+        player_id,
+        username,
+        nickname,
+        status,
+        auth_version,
+        created_at,
+        last_login_at
+    </sql>
+
+    <insert id="insertWithoutCredentials">
+        INSERT INTO player_account (
+            player_id,
+            username,
+            nickname,
+            password_hash,
+            status,
+            auth_version,
+            created_at
+        ) VALUES (
+            #{playerId,jdbcType=CHAR},
+            #{username,jdbcType=VARCHAR},
+            #{nickname,jdbcType=VARCHAR},
+            NULL,
+            'DISABLED',
+            0,
+            #{createdAt,jdbcType=TIMESTAMP,typeHandler=org.apache.ibatis.type.LocalDateTimeTypeHandler}
+        )
+    </insert>
+
+    <select id="selectByUsername" resultMap="accountRow">
+        SELECT <include refid="accountColumns"/>
+        FROM player_account
+        WHERE username = #{username,jdbcType=VARCHAR}
+    </select>
+
+    <select id="selectByPlayerId" resultMap="accountRow">
+        SELECT <include refid="accountColumns"/>
+        FROM player_account
+        WHERE player_id = #{playerId,jdbcType=CHAR}
+    </select>
+
+</mapper>

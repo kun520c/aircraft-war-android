@@ -4,7 +4,7 @@
 
 - `game-core` 承载纯 Java 11 游戏模型及规则。当前仅有三档难度与 Boss 出场资格。以后按需加入实体、命中盒、输入、固定步模拟、事件和快照。
 - `android-app` 负责输入、渲染、生命周期、音频和 Room 本地存储。单机由本地循环调用共享规则；联机将操作提交服务端，按已收到的快照做渲染插值。
-- `game-server` 使用 Java 21 和 Spring Boot。当前提供 HTTP 健康检查，后续增加 WebSocket、房间及 REST 排行榜。MySQL 接入在 B10 完成，基础启动无需数据库。
+- `game-server` 使用 Java 21 和 Spring Boot。B02-A1 的业务持久化统一采用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5。Repository 委托 Mapper XML 执行 SQL，结果显式映射；JDBC 驱动与 HikariCP 作为底层基础设施保留，生产业务不直接使用 JdbcTemplate。启动需要显式数据库配置，HTTP 仍只提供健康检查。账号设计仍待审，注册、登录和认证链尚未实现，详见 [A1 导航](server/B02_A1_ACCOUNT_PERSISTENCE.md)。B10 后续负责战绩和排行榜业务。
 - `legacy-desktop` 独立保留。三个新工程的 Gradle 源集及运行时均与该目录隔离。
 
 ## 单机与联机的规则边界

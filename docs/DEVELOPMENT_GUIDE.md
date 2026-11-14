@@ -12,13 +12,17 @@ cd aircraft-war-android
 已登记 GitHub SSH 密钥且网络限制 22 端口时，可将 Clone 地址换成 `ssh://git@ssh.github.com:443/kun520c/aircraft-war-android.git`。
 
 - macOS、Windows 和 Linux 都需 Git、JDK 21，以及能访问 Gradle、Maven Central 和对应插件仓库的网络。用 `java -version` 检查命令行 JDK，IDE 中将 Gradle JVM 设为 JDK 21。三个模块均自带 Gradle Wrapper。
-- 后端在 IntelliJ IDEA 选择 **Open**，打开 `game-server/` 并按 Gradle 工程导入。启动类是 `GameServerApplication`。本阶段不需要运行 MySQL。
+- 后端在 IntelliJ IDEA 选择 **Open**，打开 `game-server/` 并按 Gradle 工程导入。启动类是 `GameServerApplication`。B02-A1 的测试需要 Docker，运行服务需要显式配置专用 MySQL 与迁移凭据，见 [A1 配置与学习导航](server/B02_A1_ACCOUNT_PERSISTENCE.md)。
 - Android 在 Android Studio 打开 `android-app/`。在 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0 和 Platform Tools；按需配置 API 26 或以上的模拟器或真机。IDE 会生成本机 `local.properties`，也可通过 `ANDROID_HOME` 指向 SDK。
 - 保留相邻的 `game-core/`。首次同步须下载 Gradle 和依赖，服务端与核心构建无需 Android SDK。
+
+后端业务数据库访问统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 `mybatis-spring-boot-starter` 固定 3.0.5，适配当前 Boot 3.5.16。SQL 按业务放在 Mapper XML，明确参数和字段映射；生产业务不直接使用 JdbcTemplate，不引入 MyBatis-Plus。测试可保留 JDBC 对数据库约束、原始时间和事务可见性的独立检查。IDEA 独立学习目录的安全更新步骤见 [A1 Mapper 导航](server/B02_A1_ACCOUNT_PERSISTENCE.md#7-intellij-idea-独立学习目录安全同步)。
 
 ## 构建、运行和测试
 
 从仓库根目录运行。服务端命令会保持运行，用另一终端发起健康检查。
+
+服务端测试通过 Testcontainers 自动创建临时 MySQL，不读取开发者业务库；没有 Docker 时测试应失败，不能以跳过或 H2 替代。执行 `bootRun` 前按 A1 导航完成 `ACCOUNT_DB_*` 配置。数据库可用时健康检查仍返回 200/UP，数据库不可用时返回 503/DOWN；数据库初始化失败则服务启动失败。
 
 ```sh
 (cd game-core && ./gradlew clean build)
