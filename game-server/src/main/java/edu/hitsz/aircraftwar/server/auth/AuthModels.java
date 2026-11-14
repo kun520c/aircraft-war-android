@@ -12,7 +12,17 @@ public final class AuthModels {
     }
 
     public record AuthenticatedPlayer(UUID playerId, String username, String nickname,
-            UUID sessionId, long authVersion, Instant accessExpiresAt, Instant createdAt) {
+            UUID sessionId, long authVersion, Instant accessExpiresAt, Instant createdAt, @com.fasterxml.jackson.annotation.JsonIgnore byte[] accessHash) {
+
+        public AuthenticatedPlayer {
+            accessHash = accessHash.clone();
+        }
+
+        @Override
+        public byte[] accessHash() { return accessHash.clone(); }
+
+        @Override
+        public String toString() { return "AuthenticatedPlayer[playerId=" + playerId + ", credential hidden]"; }
 
         public PlayerView profile() {
             return new PlayerView(playerId, username, nickname, createdAt);

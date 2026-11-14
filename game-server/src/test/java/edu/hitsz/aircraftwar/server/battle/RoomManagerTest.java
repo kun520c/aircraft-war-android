@@ -197,6 +197,6 @@ class RoomManagerTest {
 
     private AuthenticatedPlayer player(String nickname) {
         return new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant());
+                clock.instant().plusSeconds(900), clock.instant(), new byte[32]);
     }
 }
