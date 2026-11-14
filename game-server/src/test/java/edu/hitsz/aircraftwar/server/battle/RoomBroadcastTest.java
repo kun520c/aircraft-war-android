@@ -1,0 +1,254 @@
+package edu.hitsz.aircraftwar.server.battle;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
+import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class RoomBroadcastTest {
+    private static edu.hitsz.aircraftwar.server.auth.AuthTransactions authorization() {
+        var auth = org.mockito.Mockito.mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
+        org.mockito.Mockito.doAnswer(call -> {
+            java.util.function.Consumer<java.time.Instant> action = call.getArgument(1);
+            action.accept(java.time.Instant.MAX);
+            return null;
+        }).when(auth).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        return auth;
+    }
+
+    private final ObjectMapper json = new ObjectMapper();
+    private final ConnectionRegistry registry = new ConnectionRegistry();
+    private final MutableClock clock = new MutableClock();
+    private final RoomManager rooms = new RoomManager(clock);
+    private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, authorization());
+
+    @Test
+    void blockedHostSendDoesNotBlockRoomMutationAndSnapshotsStayOrdered() throws Exception {
+        Client host = client(UUID.randomUUID());
+        Client guest = client(UUID.randomUUID());
+        String id = joined(host, guest);
+        CountDownLatch sending = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean once = new AtomicBoolean();
+        doAnswer(invocation -> {
+            assertNoBusinessLock();
+            if (once.compareAndSet(false, true)) {
+                sending.countDown();
+                assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            }
+            host.messages.add(json.readTree(((TextMessage) invocation.getArgument(0)).getPayload()));
+            return null;
+        }).when(host.session).sendMessage(any());
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var hostReady = executor.submit(() -> send(host, "READY", id, 2, "{\"ready\":true}"));
+            try {
+                assertThat(sending.await(5, TimeUnit.SECONDS)).isTrue();
+                // A 的网络发送仍阻塞时，B 能完成状态更新和自己的发送。
+                executor.submit(() -> send(guest, "READY", id, 2, "{\"ready\":true}")).get(5, TimeUnit.SECONDS);
+                assertThat(guest.messages.getLast().path("payload").path("members"))
+                        .allMatch(member -> member.path("ready").asBoolean());
+            } finally {
+                release.countDown();
+            }
+            hostReady.get(5, TimeUnit.SECONDS);
+        }
+        assertSequence(host, 4);
+        assertSequence(guest, 3);
+        assertThat(host.messages.get(2).path("payload").path("members").get(1).path("ready").asBoolean()).isFalse();
+        assertThat(host.messages.get(3).path("payload").path("members").get(1).path("ready").asBoolean()).isTrue();
+    }
+
+    @Test
+    void simultaneousBroadcastsAndPingsShareOneMonotonicSequencePerConnection() throws Exception {
+        Client host = client(UUID.randomUUID());
+        Client guest = client(UUID.randomUUID());
+        String id = joined(host, guest);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> sendBatch(host, id, start));
+            var second = executor.submit(() -> sendBatch(guest, id, start));
+            start.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        }
+        assertSequence(host, 152);
+        assertSequence(guest, 151);
+        assertThat(host.messages).noneMatch(message -> message.path("type").asText().equals("ERROR"));
+        assertThat(guest.messages).noneMatch(message -> message.path("type").asText().equals("ERROR"));
+    }
+
+    @Test
+    void failedRecipientIsDisconnectedWithoutClosingPeerOrHoldingLocks() throws Exception {
+        Client host = client(UUID.randomUUID());
+        Client guest = client(UUID.randomUUID());
+        String id = joined(host, guest);
+        doThrow(new IOException("transport down")).when(guest.session).sendMessage(any());
+        send(host, "READY", id, 2, "{\"ready\":true}");
+        assertThat(registry.find(guest.id)).isNull();
+        assertThat(registry.find(host.id)).isSameAs(host.session);
+        assertThat(host.messages.getLast().path("payload").path("members").get(1).path("connected").asBoolean()).isFalse();
+        verify(host.session, never()).close(any());
+        send(host, "PING", null, 3, "{}");
+        assertThat(host.messages.getLast().path("type").asText()).isEqualTo("PONG");
+    }
+
+    @Test
+    void closedRecipientGetsNoSendAndDelayedOldCommandCannotCloseResumedRoom() throws Exception {
+        Client host = client(UUID.randomUUID());
+        Client oldGuest = client(UUID.randomUUID());
+        String id = joined(host, oldGuest);
+        Client guest = client(oldGuest.id);
+        send(guest, "RESUME", id, 1, "{}");
+        int oldCount = oldGuest.messages.size();
+        send(oldGuest, "LEAVE_ROOM", id, 2, "{}");
+        handler.afterConnectionClosed(oldGuest.session, CloseStatus.NORMAL);
+        send(guest, "READY", id, 2, "{\"ready\":true}");
+        assertThat(oldGuest.messages).hasSize(oldCount);
+        assertThat(host.messages.getLast().path("payload").path("members").get(1).path("connected").asBoolean()).isTrue();
+        int sent = guest.messages.size();
+        when(guest.session.isOpen()).thenReturn(false);
+        send(host, "READY", id, 2, "{\"ready\":true}");
+        assertThat(guest.messages).hasSize(sent);
+        assertThat(registry.find(guest.id)).isNull();
+    }
+
+    @Test
+    void reconnectWithoutResumeCannotExtendDeadlineAndRequestCleansBeforeScheduledPass() throws Exception {
+        Client host = client(UUID.randomUUID());
+        Client guest = client(UUID.randomUUID());
+        String id = joined(host, guest);
+        handler.afterConnectionClosed(guest.session, CloseStatus.NORMAL);
+        clock.advance(Duration.ofSeconds(20));
+        Client replacement = client(guest.id);
+        clock.advance(Duration.ofSeconds(10));
+        send(replacement, "RESUME", id, 1, "{}");
+        assertThat(replacement.messages.getLast().path("payload").path("code").asText()).isEqualTo("RESUME_EXPIRED");
+        assertThat(host.messages.getLast().path("payload").path("members")).hasSize(1);
+        send(replacement, "JOIN_ROOM", id, 2, "{}");
+        assertThat(replacement.messages.getLast().path("payload").path("members")).hasSize(2);
+    }
+
+    @Test
+    void slowConnectionHasBoundedQueueAndClosesAfterBlockedSendReturns() throws Exception {
+        Client host = client(UUID.randomUUID());
+        Client guest = client(UUID.randomUUID());
+        String id = joined(host, guest);
+        CountDownLatch sending = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            assertNoBusinessLock();
+            sending.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return null;
+        }).when(host.session).sendMessage(any());
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var blocked = executor.submit(() -> send(host, "READY", id, 2, "{\"ready\":true}"));
+            try {
+                assertThat(sending.await(5, TimeUnit.SECONDS)).isTrue();
+                for (int seq = 2; seq < BattleWebSocketHandler.MAX_PENDING_MESSAGES + 5; seq++) {
+                    send(guest, "READY", id, seq, "{\"ready\":true}");
+                }
+            } finally {
+                release.countDown();
+            }
+            blocked.get(5, TimeUnit.SECONDS);
+        }
+        verify(host.session).close(new CloseStatus(1013, "Send queue full"));
+        assertThat(registry.find(host.id)).isNull();
+        assertThat(registry.find(guest.id)).isSameAs(guest.session);
+        assertThat(guest.messages.getLast().path("payload").path("members").get(0).path("connected").asBoolean()).isFalse();
+    }
+
+    private Void sendBatch(Client client, String roomId, CountDownLatch start) throws Exception {
+        assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+        for (int seq = 2; seq <= 101; seq++) {
+            if (seq % 2 == 0) {
+                send(client, "READY", roomId, seq, "{\"ready\":true}");
+            } else {
+                send(client, "PING", null, seq, "{}");
+            }
+        }
+        return null;
+    }
+
+    private void assertSequence(Client client, int count) {
+        assertThat(client.messages).hasSize(count);
+        for (int index = 0; index < count; index++) {
+            assertThat(client.messages.get(index).path("seq").asLong()).isEqualTo(index + 1);
+        }
+    }
+
+    private String joined(Client host, Client guest) {
+        send(host, "CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}");
+        String id = host.messages.getFirst().path("roomId").asText();
+        send(guest, "JOIN_ROOM", id, 1, "{}");
+        return id;
+    }
+
+    private void send(Client client, String type, String roomId, long seq, String payload) {
+        String request = "{\"version\":1,\"type\":\"" + type + "\",\"roomId\":"
+                + (roomId == null ? "null" : "\"" + roomId + "\"")
+                + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}";
+        handler.handleTextMessage(client.session, new TextMessage(request));
+    }
+
+    private Client client(UUID id) throws Exception {
+        WebSocketSession session = mock(WebSocketSession.class);
+        when(session.isOpen()).thenReturn(true);
+        when(session.getAttributes()).thenReturn(new HashMap<>());
+        var player = new AuthenticatedPlayer(id, "pilot", "玩家", UUID.randomUUID(), 1,
+                Instant.now().plusSeconds(900), Instant.now(), new byte[32]);
+        when(session.getPrincipal()).thenReturn(UsernamePasswordAuthenticationToken.authenticated(player, null, List.of()));
+        Client client = new Client(id, session, new CopyOnWriteArrayList<>());
+        AtomicBoolean sending = new AtomicBoolean();
+        doAnswer(invocation -> {
+            assertNoBusinessLock();
+            assertThat(sending.compareAndSet(false, true)).as("single sender per connection").isTrue();
+            try {
+                client.messages.add(json.readTree(((TextMessage) invocation.getArgument(0)).getPayload()));
+            } finally {
+                sending.set(false);
+            }
+            return null;
+        }).when(session).sendMessage(any());
+        doAnswer(invocation -> {
+            assertNoBusinessLock();
+            return null;
+        }).when(session).close(any());
+        handler.afterConnectionEstablished(session);
+        return client;
+    }
+
+    private void assertNoBusinessLock() {
+        assertThat(Thread.holdsLock(registry)).isFalse();
+        assertThat(Thread.holdsLock(rooms)).isFalse();
+    }
+
+    private record Client(UUID id, WebSocketSession session, List<JsonNode> messages) { }
+}

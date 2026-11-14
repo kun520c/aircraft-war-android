@@ -2,7 +2,7 @@
 
 ## 模块与数据流
 
-- `game-core` 承载纯 Java 11 游戏模型及规则。当前仅有三档难度与 Boss 出场资格。以后按需加入实体、命中盒、输入、固定步模拟、事件和快照。
+- `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移已随 PR #7/#8 合并，包括三档难度、实体/碰撞、射击/道具、Boss、成长/冲刺及不可变世界视图。每世界目前只有一名英雄，多人状态、归属和共享战场仍需开发。
 - `android-app` 负责输入、渲染、生命周期、音频和 Room 本地存储。单机由本地循环调用共享规则；联机将操作提交服务端，按已收到的快照做渲染插值。
 - `game-server` 使用 Java 21 和 Spring Boot。B02-A1 的业务持久化统一采用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5。Repository 委托 Mapper XML 执行 SQL，结果显式映射；JDBC 驱动与 HikariCP 作为底层基础设施保留，生产业务不直接使用 JdbcTemplate。启动需要显式数据库配置。A2/A3 已实现注册、登录、刷新、退出和当前玩家 HTTP，见 [认证设计](server/ACCOUNT_AUTH_REDESIGN.md) 与 [源码导航](server/B02_A2_A3_AUTH_GUIDE.md)。B10 后续负责战绩和排行榜业务。
 - `legacy-desktop` 独立保留。三个新工程的 Gradle 源集及运行时均与该目录隔离。
@@ -21,9 +21,13 @@
 
 刷新、退出与密码登录统一按玩家 → 会话 → refresh 顺序锁定。轮换事务保留已消费哈希用于重放检测；重放撤销先提交，再在事务外返回 401。V2 新建认证表，V1 不变，Mapper 与 Spring 事务共用 DataSource。SecureRandom 原始 token 只出现在成功响应，数据库保存 SHA-256 哈希；密码独立使用 Argon2id。
 
-该实现只保证 HTTP 身份与持久化。以下房间、连接和权威循环仍为后续设计，不属于 A2/A3 已完成能力。
+HTTP 认证与持久化由 A2/A3 实现；其后的 B02.2-A 已接安全 WebSocket，B03-A 已接 WAITING 大厅，均仍为 Draft。具体完成程度统一见[开发进度与路线图](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 ## 服务端房间所有权
+
+**当前大厅实现：** RoomManager 单例的 synchronized 方法保护房间/玩家双索引；Handler 的连接注册表锁把当前连接校验、房间变更与排队串行化。房间快照/收件人在房间锁内取得，方法返回后仍在注册表锁内入队，网络 send/close 在两把业务锁外。每连接 ArrayBlockingQueue 上限 256，CAS 保证一个发送者，finally 释放后再检查队列。没有独立后台消费者，发送调用线程仍可能被网络阻塞；pendingSends 通知与服务器总连接数没有同样的全局上限。见[工程档案 H-010](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-2)。
+
+**以下是 B05/B06/B09/B10 的后续设计，并非当前已实现能力：**
 
 WebSocket 线程解析消息、验证连接身份和房间成员资格，把校验过的有界指令入队。由每个房间的逻辑执行者统一处理房间状态、玩家输入、生成、移动、碰撞和结算。多个房间可共用调度线程池，同一房间的步进须串行。准备、退出、断线和重连等状态变更也交由该执行者处理。
 

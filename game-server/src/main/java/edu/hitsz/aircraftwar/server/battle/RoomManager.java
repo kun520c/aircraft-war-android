@@ -1,0 +1,194 @@
+package edu.hitsz.aircraftwar.server.battle;
+
+import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.stereotype.Component;
+import org.springframework.web.socket.WebSocketSession;
+
+@Component
+public class RoomManager {
+    public static final long RECONNECT_GRACE_MS = 30_000;
+    private final Map<String, GameRoom> rooms = new HashMap<>();
+    private final Map<UUID, String> playerRooms = new HashMap<>();
+    private final SecureRandom random = new SecureRandom();
+    private final Clock clock;
+
+    public RoomManager(Clock clock) {
+        this.clock = clock;
+    }
+
+    public synchronized Update create(AuthenticatedPlayer player, WebSocketSession session, String difficulty) {
+        if (!List.of("EASY", "MEDIUM", "HARD").contains(difficulty)) {
+            throw error("INVALID_INPUT", "难度必须是 EASY、MEDIUM 或 HARD");
+        }
+        requireOutside(player.playerId());
+        String roomId;
+        do {
+            byte[] bytes = new byte[9];
+            random.nextBytes(bytes);
+            roomId = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        } while (rooms.containsKey(roomId));
+        GameRoom room = new GameRoom(roomId, player.playerId(), difficulty);
+        room.members.put(player.playerId(), new GameRoom.Member(player.playerId(), player.nickname(), session));
+        rooms.put(roomId, room);
+        playerRooms.put(player.playerId(), roomId);
+        return snapshot(room, false, recipients(room));
+    }
+
+    public synchronized Update join(AuthenticatedPlayer player, WebSocketSession session, String roomId) {
+        requireOutside(player.playerId());
+        GameRoom room = requireRoom(roomId);
+        if (room.members.size() >= 2) {
+            throw error("ROOM_FULL", "房间已满，断线保留成员仍占据位置");
+        }
+        room.members.put(player.playerId(), new GameRoom.Member(player.playerId(), player.nickname(), session));
+        playerRooms.put(player.playerId(), roomId);
+        return snapshot(room, false, recipients(room));
+    }
+
+    public synchronized Update ready(UUID playerId, WebSocketSession session, String roomId, boolean ready) {
+        GameRoom room = requireMember(playerId, session, roomId);
+        room.members.get(playerId).ready = ready;
+        // 双方准备只改变大厅状态；本阶段没有战场，也不会自动开局。
+        return snapshot(room, false, recipients(room));
+    }
+
+    public synchronized Update leave(UUID playerId, WebSocketSession session, String roomId) {
+        return removeMember(requireMember(playerId, session, roomId), playerId);
+    }
+
+    public synchronized Update resume(UUID playerId, WebSocketSession session, String roomId) {
+        if (!roomId.equals(playerRooms.get(playerId))) {
+            throw error("RESUME_EXPIRED", "没有可恢复的房间成员身份");
+        }
+        GameRoom room = requireRoom(roomId);
+        GameRoom.Member member = room.members.get(playerId);
+        if (member.session == session) {
+            return snapshot(room, false, recipients(room));
+        }
+        if (member.session != null) {
+            throw error("INVALID_STATE", "成员仍绑定其他连接");
+        }
+        if (!clock.instant().isBefore(member.reconnectDeadline)) {
+            throw error("RESUME_EXPIRED", "房间恢复窗口已到期");
+        }
+        member.session = session;
+        member.reconnectDeadline = null;
+        return snapshot(room, false, recipients(room));
+    }
+
+    public synchronized Update disconnected(UUID playerId, WebSocketSession session) {
+        GameRoom room = rooms.get(playerRooms.get(playerId));
+        if (room == null) {
+            return null;
+        }
+        GameRoom.Member member = room.members.get(playerId);
+        if (member.session != session || session == null) {
+            return null;
+        }
+        member.session = null;
+        member.ready = false;
+        member.reconnectDeadline = clock.instant().plusMillis(RECONNECT_GRACE_MS);
+        return snapshot(room, false, recipients(room));
+    }
+
+    public synchronized List<Update> expireDisconnected() {
+        List<Update> updates = new ArrayList<>();
+        for (GameRoom room : new ArrayList<>(rooms.values())) {
+            for (GameRoom.Member member : new ArrayList<>(room.members.values())) {
+                if (member.session == null && !clock.instant().isBefore(member.reconnectDeadline)) {
+                    updates.add(removeMember(room, member.playerId));
+                    if (!rooms.containsKey(room.roomId)) {
+                        break;
+                    }
+                }
+            }
+        }
+        return updates;
+    }
+
+    private Update removeMember(GameRoom room, UUID playerId) {
+        // 离开者也收到确认；房主离开时先保存收件人，再清空全部索引。
+        List<WebSocketSession> recipients = recipients(room);
+        if (room.hostPlayerId.equals(playerId)) {
+            for (UUID memberId : room.members.keySet()) {
+                playerRooms.remove(memberId);
+            }
+            room.members.clear();
+            rooms.remove(room.roomId);
+            return snapshot(room, true, recipients);
+        }
+        room.members.remove(playerId);
+        playerRooms.remove(playerId);
+        room.members.get(room.hostPlayerId).ready = false;
+        return snapshot(room, false, recipients);
+    }
+
+    private void requireOutside(UUID playerId) {
+        if (playerRooms.containsKey(playerId)) {
+            throw error("INVALID_STATE", "玩家已属于一个房间，请先离开或恢复");
+        }
+    }
+
+    private GameRoom requireRoom(String roomId) {
+        GameRoom room = rooms.get(roomId);
+        if (room == null) {
+            throw error("INVALID_STATE", "房间不存在或已关闭");
+        }
+        // Map 中只保存 WAITING 房间；关闭立即删除，尚无 RUNNING 状态。
+        return room;
+    }
+
+    private GameRoom requireMember(UUID playerId, WebSocketSession session, String roomId) {
+        if (!roomId.equals(playerRooms.get(playerId))) {
+            throw error("NOT_IN_ROOM", "玩家不是该房间成员");
+        }
+        GameRoom room = requireRoom(roomId);
+        if (room.members.get(playerId).session != session) {
+            throw error("INVALID_STATE", "请先通过 RESUME 恢复房间身份");
+        }
+        return room;
+    }
+
+    private List<WebSocketSession> recipients(GameRoom room) {
+        List<WebSocketSession> result = new ArrayList<>();
+        for (GameRoom.Member member : room.members.values()) {
+            if (member.session != null) {
+                result.add(member.session);
+            }
+        }
+        return result;
+    }
+
+    private Update snapshot(GameRoom room, boolean closed, List<WebSocketSession> recipients) {
+        List<GameRoom.MemberView> members = new ArrayList<>();
+        for (GameRoom.Member member : room.members.values()) {
+            members.add(new GameRoom.MemberView(member.playerId, member.nickname, member.ready, member.session != null));
+        }
+        GameRoom.State state = new GameRoom.State(closed ? "CLOSED" : "WAITING", room.difficulty,
+                room.hostPlayerId, null, List.copyOf(members), 10_000, null, RECONNECT_GRACE_MS);
+        return new Update(room.roomId, state, List.copyOf(recipients));
+    }
+
+    record Update(String roomId, GameRoom.State state, List<WebSocketSession> recipients) { }
+
+    static RoomException error(String code, String message) {
+        return new RoomException(code, message);
+    }
+
+    static final class RoomException extends RuntimeException {
+        final String code;
+
+        RoomException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+}
