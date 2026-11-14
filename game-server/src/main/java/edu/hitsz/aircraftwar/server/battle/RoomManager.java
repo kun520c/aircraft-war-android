@@ -35,7 +35,7 @@ public class RoomManager {
             random.nextBytes(bytes);
             roomId = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         } while (rooms.containsKey(roomId));
-        GameRoom room = new GameRoom(roomId, player.playerId(), difficulty);
+        GameRoom room = new GameRoom(this, roomId, player.playerId(), difficulty);
         room.members.put(player.playerId(), new GameRoom.Member(player.playerId(), player.nickname(), session));
         rooms.put(roomId, room);
         playerRooms.put(player.playerId(), roomId);
@@ -63,6 +63,23 @@ public class RoomManager {
 
     public synchronized Update leave(UUID playerId, WebSocketSession session, String roomId) {
         return removeMember(requireMember(playerId, session, roomId), playerId);
+    }
+
+    // 未接通真实战场，也不接收客户端 START_GAME。这里只做最终复核和状态提交。
+    // 未来耗时初始化在锁外完成，再按 connections → RoomManager 顺序复核当前连接并调用。
+    // 提交失败时由未来调用方在锁外回收初始化资源，不能在此调用初始化器或网络发送。
+    synchronized Update commitStart(UUID playerId, WebSocketSession session, String roomId,
+            String initializedMatchId) {
+        GameRoom room = requireMember(playerId, session, roomId);
+        room.startAfterInitialization(playerId, session, initializedMatchId);
+        return snapshot(room, recipients(room));
+    }
+
+    // 仅供未来权威结束事件；当前没有生产调用者，不创建结算或定义结果保留时长。
+    synchronized Update finishMatch(String roomId, String expectedMatchId) {
+        GameRoom room = requireRoom(roomId);
+        room.finish(expectedMatchId);
+        return snapshot(room, recipients(room));
     }
 
     public synchronized Update resume(UUID playerId, WebSocketSession session, String roomId) {

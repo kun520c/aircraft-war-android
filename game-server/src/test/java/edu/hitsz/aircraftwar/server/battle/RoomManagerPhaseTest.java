@@ -91,16 +91,13 @@ class RoomManagerPhaseTest {
 
     private GameRoom advanceRoomForTest(String roomId, RoomPhase phase) {
         // 生产入口当前无法进入 RUNNING/FINISHED。这里只准备 Manager 门禁所需状态。
-        synchronized (rooms) {
-            rooms.ready(host.playerId(), hostSession, roomId, true);
-            rooms.ready(guest.playerId(), guestSession, roomId, true);
-            GameRoom room = storedRoom(roomId);
-            room.startAfterInitialization(host.playerId(), hostSession, MATCH_ID);
-            if (phase == RoomPhase.FINISHED) {
-                room.finish(MATCH_ID);
-            }
-            return room;
+        rooms.ready(host.playerId(), hostSession, roomId, true);
+        rooms.ready(guest.playerId(), guestSession, roomId, true);
+        rooms.commitStart(host.playerId(), hostSession, roomId, MATCH_ID);
+        if (phase == RoomPhase.FINISHED) {
+            rooms.finishMatch(roomId, MATCH_ID);
         }
+        return storedRoom(roomId);
     }
 
     private GameRoom storedRoom(String roomId) {
