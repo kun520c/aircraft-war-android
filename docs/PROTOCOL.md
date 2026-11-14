@@ -299,6 +299,10 @@ B 主动离开使用 seq=3、type=LEAVE_ROOM、payload={}；A/B 都收到只剩 
 {"clientMatchId":"solo-local-42","difficulty":"MEDIUM","score":240,"finishedAtMs":1794224000000}
 ```
 
+## G03-S2 授权准入时点
+
+连接登记在房间清理后、replace 前复核期限；房间命令在清理及 payload 校验后、调用 RoomManager 前作最终到期判断。此处 now >= deadline 即拒绝，已在到期前获准的短操作允许完成；客户端不能以响应到达时间判断是否过期。认证变更与操作的玩家锁仍保持至事务完成或房间操作完成，保证范围仍仅单 JVM、受协调入口。
+
 ## G03-S1 Android 重新认证与连接恢复
 
 1. 收到 UNAUTHENTICATED / 1008 时停止发送旧连接房间命令；1008 也可能表示同玩家连接替换，结合 ERROR/关闭原因处理，不能反复用旧 Access 重连。

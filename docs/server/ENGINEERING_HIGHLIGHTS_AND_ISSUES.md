@@ -1,6 +1,6 @@
 # 飞机大战 Java 后端｜工程亮点、技术难题与设计决策档案
 
-> 2026-11-14 G03-S1：单实例 WAITING 命令安全修复及真实红绿测试已落地，见 [P-019 最终工程记录](#p019-g03-s1)。原历史条目保留当时范围；P-019/V-002 的心跳、空闲通知、下游输入与集成事项仍开放。
+> 2026-11-14 G03-S2 最终审查与过期准入补测已完成（300 项服务端通过），集成状态见本轮记录；G03-S1：单实例 WAITING 命令安全修复及真实红绿测试已落地，见 [P-019 最终工程记录](#p019-g03-s1)。原历史条目保留当时范围；P-019/V-002 的心跳、空闲通知、下游输入与集成事项仍开放。
 
 
 > 长期维护主档案。首次建立：2026-11-12（Asia/Shanghai）。初次归档和 B03-A 发送设计复核的代码基线为 `88267e4aa22d886753e85e1644f8a8635b7d63fc`，分支 `feature/server-room-lobby`。
@@ -1169,6 +1169,47 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 后续 Stacked PR 整合建议（本轮只记录，没有执行）：先审阅 #22 并在授权后把它集成到 #15；#15 head 随之变化，再依次将更新后的父分支正常合入 #16 → #17 → #18 → #19 → #20，各层核对祖先/差异和冲突，保留 `玩家锁 → 无 DB I/O 的 registry/room Monitor` 顺序。重点检查 #17 对房间阶段锁、#18/#19 对队列与 loop、#20 对共享世界的改动；不能把 DB 授权读放进它们的锁/40ms循环。每层运行新增专项及该层全部测试，明确网络 START_GAME/输入尚未接通的地方；#21 文档分支最后按 P-019 同一编号人工合并本轮记录，保留其后续章节，不整文件覆盖旧树。核对 main/#15～#21 的最新 SHA 后才安排正常 Merge Commit，不执行 force push、删除分支或改写 #12～#14。
 
 **工程能力与归属。** 本案例体现可区分身份、连接代际和业务授权；理解 Spring 代理提交时刻、TransactionTemplate 与 MyBatis 行锁；用有界 Java 锁保持跨数据库/内存的操作排序；用 fail-closed、最小凭据指纹和明确故障边界处理安全；用真实容器、CountDownLatch 和红绿测试证明具体不变量。用户提出任务、安全约束、横切关注点/AOP 思路及证据要求，Codex 实际完成本次代码、测试、执行和文档整理；不能表述为用户独立手写或已独立掌握。本人学习状态仍为 `NEEDS_LEARNING`，后续需能独立解释并修改上述路径。
+
+<a id="p019-g03-s2"></a>
+#### 2026-11-14 G03-S2：最终审查与过期准入补测
+
+**审查范围。** 从 #22 HEAD `44b26945979e46e9bea521968df0954724809ce4` 继续审查。当前工具无专用 Security Review/Bugbot 子代理，由 Codex 在同一会话直接审查实际 diff 和调用路径；不把此项写成独立第三方安全审计。玩家分段锁、TransactionTemplate 实际提交/回滚覆盖、精确 Access 哈希联查、无外层数据库事务、registry→room 锁序、失败离线和旧回调条件删除保持成立，仍限单 JVM 与受协调入口。
+
+**发现并修复的边界。** S1 的 `processCurrent()` 和登记路径在 `expireRooms()` 前判断到期。清理或序列化用时可能跨过截止，然后继续执行。固定于 `44b2694` 的原代码证据仍保留在上节；本轮不改写 S1 的历史验证记录。新增红灯提交 `1881129ca64f5e6f0aa2bec39301fe2075ef5d48`，在真实 HTTP/MySQL/WS 上通过 RoomManager spy 在真实 cleanup 返回处精确推进 Clock：6 项失败、错误/跳过为 0。CREATE/JOIN/READY/LEAVE 原来返回房间状态；RESUME 原来进入 RESUME_EXPIRED 业务错误而未按授权失效关闭；登记原来替换了现有连接。不能把这 6 项全说成成功修改了房间。
+
+**实际最小修复。** 提交 `f21432a9a7c943404c29f0e75cc131d0264ffcdc` 仅修改 Handler 生产逻辑：传递查询得到的 deadline，保留快速提前检查，在 cleanup 和 payload 校验完成后、每类受保护 RoomManager 调用前做最终检查；连接登记在 cleanup 后、replace 前再检查。登记清理产生的待发通知即使随后认证拒绝，也在锁外 flush，避免遗漏本次清理通知。认证机制和数据库查询策略未重新设计。
+
+**精确定义授权准入。** Access/会话期限取数据库与握手期限的最早值；最终时钟读发生在玩家锁及 registry Monitor 内，紧邻受保护 RoomManager 调用。此处 `now >= deadline` 必须拒绝；已在此处获得授权的短调用允许在 deadline 之后完成，不以网络响应到达时间或每条 Java 写指令的时间定义到期。账号撤销/Refresh/新登录/受协调禁用仍被同玩家锁挡到整个操作结束，故不会在已成功提交撤销后再准入旧命令。外部 SQL、多 JVM 和未来输入消费不在此保证内。
+
+真实修复源码（固定提交，连续节选）：
+
+[Handler L79–L81](https://github.com/kun520c/aircraft-war-android/blob/f21432a9a7c943404c29f0e75cc131d0264ffcdc/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L79-L81)
+
+```java
+                    expireRooms();
+                    requireUnexpired(deadline);
+                    previous[0] = connections.replace(player.playerId(), session);
+```
+
+[Handler L224–L227](https://github.com/kun520c/aircraft-war-android/blob/f21432a9a7c943404c29f0e75cc131d0264ffcdc/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L224-L227)
+
+```java
+                // Final admission after cleanup and payload validation; expiry does not cancel an admitted call.
+                requireUnexpired(deadline);
+                broadcast(rooms.create(state.player, session, payload.path("difficulty").asText()));
+            }
+```
+
+[Handler L78–L79](https://github.com/kun520c/aircraft-war-android/blob/f21432a9a7c943404c29f0e75cc131d0264ffcdc/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java#L78-L79)
+
+```java
+                    requireUnexpired(deadline);
+                    expireRooms();
+```
+
+**补测与回归。** `OnlineAuthorizationProcessingExpiryTest.expiryDuringCleanupRejectsEveryProtectedCommand` 的 5 个参数、`expiryDuringHandshakeCleanupCannotReplaceCurrentConnection` 均由红转绿；`commandAdmittedBeforeExpiryMayFinishAfterExpiry` 额外证明准入前有效、方法内跨期可完成，而下一条命令拒绝。7 项新增执行实例全通过；完整服务端 `./gradlew clean test build --no-daemon --console=plain`：25 suites / **300 tests**，失败/错误/跳过均 0，包含 S1 全部 293 项，构建通过。仍没有 Android 真机、多实例、负载容量或未来输入授权验收。原始红灯和完整回归日志保存在本轮独立 G03-S2 evidence 目录。
+
+**集成门禁。** #22 只在上述检查通过后以 Merge Commit 进入 #15；然后逐层普通 merge 向 #16～#20 传播，逐层运行完整服务端回归、核对安全文件保持、检查预期 main 合并树。测试或安全异常必须先修复并重验，不能因冲突选整文件旧版本。实际合并 SHA 和各层结果在本轮最终集成记录补齐；在该记录生成前不宣称主链已完成。
 
 ### P-020｜Core tick/事件容量和极端位移仍有边界
 
