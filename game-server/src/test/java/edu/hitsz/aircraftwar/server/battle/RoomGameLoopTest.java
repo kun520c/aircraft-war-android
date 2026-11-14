@@ -351,7 +351,13 @@ class RoomGameLoopTest {
     @Test
     void battleCommandsRemainUnavailableOnWebSocket() throws Exception {
         ObjectMapper json = new ObjectMapper();
-        BattleWebSocketHandler handler = new BattleWebSocketHandler(connections, json, clock, rooms);
+        var authorization = mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
+        org.mockito.Mockito.doAnswer(call -> {
+            java.util.function.Consumer<Instant> admission = call.getArgument(1);
+            admission.accept(Instant.MAX);
+            return null;
+        }).when(authorization).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        BattleWebSocketHandler handler = new BattleWebSocketHandler(connections, json, clock, rooms, authorization);
         Pilot pilot = pilot("房主");
         when(pilot.session().getAttributes()).thenReturn(new HashMap<>());
         when(pilot.session().getPrincipal()).thenReturn(
@@ -445,7 +451,7 @@ class RoomGameLoopTest {
 
     private Pilot pilot(String nickname) {
         var player = new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant());
+                clock.instant().plusSeconds(900), clock.instant(), new byte[32]);
         return new Pilot(player, openSession());
     }
 
