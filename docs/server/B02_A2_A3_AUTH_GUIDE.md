@@ -4,9 +4,9 @@
 
 ## 1. 交付与基线
 
-A1 为 `24b847fb5a9303e6d6956e2b167b274e956a3abf`，设计依据为 [PR #11 / 6110961](https://github.com/kun520c/aircraft-war-android/blob/61109615164f256e704b1f301e6326425ca68134/docs/server/ACCOUNT_AUTH_REDESIGN.md)。本功能在用户正在使用的 Local checkout 建立独立分支，Draft PR 的 base 为 `feature/server-account-persistence`。旧 PR、其他 Worktree、未跟踪 Core 学习文档和课程资料原样保留；没有 reset、clean、stash、强推或自动合并。
+A1 为 `24b847fb5a9303e6d6956e2b167b274e956a3abf`，设计依据为 [PR #11 / 6110961](https://github.com/kun520c/aircraft-war-android/blob/61109615164f256e704b1f301e6326425ca68134/docs/server/ACCOUNT_AUTH_REDESIGN.md)。本功能在用户正在使用的 Local checkout 建立独立分支，实施时 Draft PR 的 base 为 `feature/server-account-persistence`。#13 后续合入 main。旧 PR、其他 Worktree、未跟踪 Core 学习文档和课程资料原样保留；没有 reset、clean、stash、强推或自动合并。
 
-完成五个入口：注册、登录、刷新、退出、GET me。稳定 playerId、真实 Argon2id 密码、单账号单会话、服务端不透明 token、完整 SecurityFilterChain 和持久化撤销均已实现。注册不登录；A1 的 NULL 密码/DISABLED 记录不激活。完整字段与错误码见 [当前账号设计](ACCOUNT_AUTH_REDESIGN.md)，公共协议仍为待 Android 审核的 Draft。
+完成五个入口：注册、登录、刷新、退出、GET me。稳定 playerId、真实 Argon2id 密码、单账号单会话、服务端不透明 token、完整 SecurityFilterChain 和持久化撤销均已实现。注册不登录；A1 的 NULL 密码/DISABLED 记录不激活。完整字段与错误码见 [当前账号设计](ACCOUNT_AUTH_REDESIGN.md)，公共协议仍待 Android 联合验收。
 
 ## 2. 注册调用链
 

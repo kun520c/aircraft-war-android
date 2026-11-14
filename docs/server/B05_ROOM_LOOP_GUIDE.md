@@ -2,9 +2,11 @@
 
 本篇从 B04 的房间与连接规则出发，说明怎样把玩家操作交给房间按固定逻辑步处理。客户端可用消息以[协议](../PROTOCOL.md)为准。B05 的测试结果和 B06 接线条件见[开发进度与路线图](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
 
-B05.1 当前源码基线为 [36665a8](https://github.com/kun520c/aircraft-war-android/commit/36665a860a1cc9ee7eab90156692aca48df0577d)，输入重构见 [2e46e85](https://github.com/kun520c/aircraft-war-android/commit/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4) / [Draft PR #19](https://github.com/kun520c/aircraft-war-android/pull/19)。第一轮生产源码讲解完成，部分关键场景已口头复核；独立编码、调试与修改能力尚待验收。
+B05.1 阶段源码基线为 [36665a8](https://github.com/kun520c/aircraft-war-android/commit/36665a860a1cc9ee7eab90156692aca48df0577d)，输入重构见 [2e46e85](https://github.com/kun520c/aircraft-war-android/commit/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4) / [PR #19](https://github.com/kun520c/aircraft-war-android/pull/19)。第一轮生产源码讲解完成，部分关键场景已口头复核；独立编码、调试与修改能力尚待验收。
 
-本文对应 2026-11-12 的实现提交 [f20d24f](https://github.com/kun520c/aircraft-war-android/commit/f20d24fe959d11066127c07c5af8441a6bb55558)及 [Draft PR #18](https://github.com/kun520c/aircraft-war-android/pull/18)。
+本文对应 2026-11-12 的实现提交 [f20d24f](https://github.com/kun520c/aircraft-war-android/commit/f20d24fe959d11066127c07c5af8441a6bb55558)及 [PR #18](https://github.com/kun520c/aircraft-war-android/pull/18)。
+
+#18/#19 已随 G03-S2 合入 main。以下以 B05/B05.1 阶段生产源码为学习对象，B06-B 当前内部步进与安全停止见 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 ## 输入怎样进入房间
 
@@ -26,7 +28,7 @@ Manager 只允许当前 `RUNNING` 且 `matchId` 匹配的房间通过 `openLoop(
 
 例如 `move(..., 0.2, 0.7)` 保存一个向右下方的任意角度，`move(..., 0, 0)` 保存停止普通移动的意图。B05.1 只保存原始分量，所以 `(1, 1)` 不会在构造时变成单位向量，小幅输入也不会被构造器抹掉。当前生产行为仅修改 `PlayerInput` 紧凑构造器与 `move()`，record 访问器变为 `axisX()/axisY()`；`dash()` 行为不变。`RoomGameLoop` 不读取具体分量，只补充语义注释，队列与步进算法不变。
 
-B06 的移动契约见[协议](../PROTOCOL.md#b06-摇杆移动契约实现要求尚未实现)，须在真正的双人权威世界中实现：
+B06 的移动契约见[协议](../PROTOCOL.md#b06-joystick-movement)。B05.1 当时提出如下实现要求：
 
 - 维护每位玩家当前有效方向，后续每个 40 ms 逻辑步持续计算位移。首版使用服务端固定基础速度；小数输入用于任意角度，死区外的幅度不改变首版速度，未来再评审模拟量速度。
 - 用 `r = hypot(axisX, axisY)` 判断径向死区：`r <= 0.1` 将方向置零，`r > 0.1` 归一化为 `(axisX/r, axisY/r)`。有效移动向量始终在单位圆内，长度大于 1 的对角输入也不能加速。该算法和速度数值没有在 B05.1 实现。

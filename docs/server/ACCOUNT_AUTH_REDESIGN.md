@@ -1,6 +1,6 @@
 # 玩家账号与 Spring Security 认证设计及实现状态
 
-日期：2026-11-11（Asia/Shanghai）。本文件以 [PR #11 设计提交 6110961](https://github.com/kun520c/aircraft-war-android/blob/61109615164f256e704b1f301e6326425ca68134/docs/server/ACCOUNT_AUTH_REDESIGN.md) 为依据，记录 B02-A2/A3 的实际实现。用户已授权单账号单会话、严格 refresh 重放撤销和正式账号 HTTP 闭环；公共协议仍通过 Draft PR 交由双方审核。本分支基于 A1 `24b847f`，没有合并设计分支或改动旧 PR。
+日期：2026-11-11（Asia/Shanghai）。本文件以 [PR #11 设计提交 6110961](https://github.com/kun520c/aircraft-war-android/blob/61109615164f256e704b1f301e6326425ca68134/docs/server/ACCOUNT_AUTH_REDESIGN.md) 为依据，记录 B02-A2/A3 的实际实现。用户已授权单账号单会话、严格 refresh 重放撤销和正式账号 HTTP 闭环；公共协议仍待双方审核，#13 实现已合入 main。当时的实现分支基于 A1 `24b847f`，没有合并设计分支或改动旧 PR。
 
 ## 1. 范围与身份
 
@@ -32,7 +32,7 @@ V1 逐字保留。新增 [V2](../../game-server/src/main/resources/db/migration/
 
 ### 3.1 通用规则与错误顺序
 
-所有接口位于 `/api/v1`；本分支已实现，仍为待跨端审核的 v1 Draft。`POST /api/v1/sessions` 不作为新账号接口的兼容别名，仅保留固定 404 错误处理，不创建访客账号或会话。
+所有接口位于 `/api/v1`；HTTP 实现已进入 main，v1 契约仍待跨端审核。`POST /api/v1/sessions` 不作为新账号接口的兼容别名，仅保留固定 404 错误处理，不创建访客账号或会话。
 
 JSON 使用 UTF-8 `application/json`，允许 `charset=UTF-8`；不接受压缩请求体或其他 Content-Encoding。必填字段只接受字符串，拒绝 null、未知字段、重复字段、多个根对象、畸形 UTF-8/JSON 和类型强转。JSON 深度初值 4。结构与内容限制分开：
 
