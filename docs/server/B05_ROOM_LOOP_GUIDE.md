@@ -2,6 +2,8 @@
 
 本篇从 B04 的房间与连接规则出发，说明怎样把玩家操作交给房间按固定逻辑步处理。客户端可用消息以[协议](../PROTOCOL.md)为准。B05 的测试结果和 B06 接线条件见[开发进度与路线图](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
 
+B05.1 当前源码基线为 [36665a8](https://github.com/kun520c/aircraft-war-android/commit/36665a860a1cc9ee7eab90156692aca48df0577d)，输入重构见 [2e46e85](https://github.com/kun520c/aircraft-war-android/commit/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4) / [Draft PR #19](https://github.com/kun520c/aircraft-war-android/pull/19)。第一轮生产源码讲解完成，部分关键场景已口头复核；独立编码、调试与修改能力尚待验收。
+
 本文对应 2026-11-12 的实现提交 [f20d24f](https://github.com/kun520c/aircraft-war-android/commit/f20d24fe959d11066127c07c5af8441a6bb55558)及 [Draft PR #18](https://github.com/kun520c/aircraft-war-android/pull/18)。
 
 ## 输入怎样进入房间
@@ -37,15 +39,15 @@ B06 的移动契约见[协议](../PROTOCOL.md#b06-摇杆移动契约实现要求
 
 ## ArrayBlockingQueue 如何限制积压
 
-每个循环持有容量 128 的 `ArrayBlockingQueue`。进入队尾用 `offer()`，队满立即拒绝新输入，保留已有 FIFO 顺序。离散的 DASH 和连续的 MOVE 都按同一规则排队，当前未定义移动合并语义。队满拒绝在内部记为 `INPUT_QUEUE_FULL`。
+每个循环持有容量 128 的 `ArrayBlockingQueue`。进入队尾用 `offer()`，队满拒绝新输入、不等待空位；`submit()` 仍会等待共享 Monitor 或队列内部锁，不能称为无锁或完全不阻塞。保留已有 FIFO 顺序。离散的 DASH 和连续的 MOVE 都按同一规则排队，当前未定义移动合并语义。队满拒绝在内部记为 `INPUT_QUEUE_FULL`。
 
-`submit()` 还对每位玩家的当前会话设置每个固定 1 秒窗口最多 100 次有效序号尝试的保护。超额记为 `RATE_LIMITED`。队满尝试计入配额，限频或队满后同一 `seq` 也不能再提交，符合既有协议中“业务失败仍占用合法序号”的规则。这些是内部返回码，线上游戏输入如何反馈仍待协议评审。
+`submit()` 还对每位玩家的当前会话设置每个固定 1 秒窗口最多 100 次有效序号尝试的保护。超额记为 `RATE_LIMITED`。队满尝试计入配额，限频或队满后同一 `seq` 也不能再提交，即使等待窗口重置也不会重置序号。符合既有协议中“业务失败仍占用合法序号”的规则。这些是内部返回码，线上游戏输入如何反馈仍待协议评审。
 
 B03 的 `outbox` 是**每条连接**的服务器 → Android 待发送消息，慢连接时保护出站积压。B05 的队列是**每个运行房间**的 Android → 服务器待处理操作，内部当前由可信入口填入。两者使用的都是 JDK 进程内集合，各自有独立容量。见 [RoomGameLoop](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoop.java)。
 
 ## 固定逻辑步为什么是 40 ms
 
-旧桌面 `Game` 的 `TICK_MILLIS` 为 40。共享 Core 的 `AbstractDifficultyRules.elapsedSeconds()` 用 `elapsedTicks * 40L / 1000L` 换算规则时间，活跃世界每调用一次 `CoreWorld.step()` 推进一帧。B05 沿用 40 ms 的逻辑时间单位，名义上每秒 25 步。多人版的输入频率和广播节奏仍由双方评审。见[桌面 Game](../../legacy-desktop/src/edu/hitsz/application/Game.java)、[难度规则](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java)和[战场协议提案](../PROTOCOL.md#战场与结算提案)。
+旧桌面 `Game` 的 `TICK_MILLIS` 为 40。共享 Core 的 `AbstractDifficultyRules.elapsedSeconds()` 用 `elapsedTicks * 40L / 1000L` 换算规则时间，活跃世界每调用一次 `CoreWorld.step()` 推进一帧。B05 沿用 40 ms 的逻辑时间单位，名义上每秒 25 步；40 ms 是成功逻辑步之间的时间门控，不是每条消息必须等待的时间，也不是已经稳定运行 25 TPS 的证据。多人版的输入频率和广播节奏仍由双方评审。见[桌面 Game](../../legacy-desktop/src/edu/hitsz/application/Game.java)、[难度规则](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java)和[战场协议提案](../PROTOCOL.md#战场与结算提案)。
 
 客户端可以在一逻辑步内发送多次移动，也可能整步无操作。逻辑步由服务端的运行入口推进，未来权威世界每步仍需更新自动射击、移动和碰撞等规则。快照发送有独立节奏，可以每隔几步发送一次。实际调度耗时与逻辑时间属于不同概念，迟到的一步仍只代表一个 40 ms 逻辑单位。
 
@@ -53,7 +55,7 @@ B03 的 `outbox` 是**每条连接**的服务器 → Android 待发送消息，�
 
 ## 同一房间如何串行消费
 
-`tickOnce()` 先用房间自己的 `AtomicBoolean` 争取执行权。已有调用在运行时立即返回 `BUSY`，执行权总在 `finally` 释放。每个循环持有独立的队列、序号、时钟基准和执行权。不同房间只在检查成员归属、连接和队列交接的短临界区共用锁。
+`tickOnce()` 先用房间自己的 `AtomicBoolean` 争取执行权。已有调用在运行时立即返回 `BUSY`，执行权总在 `finally` 释放。每个循环持有独立的队列、序号、时钟基准和执行权。`rooms` 与 `connections` 是所有房间共用的实例，在成员、连接和队列交接的短临界区仍有跨房间竞争。独立队列和 CAS 不表示整个过程无共享锁；当前先保留简单同步，再按压力测量决定是否细化锁。
 
 取得执行权后，`tickOnce()` 先在共享锁外检查是否到期。距登记或上次提交不足 40 ms 时返回 `NOT_DUE`。到期时按 `ConnectionRegistry → RoomManager` 顺序持锁，再检查循环归属和停止状态，最多从队首取 32 条，每条只取一次。队列为空也提交一个新逻辑步。返回的延迟是开始消费的时间减去到期点，包含等待共享锁的时间。晚到只推进一步，并从本次开始消费的时间计算下次到期。即使间隔已经过去几百毫秒，也不会把缺失的步补齐，过载时逻辑时间可能落后于墙钟。
 
@@ -63,9 +65,9 @@ B03 的 `outbox` 是**每条连接**的服务器 → Android 待发送消息，�
 
 玩家 A 用旧会话提交了移动，等待被消费时又建立新会话。注册表切换后，旧输入中的玩家 ID 仍是 A，但会话对象已不是注册表里的当前会话。如果只看入队时的检查，旧移动可能改变新连接看到的状态。
 
-消费时在同一锁顺序下重新核对当前 RUNNING 对局、玩家房间索引、成员会话、会话打开状态和连接注册表。旧连接被替换或移除、会话关闭、对局不符的输入无法进入该步。服务器还按单调时钟丢弃排队满 1 秒的操作，过期或失效项出队后占用本步检查预算，不留待重试。连接变更与 B05 逻辑步的输入提交有明确先后，已经提交的步不会回滚。
+消费时在同一锁顺序下重新核对当前 RUNNING 对局、玩家房间索引、成员会话、会话打开状态和连接注册表。旧连接被替换或移除、会话关闭、对局不符的输入无法进入该步。服务器还按单调时钟丢弃排队满 1 秒的操作，过期或失效项出队后占用本步检查预算，不留待重试。`discarded` 是本次出队检查丢弃数，不是累计指标，也不包括未成功入队的请求。连接变更与 B05 逻辑步的输入提交有明确先后，已经提交的步不会回滚。
 
-`GameRoom` 的 phase、matchId 和成员依然只按 B04 约定由 Manager Monitor 保护。`finishMatch()` 在核对对局后停止循环，`closeFinishedRoom()` 清理房间和玩家索引。`stop()` 清空队列与准入记录，已取得执行权但尚未提交的调用看到停止标记后退出。现阶段没有循环线程可取消。断线后的旧输入会失效，是否结束、保留或恢复整个运行中战场由 B06/B09 决定。见 [RoomManager](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java)和 [B04 锁边界](B04_ROOM_STATE_MACHINE_GUIDE.md#4-synchronized-如何保护转换)。
+`GameRoom` 的 phase、matchId 和成员依然只按 B04 约定由 Manager Monitor 保护。`finishMatch()` 在核对对局后停止循环，`closeFinishedRoom()` 清理房间和玩家索引。`stop()` 清空队列与准入记录，已取得执行权但尚未提交的调用看到停止标记后退出。`openLoop()` 防止同局重复登记；`new RoomGameLoop` 本身不启动线程。`submit()` 和 `stop()` 共同持 Manager Monitor：先提交则随后清队列，先停止则后续拒绝提交。现阶段没有循环线程可取消。断线后的旧输入会失效，是否结束、保留或恢复整个运行中战场由 B06/B09 决定。见 [RoomManager](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java)和 [B04 锁边界](B04_ROOM_STATE_MACHINE_GUIDE.md#4-synchronized-如何保护转换)。
 
 ## 在 IDEA 中重点读这五个生产方法
 
@@ -83,3 +85,7 @@ B03 的 `outbox` 是**每条连接**的服务器 → Android 待发送消息，�
 - `synchronized (connections)` 和 `synchronized (rooms)` 分别取得两个对象的 Monitor，退出块时自动释放。固定取锁顺序与现有 Handler 一致，B04 的 `Thread.holdsLock(owner)` 检查生命周期调用是否遵守约定。见 [Java 21 同步语句](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.19)与 [Thread.holdsLock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html#holdsLock(java.lang.Object))。
 - `System.nanoTime()` 的值用相减计算经过时间，用于到期、限频和 TTL。`LongSupplier` 用 `getAsLong()` 提供同一取时入口，内部验证可传入可控时间。见 [Java 21 System.nanoTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime())与 [LongSupplier](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/LongSupplier.html)。
 - `Double.isFinite(x)` 排除 NaN 和正负无穷，再做方向分量上下界检查。见 [Java 21 Double.isFinite](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Double.html#isFinite(double))。
+
+## 当前参数与未验证范围
+
+128 容量、32 项预算、100 次配额和 1000 ms TTL 是设计参数，不是性能测试结果。固定窗口允许边界突发，队列没有完全公平的玩家配额隔离；拒绝最新输入可能丢掉最新转向或回中。当前尚未实际移动飞机，没有高负载、生产持续调度或 Android 双设备验收。`TickResult` 不是世界快照，B06 不能在返回后（CAS 已释放）随意更新共享世界。

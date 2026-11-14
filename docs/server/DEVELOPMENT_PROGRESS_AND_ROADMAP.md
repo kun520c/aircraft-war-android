@@ -106,7 +106,7 @@ cd game-server
 - **步进与清理** `RoomGameLoop.tickOnce()` 每 40 ms 最多推进一步，每次按 FIFO 检查至多 32 条。各房间有独立执行权和队列，复核当前成员、对局与会话，丢弃等候满 1 秒或失效的输入。晚到只执行一步并记录延迟。停止清队列和准入记录，结束触发停止，内部关闭入口移除房间和玩家索引。
 - **生产边界** B05 没有后台战斗任务。WebSocket 的 START_GAME、MOVE_INPUT、ACTION_INPUT 仍返回 INVALID_INPUT，当前没有 GAME_STARTED、SNAPSHOT 或战斗结算。内部 RUNNING 夹具只验证输入和步进基础。
 - **B06 前置** C02/C03 提供同一世界内的两个独立玩家状态，C04/C05 确认输入、步长、快照与错误反馈。真实世界在业务锁外初始化，重新校验成员、难度与当前连接后，在一次提交中发布世界与 RUNNING 状态，失败回收候选资源。世界应用在同房执行权内、全局锁外完成，再接生产调度、快照与运行中断线、退出和异常结束的最小清理。B09 继续负责完整恢复及保留策略。
-- **源码学习与联调** [B05 中文源码指南](B05_ROOM_LOOP_GUIDE.md)已提供，本人独立讲解和修改仍待验收。真实世界、生产调度持续运行、高负载、WSS 和 Android 双设备尚未验证。见工程档案 H-012、H-013、P-024、D-011、V-017。
+- **源码学习与联调** [B05 中文源码指南](B05_ROOM_LOOP_GUIDE.md)第一轮生产源码讲解完成，部分关键场景已经口头复核；能解释队满拒绝、CAS、固定步比较、消费复核和停止锁边界，并主动提出共享 Monitor 竞争及输入语义问题。独立编码、调试与修改能力尚待验收，不自动改为 READY。真实世界、生产调度持续运行、高负载、WSS 和 Android 双设备尚未验证。见工程档案 H-012、H-013、P-024、D-011、V-017。
 
 #### B05 实际验证
 
@@ -144,6 +144,35 @@ cd game-server
 - **证据**：suite 属性与 testcase 计数一致。XML 在 `game-server/build/test-results/test/`、`game-core/build/test-results/test/`，HTML 报告在对应 `build/reports/tests/test/index.html`；临时执行日志 `/tmp/b05-1-game-server-build.log`、`/tmp/b05-1-game-core-build.log`。这些本地产物会被清理或后续构建覆盖，未上传仓库。协议的 20 个 JSON 代码块均可解析，MOVE 示例保留 v1 七字段信封。
 - **未验证**：B06 权威移动、持续方向和安全停止、实际轨迹/碰撞、生产调度/高负载、Android 摇杆 UI/手感、双设备联调和 WSS。B06 及总体预计窗口不调整。
 
+<a id="b06-a-shared-world"></a>
+### B06-A · 双玩家共享世界基础（2026-11-14）
+
+**B06-A 双玩家世界基础完成，B06-B/C/D 尚未完成。双玩家世界模型和快照基础已实现，尚未接通可玩的联机战场。**
+
+- **核实基线**：本地与远端 #19 head 均为 `36665a860a1cc9ee7eab90156692aca48df0577d`，#19 为 OPEN/Draft，base `feature/server-room-loop`；远端 main 为 `7124539f094001ff28c4b949549fd6372c4c300c`，已包含在当前链中。普通 fetch 后在固定项目目录创建 `feature/server-shared-world`，本轮 Draft 的 base 为 `refactor/server-joystick-input`。未创建 worktree、变基、强推、合并或关闭历史 PR。
+- **Draft PR**：[#20](https://github.com/kun520c/aircraft-war-android/pull/20)，OPEN/Draft，base `refactor/server-joystick-input`，head `feature/server-shared-world`，已普通推送；未合并。生产及测试固定在下述 f60cc68，后续提交仅补文档证据和 PR 链接。
+- **实现与证据**：[f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)。新增 `SharedWorld`、`PlayerAircraftView`、`SharedWorldView`，实际拥有两架英雄，提供校验初始化、稳定身份、真实伤害和死亡、单人只读查询及整局不可变快照。采用 Core 组合复用，旧 `CoreWorld`、单机视图、实体/难度规则和所有原测试断言保持。详见 [B06-A 生产源码指南](B06_A_SHARED_WORLD_GUIDE.md)。
+- **档案补录**：[964f9e9](https://github.com/kun520c/aircraft-war-android/commit/964f9e9e9ac3ddf273d5fffee9c2dfdc1024db90) 完善 H-012、H-013、P-024、P-025、D-011、V-017，V-016 补入 B05 第一轮讲解/部分口头复核，独立编码调试能力仍待验收。B06-A 新增 H-014/D-012，不把设计预防记成线上事故。
+- **范围边界**：初始 HP 来自显式服务端参数，不代表三档难度已应用。已提供包含只读集合与不可变嵌套值的领域快照，尚无网络 DTO 或 SNAPSHOT 广播；没有伪造 tick、空 step、敌机/Boss/得分。世界须外部串行访问；未来在同房执行权内、全局锁外推进并复制。未改 Handler、RoomManager 或 RUNNING 发布行为。
+- **后续交接**：B06-B 实现摇杆持续方向/死区/归一化/固定速度/安全停止及同一步顺序；B06-C 处理候选初始化、成员最终复核、世界/循环/RUNNING 原子发布、失败回收和共享调度；B06-D 接网络广播与最小结束清理；B07 接共享敌机、子弹、Boss、伤害归属与结算。START_GAME 开放前必须具有运行/失败/结束闭环。
+- **学习状态**：B06-A 待本轮复盘，不自动 READY；集中理解 `create → 私有实体所有权 → applyDamage → snapshot`。不虚构用户独立写代码、测试或压测。
+
+#### B06-A 实际验证
+
+分别在固定仓库的 `game-core/`、`game-server/` 执行（两模块依次运行，避免 Composite Build 争用 Core 输出）：
+
+```sh
+./gradlew clean test build --no-daemon --console=plain
+```
+
+- **环境**：实际 macOS 26.7.1 / ARM64、Temurin Java 21.0.13、Gradle 8.14.3、Docker Engine 29.9.2，原 MySQL Testcontainers，未降低认证或安全断言。初次误在仓库根目录调用 Wrapper，因根目录无 gradlew 未启动测试；随后在上述模块目录完整执行成功。
+- **Core**：BUILD SUCCESSFUL，39 suites / 425 tests，失败 0、错误 0、跳过 0。保留单机 38 套件/403 项，新增 `SharedWorldTest` 22 项：两名同局/稳定 ID/顺序、非法数量和身份/HP/对局、真实 HP 与死亡跨玩家跨世界隔离、完整矩形出生边界、集合与嵌套值不变、历史快照、未知玩家/负伤害不污染、失败不返回半成品且不改入参。身份 API 只接收 UUID，不接收昵称，因此同名不会用于合并身份。
+- **server**：BUILD SUCCESSFUL，25 suites / 348 tests，失败 0、错误 0、跳过 0。`RoomGameLoopTest` 15 项、`PlayerInputTest` 34 项保留；队列/FIFO/限频/TTL/CAS/连接替换/结束清理与 B04、HTTP/MySQL/WebSocket 全量回归通过。`battleCommandsRemainUnavailableOnWebSocket` 继续验证 START_GAME/MOVE_INPUT/ACTION_INPUT 拒绝，真实网络大厅测试保留 START_GAME 门禁。
+- **Java 与依赖**：Core 原 `options.release = 11` 保持；`javap -verbose .../SharedWorld.class` 输出 major version 55；`jdeps --multi-release 11 --print-module-deps game-core/build/libs/game-core-0.1.0-SNAPSHOT.jar` 仅输出 `java.base`，无服务器/Android 生产依赖。测试在 Java 21 上运行，不等于已在 Java 11 JVM 或 Android 最低 API 真机运行。
+- **证据位置**：XML 的 tests 汇总与 testcase 实际数量一致，位于 `game-core/build/test-results/test/`、`game-server/build/test-results/test/`；HTML 位于各模块 `build/reports/tests/test/index.html`。临时命令日志为 `/tmp/b06-a-core-build.log`、`/tmp/b06-a-server-build.log`；会被后续构建/清理覆盖，不上传 build 产物。
+- **未执行/限制**：没有修改旧 Core 共用生产逻辑，本轮不重跑 legacy-desktop 独立桌面/几何套件，M12 的 29/58 项仅为历史证据；Core 原几何测试随完整 Core 测试已重跑。Android 构建/真机、双设备、WSS、高负载、持续调度、世界并发任意调用、真正开局/移动/Boss/结算均未验收。没有把集合只读等同于复制过程中并发安全。
+- **本地保留**：原 Handler 空行补丁逐字节保持，Core 学习稿、课程 ZIP、未命名目录及其他未跟踪资料不暂存。本次验证源码对应上述固定实现提交，加上用户原有无行为变化的 Handler 空行；构建产物不入库。
+
 ## 3. 后续任务和验收
 
 | 任务 | 当前状态与依赖 | 完成门槛 |
@@ -152,7 +181,7 @@ cd game-server
 | B03 后续 · START_GAME | `BLOCKED`。依赖 B04 规则、B05 运行基础和 B06 的真实战场初始化。 | 房主、两名在线且已准备的成员通过校验后，只启动一场权威对局。真实初始化成功才发布 GAME_STARTED，失败仍留在 WAITING。 |
 | B05 房间循环与输入队列 | `DONE_DRAFT`，[内部实现范围](#b05-room-loop)已完成。真实战场与生产接线待 B06。 | 有界输入、非法或过期拒绝、同房串行、两房间隔离与结束清理由内部入口验证。 |
 | B05.1 摇杆方向输入 | `DONE_DRAFT`，[方向模型与契约](#b05-1-joystick-input)完成，真实移动未实现。 | 360° 分量、零向量、非法值与参数互斥验证，B05 原行为完整回归，协议/档案一致。 |
-| B06 双人权威状态与快照 | `PLANNED`。依赖 B05/B05.1、C02/C03 多人状态与 C05 战场契约。 | 实现上述摇杆固定基础速度、死区/归一化、持续方向、回中/连接失效/控制超时停止及同一步转向/离散动作规则。两人独立移动并看到同一 `matchId/tick` 下的状态，可真实开局、结束。开放 RUNNING 前覆盖运行中断线、主动退出和异常结束的最小清理，不能沿用 WAITING 超时删除规则。完整保留和恢复由 B09 补齐。测试慢连接和发送异常不阻塞房间步进。 |
+| B06 双人权威状态与快照 | **B06-A 双玩家世界基础完成，B06-B/C/D 尚未完成**；A 为 `DONE_DRAFT`，见[执行证据](#b06-a-shared-world)。依赖 B05/B05.1、C02/C03 多人状态与 C05 战场契约。 | 实现上述摇杆固定基础速度、死区/归一化、持续方向、回中/连接失效/控制超时停止及同一步转向/离散动作规则。两人独立移动并看到同一 `matchId/tick` 下的状态，可真实开局、结束。开放 RUNNING 前覆盖运行中断线、主动退出和异常结束的最小清理，不能沿用 WAITING 超时删除规则。完整保留和恢复由 B09 补齐。测试慢连接和发送异常不阻塞房间步进。 |
 | B07 共享敌机、子弹、Boss 与伤害 | `PLANNED`。依赖 B06、C02 多人增量及双方确认的归属/结算规则。 | 两人能攻击同一 Boss，双方看到一致的 HP 和结果，伤害归属正确，同一步击毁只结算一次。 |
 | B08 协作战斗进阶 | `OPTIONAL`。基础 Boss、C07 和核心验收后再决定。 | 选定功能有明确触发规则、自动化测试和双方联调样例。 |
 | B09 心跳与运行中恢复 | `PLANNED`。依赖 B06 战场快照及 C05 恢复契约，超时结算联测需真实战斗。 | 验证静默断网发现、同账号保留期内恢复全量快照、旧连接失效、超时与主动退出的统一结果和清理。 |
@@ -184,6 +213,8 @@ B05 内部基础提前完成，B06 的 11 月 19–24 日窗口与 12 月 10 日
 - **架构与学习。** 外部 MQ、Redis、微服务和分布式锁标为 `DEFERRED`，有可测瓶颈或明确扩展需求时再复评。保留认证、事务、并发保护、输入校验与必要测试。个人源码学习以能独立复现、修改和解释为验收，提交和测试数量不能替代。见 D-008、D-010。
 
 ## 6. 更新记录与维护
+
+- **2026-11-14 · B06-A 世界基础。** 新增双玩家领域世界、身份关联、状态隔离和深不可变快照；Core 425 / server 348 项通过。H-014/D-012 登记成果，B06-B/C/D 仍待开发，11 月 19–24 日总体窗口暂不调整。见[本轮记录](#b06-a-shared-world)。
 
 - **2026-11-14 · B05.1 方向输入纠正。** 用户源码学习发现坐标协议与 360° 摇杆不符；已完成模型、验证、协议及 B06 设计约定。服务端 348 项/Core 403 项完整通过，更新 H-012、D-011、V-017，新增 P-025。真实移动和安全停止仍待 B06，窗口不调整。见[源码、Draft PR 与验证记录](#b05-1-joystick-input)。
 
