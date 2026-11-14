@@ -7,7 +7,7 @@ import org.springframework.web.socket.WebSocketSession;
  * 包内命令：playerId/session 必须来自握手身份，seq 保留 Handler 已检查的原始值。
  * MOVE 保存 360° 摇杆原始分量 [-1, 1]，X 正向右、Y 正向下，(0, 0) 表示回中。
  * B05.1 只验证输入，不在这里应用死区或修改向量；不接受权威坐标或客户端速度。
- * B06 移动契约：长度 <= 0.1 停止普通移动，否则归一化为单位方向，按服务端固定基础速度推进。
+ * B06 移动契约：长度不大于 0.1 时停止普通移动，否则归一化为单位方向，按服务端固定基础速度推进。
  * 因此 (1, 1) 合法且原样保留，B06 必须限制合成速度；小数分量不代表首版速度倍率。
  */
 record PlayerInput(String roomId, String matchId, UUID playerId, WebSocketSession session,
