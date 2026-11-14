@@ -41,7 +41,10 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 入口为 `GET /ws/v1/battle` 的原生 WebSocket Upgrade；只从一个 `Authorization: Bearer <accessToken>` 请求头认证。复用 HTTP 安全链与数据库 Access 校验，无/无效/过期/撤销凭据返回 HTTP 401、`UNAUTHENTICATED` 和 `WWW-Authenticate: Bearer`，不会升级连接。数据库不可用沿用 HTTP 503。
 - 不接受 Query、Cookie、Basic 或 Refresh Token 作为认证来源。客户端不得把 Token 放入 URL；Query 中的 playerId 也不影响身份。握手路径要求 authenticated，保留默认同源检查，未开放跨域浏览器客户端。
 - Spring 默认握手把 HTTP `Authentication` 作为 WebSocket principal；Handler 从其内部 `AuthenticatedPlayer` 取得真实 playerId。每个玩家只登记当前连接，新连接替换后关闭旧连接（1008）。旧关闭/错误回调只能条件删除自己的映射，不影响新连接。
-- 本阶段只校验握手时的身份；已经建立的连接不逐消息查库。后续 Token 到期、刷新、退出、禁用或重新密码登录，不主动推送撤销到已有连接；失效凭据不能再握手。主动撤销在线连接和心跳超时尚未实现；B03-A 的恢复只针对 WAITING 成员身份。
+- G03-S1 在连接登记前再次复核认证，并在 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME 前校验数据库中的当前 Access 哈希、账号状态、会话、版本及有效期。同玩家认证变更与这些操作在单 JVM 内串行化，认证事务提交完成后才释放协调锁。
+- Access 到期、Refresh 轮换、退出、新登录、重放撤销及账号禁用均使旧授权失效。旧连接下一条房间命令返回 `ERROR / UNAUTHENTICATED` 并关闭 1008；认证查询失败返回 `ERROR / AUTH_SERVICE_UNAVAILABLE` 并关闭 1011。ERROR 的 requestSeq 对应来包合法数值序号。认证拒绝优先于该房间命令的业务/序号错误；失效授权绝不以业务校验失败为理由继续存活。
+- 拒绝时立即阻止该连接后续命令、标记成员离线并清除 ready；网络发送/关闭在业务锁外。消息因网络故障或队列满可能无法送达，物理关闭没有时限保证，成员离线不等待关闭回调。保持原 WAITING 30 秒保留期、条件删除和 RESUME 规则。
+- 空闲连接和 PING 不执行数据库复核，不新增后台认证扫描或撤销推送；已提交的准备状态不会在 HTTP 退出时立即重置，要等房间命令检测失效、连接替换或断线。本阶段没有开局，未来 START_GAME 必须另行复核参与者授权。静默断网心跳检测仍未实现。直接 SQL 禁用只保证下一次查询看到提交后拒绝，不参与应用锁的线性化。
 - B02.2-A 基线只实现 `PING`；B03-A 在此基础上增加下节房间消息。`PING` 的 payload 仍必须为 `{}`，roomId/playerId/tick 仍必须为 null（即使玩家已在房间内）；PONG 的这三个字段也为 null，只带 requestSeq/serverTimeMs。
 
 ### B02.2-A 输入、序号与错误细则
@@ -106,7 +109,7 @@ ROOM_STATE 中 `heartbeatIntervalMs=10000` 只是建议客户端发送 JSON PING
 - `RESUME_EXPIRED`：指定房间没有该账号可恢复的成员身份，或窗口已到期；不泄露其他玩家的归属。
 - `INVALID_INPUT`：未知或尚未实现消息、无效房间码、错误的 payload 字段/类型。非法身份字段、版本及序号继续遵守前节校验顺序。
 
-未实现 START_GAME、MOVE_INPUT、ACTION_INPUT、SNAPSHOT、GAME_STARTED、PLAYER_JOINED/PLAYER_LEFT、战斗重连、排行榜、持久化房间和多实例共享。重启会丢失全部房间，客户端旧 RESUME 返回 RESUME_EXPIRED。已有连接仍沿用 B02.2-A 的握手认证边界，不逐消息查库，也不因账号退出或 Token 到期主动撤销。
+未实现 START_GAME、MOVE_INPUT、ACTION_INPUT、SNAPSHOT、GAME_STARTED、PLAYER_JOINED/PLAYER_LEFT、战斗重连、排行榜、持久化房间和多实例共享。重启会丢失全部房间，客户端旧 RESUME 返回 RESUME_EXPIRED。在线授权边界以 G03-S1 条款为准；仅低频房间命令和连接登记复核 MySQL，未来高频输入和 40ms 循环不得调用此查库门禁，必须先完成独立授权代际/失效消费设计。
 
 ### 可执行的双客户端顺序
 
@@ -296,7 +299,32 @@ B 主动离开使用 seq=3、type=LEAVE_ROOM、payload={}；A/B 都收到只剩 
 {"clientMatchId":"solo-local-42","difficulty":"MEDIUM","score":240,"finishedAtMs":1794224000000}
 ```
 
+## G03-S2 授权准入时点
+
+连接登记在房间清理后、replace 前复核期限；房间命令在清理及 payload 校验后、调用 RoomManager 前作最终到期判断。此处 now >= deadline 即拒绝，已在到期前获准的短操作允许完成；客户端不能以响应到达时间判断是否过期。认证变更与操作的玩家锁仍保持至事务完成或房间操作完成，保证范围仍仅单 JVM、受协调入口。
+
+## G03-S1 Android 重新认证与连接恢复
+
+1. 收到 UNAUTHENTICATED / 1008 时停止发送旧连接房间命令；1008 也可能表示同玩家连接替换，结合 ERROR/关闭原因处理，不能反复用旧 Access 重连。
+2. Access 到期且仍持有当前 Refresh 时，客户端以 single-flight 串行刷新，原子替换 Access/Refresh。普通 Refresh 不改变 sessionId，但旧 Access 对应 WS 已失去房间权限，必须用新 Access 建立新连接。
+3. HTTP logout、重新登录、Refresh 重放返回 INVALID_REFRESH_TOKEN 后按各自状态处理：主动退出清除凭据；被撤销或 Refresh 无效时重新登录。网络结果不明时不得并发重放已可能消费的 Refresh；严格重放会撤销赢家会话。
+4. 新连接序号从 1 开始，在剩余 30 秒窗口内用原 roomId 发送 RESUME；建立连接不会自动恢复，也不会延长窗口。成功后 ready=false，重新准备。RESUME_EXPIRED 后回大厅重新创建/加入，不能静默重放旧 READY/LEAVE_ROOM。
+5. AUTH_SERVICE_UNAVAILABLE / 1011 时展示服务暂不可用，退避后重新认证/建立连接；不要绕过错误沿用缓存身份提交操作。认证拒绝和网络关闭帧都可能丢失，客户端应容忍任一信号先到。
+6. 未在 Android 真机验收；协议仍待双方审核。当前服务器不对空闲连接主动推送 HTTP 撤销事件，Android 主动退出应自行关闭 WS。
+
+在线失效 ERROR 示例（七字段 v1）：
+
+```json
+{"version":1,"type":"ERROR","roomId":null,"playerId":null,"seq":3,"tick":null,"payload":{"code":"UNAUTHENTICATED","message":"请重新认证并建立连接","requestSeq":2}}
+```
+
+```json
+{"version":1,"type":"ERROR","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"code":"AUTH_SERVICE_UNAVAILABLE","message":"请重新认证并建立连接","requestSeq":1}}
+```
+
 ## 版本记录
+
+- `v1 / G03-S1`（2026-11-14，Draft）：增加在线房间命令授权复核、UNAUTHENTICATED/1008 与 AUTH_SERVICE_UNAVAILABLE/1011、认证拒绝时的 WAITING 生命周期和客户端重新认证规则；信封与房间操作字段不变。没有实现后台撤销扫描、心跳检测、高频输入授权或多实例支持。
 
 - `v1 / B03-A`（2026-11-12，Draft）：实现 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME 和 ROOM_STATE；细化 12 位随机房间码、离开确认、CLOSED 销毁通知、30 秒恢复及错误码。heartbeatTimeoutMs 明确为 null（未实现检测），heartbeatIntervalMs=10000 只作建议。补充双客户端样例；保持七字段信封，尚待 Android 评审，未实现战场。
 

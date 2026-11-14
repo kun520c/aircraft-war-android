@@ -31,11 +31,21 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RoomBroadcastTest {
+    private static edu.hitsz.aircraftwar.server.auth.AuthTransactions authorization() {
+        var auth = org.mockito.Mockito.mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
+        org.mockito.Mockito.doAnswer(call -> {
+            java.util.function.Consumer<java.time.Instant> action = call.getArgument(1);
+            action.accept(java.time.Instant.MAX);
+            return null;
+        }).when(auth).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        return auth;
+    }
+
     private final ObjectMapper json = new ObjectMapper();
     private final ConnectionRegistry registry = new ConnectionRegistry();
     private final MutableClock clock = new MutableClock();
     private final RoomManager rooms = new RoomManager(clock);
-    private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms);
+    private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, authorization());
 
     @Test
     void blockedHostSendDoesNotBlockRoomMutationAndSnapshotsStayOrdered() throws Exception {
@@ -213,7 +223,7 @@ class RoomBroadcastTest {
         when(session.isOpen()).thenReturn(true);
         when(session.getAttributes()).thenReturn(new HashMap<>());
         var player = new AuthenticatedPlayer(id, "pilot", "玩家", UUID.randomUUID(), 1,
-                Instant.now().plusSeconds(900), Instant.now());
+                Instant.now().plusSeconds(900), Instant.now(), new byte[32]);
         when(session.getPrincipal()).thenReturn(UsernamePasswordAuthenticationToken.authenticated(player, null, List.of()));
         Client client = new Client(id, session, new CopyOnWriteArrayList<>());
         AtomicBoolean sending = new AtomicBoolean();
