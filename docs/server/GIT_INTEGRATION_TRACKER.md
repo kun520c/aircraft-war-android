@@ -77,7 +77,7 @@
 ## 2026-11-15 B06-C 内部对局收据
 
 - **基线。** 重新核对远端 main `10fafc1a225640cb13aeb2120b543ec740f7479f` 与 #23、#24、#25 的 Open / Draft 状态、base/head、源码差异及祖先关系。依赖链为 main → #23 `ca0db13790b38617896d9a4e8b08ef8600f6f43d` → #24 `fe0907f01d6ea35b7676b6f13ca918b19295f584` → #25 `5d3c7444d8846b248d2b6c114680ca9e9f237178`。#11 是历史设计。
-- **分支。** `feature/b06-c-match-lifecycle` 派生自 #25，Draft 的 base 为 `docs/d02-chat-handoff-20261115`。实际验证的代码提交为 [`dee230a4e29b2f57feb0bb1f5e248f340c906266`](https://github.com/kun520c/aircraft-war-android/commit/dee230a4e29b2f57feb0bb1f5e248f340c906266)。
+- **分支。** [PR #26](https://github.com/kun520c/aircraft-war-android/pull/26) 为 Open / Draft，`feature/b06-c-match-lifecycle` 派生自 #25，base 为 `docs/d02-chat-handoff-20261115`。实际验证的代码提交为 [`dee230a4e29b2f57feb0bb1f5e248f340c906266`](https://github.com/kun520c/aircraft-war-android/commit/dee230a4e29b2f57feb0bb1f5e248f340c906266)。
 - **工作区。** 检查了本地分支、HEAD、差异、工作树和未跟踪文件。初建的管理工作树受写入权限限制，后续在课程目录下的独立 checkout 实施。原检出的用户改动和个人资料保留。D02 目录继续保存交接时点。
 - **测试及口径。** 本轮 Core 40 套件/439 项、server 35 套件/439 项，均无失败、错误或跳过。真实 MySQL、HTTP、WebSocket 和实际内部分步已验证。D01 数量留作历史。详见 [B06-C 验证与证据](B06_C_MATCH_LIFECYCLE_GUIDE.md#验证与证据)。
 - **集成范围。** 交付供 Draft 审查，战斗网络接线、双方协议评审、实际跨端与部署验收按后续阶段推进。

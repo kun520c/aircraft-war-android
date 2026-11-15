@@ -1,6 +1,6 @@
 # B06-C｜双玩家授权、原子开局与内部调度
 
-开发基线为 [D02 #25](https://github.com/kun520c/aircraft-war-android/pull/25) 的 `5d3c7444d8846b248d2b6c114680ca9e9f237178`，包含 G03 与 B06-B。开工时核实依赖链为 main `10fafc1` → #23 `ca0db13` → #24 `fe0907f` → #25 `5d3c744`。长期状态和实际验收见 [Git 收口记录](GIT_INTEGRATION_TRACKER.md#b06-c-integration) 和 [后端进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-c-match-lifecycle)。
+状态为 `DONE_DRAFT`。开发基线为 [D02 #25](https://github.com/kun520c/aircraft-war-android/pull/25) 的 `5d3c7444d8846b248d2b6c114680ca9e9f237178`，包含 G03 与 B06-B。开工时核实依赖链为 main `10fafc1` → #23 `ca0db13` → #24 `fe0907f` → #25 `5d3c744`。B06-C 以 [Draft PR #26](https://github.com/kun520c/aircraft-war-android/pull/26) 供审查。长期状态和实际验收见 [Git 收口记录](GIT_INTEGRATION_TRACKER.md#b06-c-integration) 和 [后端进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-c-match-lifecycle)。
 
 ## 从 WAITING 到对局结束
 
