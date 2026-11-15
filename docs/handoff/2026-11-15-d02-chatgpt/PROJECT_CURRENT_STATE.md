@@ -11,7 +11,7 @@
 
 ## Git 与能力分层
 
-远端 main [`10fafc1a225640cb13aeb2120b543ec740f7479f`](https://github.com/kun520c/aircraft-war-android/commit/10fafc1a225640cb13aeb2120b543ec740f7479f)；[#23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，base main；[#24](https://github.com/kun520c/aircraft-war-android/pull/24) Open / Draft，head `fe0907f01d6ea35b7676b6f13ca918b19295f584`，base #23 功能分支。本包在 D01 之上另建文档分支，状态见[总入口](HANDOFF_INDEX.md)和实际 D02 PR。#11 早期账号设计仍为 Open / Draft；#9/#10 旧访客探索已关闭且未合并。G03 的 #22 先合入 #15，再随后续分层进入 main，不是与 #23 一起才引入的功能。
+远端 main [`10fafc1a225640cb13aeb2120b543ec740f7479f`](https://github.com/kun520c/aircraft-war-android/commit/10fafc1a225640cb13aeb2120b543ec740f7479f)；[#23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，base main；[#24](https://github.com/kun520c/aircraft-war-android/pull/24) Open / Draft，head `fe0907f01d6ea35b7676b6f13ca918b19295f584`，base #23 功能分支。本包 [#25](https://github.com/kun520c/aircraft-war-android/pull/25) Open / Draft，base 为 #24 文档分支；其精确 head SHA 以 PR 及交付回执为准。#11 早期账号设计仍为 Open / Draft；#9/#10 旧访客探索已关闭且未合并。G03 的 #22 先合入 #15，再随后续分层进入 main，不是与 #23 一起才引入的功能。
 
 - **B01 已合并**：Spring Boot 骨架、Actuator 健康检查。
 - **B02 已合并的子阶段**：B02-A1 的账号持久化、B02-A2/A3 的注册/登录/刷新/退出/当前账号，以及 B02.2-A 的 Bearer 握手、连接替换、v1 信封和 PING/PONG。G03-S1/S2 保护单 JVM 受协调的连接登记及 WAITING 命令。
