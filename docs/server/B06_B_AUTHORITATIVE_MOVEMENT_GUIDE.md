@@ -67,8 +67,12 @@ return binding != null && binding.session() == session && binding.accessDeadline
 
 ## B06-C 执行权交接
 
+以下三项是 B06-B 交付时的设计门禁。
+
 1. **初始化与登记。** 在共享锁外准备私有 `SharedWorld` 候选和对应 loop，保持成员顺序。B06-C 需要复核同一 WAITING 房间、房主、两名成员/连接/准备/难度、当前授权代际与截止时间，单次提交 world/loop/matchId/RUNNING。对已校验候选要比较最终成员和授权代际，避免初始化期间凭据或参与者换代。保留 G03 的低频数据库授权和锁序。失败或竞争失败在锁外回收候选。当前 `commitStart → openLoop` 仅用于夹具；不能用作生产开局的两段式发布。
 2. **运行与结束。** 成功交接后只有 loop 可以读取或修改可变 world。共享调度只调用该房间的 `tickOnce()`。`TickResult.snapshot()` 与返回步号来自同一次受保护的执行，`inputs()` 供诊断，严禁重放。FINISHED 和断线可在已提交步计算期间发生；B06-C 必须在发布结果前按当前 room/match/loop 再验，屏蔽已结束或已被替换的循环结果。B06-C 还需提供调度注册失败、世界异常、活动任务回收与停止闭环。
 3. **授权与快照。** 两名参与者获可信准入后才可接受高频网络输入，使用登记对象和房间成员绑定；定时复核或外部撤销的容忍窗口需独立验收。RUNNING 恢复需新成员绑定、清理旧代际并等待新方向。快照序列化和发送在执行权与共享锁外处理，并保证结束顺序及慢连接隔离。
 
-B06-B 的验证覆盖领域和内部运行入口，仍待生产调度、START_GAME/MOVE_INPUT/ACTION_INPUT 网络接入、SNAPSHOT 发送与 Android 真机。协作 Boss、伤害归属、完整冲刺与结算留待战斗阶段。实跑记录见[开发进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-b-movement)。
+后续 B06-C 已移除两段式开局，接入双方共同授权、候选版本、共享调度和同锁结果接纳。任一原 Binding 丧失资格时，新输入拒绝，下一次步准入终止本局并回收资源。回中和 250 ms 超时仍只影响普通移动方向。原失效控制用例继续验证失效后位置不会推进，并增加终止、取消和索引释放断言。见 [B06-C 源码与证据](B06_C_MATCH_LIFECYCLE_GUIDE.md)。
+
+三种战斗请求继续返回 INVALID_INPUT。B06-D 接网络结果与主动退出等最小关闭，完整 RUNNING 恢复留给 B09。协作 Boss、伤害归属、完整冲刺和结算仍待战斗阶段。
