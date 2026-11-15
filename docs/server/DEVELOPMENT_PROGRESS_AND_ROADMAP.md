@@ -2,6 +2,8 @@
 
 最后更新：2026-11-15（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[协议草案](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
 
+新对话接手入口：[D02 工程交接包](../handoff/2026-11-15-d02-chatgpt/HANDOFF_INDEX.md)。交接包是 2026-11-15 的基线快照；后续阶段仍以本页、协议、工程档案和实时 Git 状态持续维护。
+
 **当前状态：B06-B 内部权威移动已实现并完成回归，供 Draft PR 审查。** G03-S1/S2 及 #12～#21 对应范围已在 main（`10fafc1a225640cb13aeb2120b543ec740f7479f`）。B06-B 基于 `10fafc1a225640cb13aeb2120b543ec740f7479f`，Core 439 项、服务端 392 项通过。生产开局、共享调度和战斗网络接线待 B06-C/D。历史测试数字保留原统计时点。[D01 当前状态与文档矩阵](DOCUMENTATION_ALIGNMENT_20261115.md) · [B06-B 交付记录](#b06-b-movement) · [G03-S2 集成收据](GIT_INTEGRATION_TRACKER.md#g03-s2-integration)
 
 ## 1. 状态和证据口径
