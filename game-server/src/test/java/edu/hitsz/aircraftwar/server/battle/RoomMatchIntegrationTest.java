@@ -55,6 +55,9 @@ import static org.mockito.Mockito.doAnswer;
 class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
     private static final String START_THREAD = "b06-c-final-authorization";
     private static final String READY = "{\"ready\":true}";
+    // This suite owns the internal FIFO; the separate network suite runs the real Spring consumer.
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private MatchEventDispatcher internalConsumer;
     @Autowired private RoomManager rooms;
     @Autowired private RoomMatchService matches;
     @Autowired private AuthTransactions auth;
@@ -91,11 +94,13 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
 
         Client host = lobby.host().client();
         String id = lobby.id();
-        rejectBattleRequest(host, command("START_GAME", id, 3, "{}"), 3);
-        rejectBattleRequest(host, command("MOVE_INPUT", id, 4,
-                "{\"matchId\":\"" + match.loop.matchId + "\",\"axisX\":1,\"axisY\":0}"), 4);
-        rejectBattleRequest(host, command("ACTION_INPUT", id, 5,
-                "{\"matchId\":\"" + match.loop.matchId + "\",\"action\":\"DASH\"}"), 5);
+        var rejected = exchange(host, command("START_GAME", id, 3, "{}"));
+        assertThat(rejected.path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
+        host.socket().sendText(command("MOVE_INPUT", id, 4,
+                "{\"matchId\":\"" + match.loop.matchId + "\",\"axisX\":1,\"axisY\":0}"), true).get(5, TimeUnit.SECONDS);
+        host.socket().sendText(command("ACTION_INPUT", id, 5,
+                "{\"matchId\":\"" + match.loop.matchId + "\",\"action\":\"DASH\"}"), true).get(5, TimeUnit.SECONDS);
+        assertThat(exchange(host, ping(6)).path("type").asText()).isEqualTo("PONG");
 
         assertThat(matches.finish(match)).isTrue();
         assertThat(matches.finish(match)).isFalse();
@@ -103,7 +108,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         assertThat(rooms.currentMatch(id)).isNull();
         assertThat(match.loop.isStopped()).isTrue();
         assertThat(MatchTestSupport.poll(rooms)).isNull();
-        assertRoom(exchange(host, command("CREATE_ROOM", null, 6, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
+        assertRoom(exchange(host, command("CREATE_ROOM", null, 7, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
         assertRoom(exchange(lobby.guest().client(), command("CREATE_ROOM", null, 3, "{\"difficulty\":\"EASY\"}")),
                 "WAITING", 1);
     }
@@ -385,13 +390,6 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
             latest = tick;
         }
         throw new AssertionError("Missing terminal event");
-    }
-
-    private void rejectBattleRequest(Client client, String request, long seq) throws Exception {
-        var answer = exchange(client, request);
-        assertThat(answer.path("type").asText()).isEqualTo("ERROR");
-        assertThat(answer.path("payload").path("code").asText()).isEqualTo("INVALID_INPUT");
-        assertThat(answer.path("payload").path("requestSeq").asLong()).isEqualTo(seq);
     }
 
     private TestService pausedService(Gate gate) {

@@ -44,10 +44,19 @@ final class RoomMatchService implements AutoCloseable {
     }
 
     RoomMatch start(String roomId, WebSocketSession requester) {
+        return start(roomId, requester, null);
+    }
+
+    RoomMatch start(String roomId, WebSocketSession requester, ConnectionRegistry.Binding claimed) {
         requireOutsideMonitors();
         authorization.requireOutsideAuthorizationBoundary();
         RoomManager.StartCandidate candidate;
         synchronized (connections) {
+            if (claimed != null && connections.battleAccess(claimed.player().playerId(), requester,
+                    rooms.controlTime()) != claimed) {
+                throw new edu.hitsz.aircraftwar.server.auth.AuthFailure(
+                        edu.hitsz.aircraftwar.server.auth.AuthFailure.Code.UNAUTHENTICATED);
+            }
             candidate = rooms.captureStart(roomId, requester, connections);
         }
 
@@ -82,6 +91,24 @@ final class RoomMatchService implements AutoCloseable {
 
     boolean cancel(RoomMatch match) {
         return end(match, EndReason.CANCELLED);
+    }
+
+    void deliveryFailed(RoomManager.MatchDelivery context) {
+        RoomMatch match = rooms.currentMatch(context.roomId());
+        if (match != null && match.loop.matchId.equals(context.matchId())) end(match, EndReason.RESULT_FAILED);
+    }
+
+    void cancelParticipant(RoomMatch match, ConnectionRegistry.Binding requester) {
+        requireOutsideMonitors();
+        authorization.requireOutsideAuthorizationBoundary();
+        MatchScheduler.Task task;
+        synchronized (connections) {
+            synchronized (rooms) {
+                rooms.requireParticipant(match, requester, connections);
+                task = rooms.endMatch(match, EndReason.CANCELLED);
+            }
+        }
+        task.cancel();
     }
 
     private boolean end(RoomMatch match, EndReason reason) {

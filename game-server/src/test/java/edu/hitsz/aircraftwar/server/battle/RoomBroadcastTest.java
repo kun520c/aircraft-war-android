@@ -45,7 +45,16 @@ class RoomBroadcastTest {
     private final ConnectionRegistry registry = new ConnectionRegistry();
     private final MutableClock clock = new MutableClock();
     private final RoomManager rooms = new RoomManager(clock);
-    private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, authorization());
+    private final edu.hitsz.aircraftwar.server.auth.AuthTransactions auth = authorization();
+    private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth);
+    private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
+
+    @org.junit.jupiter.api.AfterEach
+    void stopWorkers() { matches.close(); handler.close(); }
+
+    private void idle(Client client) {
+        org.awaitility.Awaitility.await().pollDelay(Duration.ZERO).pollInterval(Duration.ofMillis(1)).atMost(Duration.ofSeconds(10)).until(() -> handler.senderIdle(client.session));
+    }
 
     @Test
     void blockedHostSendDoesNotBlockRoomMutationAndSnapshotsStayOrdered() throws Exception {
@@ -110,7 +119,9 @@ class RoomBroadcastTest {
         String id = joined(host, guest);
         doThrow(new IOException("transport down")).when(guest.session).sendMessage(any());
         send(host, "READY", id, 2, "{\"ready\":true}");
-        assertThat(registry.find(guest.id)).isNull();
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(registry.find(guest.id)).isNull());
+        idle(host);
         assertThat(registry.find(host.id)).isSameAs(host.session);
         assertThat(host.messages.getLast().path("payload").path("members").get(1).path("connected").asBoolean()).isFalse();
         verify(host.session, never()).close(any());
@@ -130,12 +141,15 @@ class RoomBroadcastTest {
         handler.afterConnectionClosed(oldGuest.session, CloseStatus.NORMAL);
         send(guest, "READY", id, 2, "{\"ready\":true}");
         assertThat(oldGuest.messages).hasSize(oldCount);
+        idle(host);
         assertThat(host.messages.getLast().path("payload").path("members").get(1).path("connected").asBoolean()).isTrue();
         int sent = guest.messages.size();
         when(guest.session.isOpen()).thenReturn(false);
         send(host, "READY", id, 2, "{\"ready\":true}");
         assertThat(guest.messages).hasSize(sent);
-        assertThat(registry.find(guest.id)).isNull();
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(registry.find(guest.id)).isNull());
+        idle(host);
     }
 
     @Test
@@ -198,7 +212,8 @@ class RoomBroadcastTest {
     }
 
     private void assertSequence(Client client, int count) {
-        assertThat(client.messages).hasSize(count);
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(client.messages).hasSize(count));
         for (int index = 0; index < count; index++) {
             assertThat(client.messages.get(index).path("seq").asLong()).isEqualTo(index + 1);
         }
@@ -216,6 +231,7 @@ class RoomBroadcastTest {
                 + (roomId == null ? "null" : "\"" + roomId + "\"")
                 + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}";
         handler.handleTextMessage(client.session, new TextMessage(request));
+        idle(client);
     }
 
     private Client client(UUID id) throws Exception {

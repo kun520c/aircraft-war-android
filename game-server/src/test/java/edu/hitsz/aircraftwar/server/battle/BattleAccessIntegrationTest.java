@@ -24,6 +24,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class BattleAccessIntegrationTest extends AuthHttpTestSupport {
+    // This suite owns the internal FIFO; the separate network suite runs the real Spring consumer.
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private MatchEventDispatcher internalConsumer;
     @Autowired private AuthTransactions auth;
     @Autowired private BattleWebSocketHandler handler;
     @Autowired private ConnectionRegistry connections;

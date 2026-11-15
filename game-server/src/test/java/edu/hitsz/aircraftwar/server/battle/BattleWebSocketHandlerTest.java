@@ -36,8 +36,14 @@ class BattleWebSocketHandlerTest {
 
     private final UUID playerId = UUID.randomUUID();
     private final ConnectionRegistry registry = new ConnectionRegistry();
+    private final RoomManager rooms = new RoomManager(Clock.systemUTC());
+    private final edu.hitsz.aircraftwar.server.auth.AuthTransactions auth = authorization();
+    private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth);
     private final BattleWebSocketHandler handler =
-            new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC(), new RoomManager(Clock.systemUTC()), authorization());
+            new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC(), rooms, auth, matches);
+
+    @org.junit.jupiter.api.AfterEach
+    void stopWorkers() { matches.close(); handler.close(); }
 
     @Test
     void missingOrWrongPrincipalFailsClosed() throws Exception {
@@ -76,7 +82,7 @@ class BattleWebSocketHandlerTest {
         verify(oldSession, never()).sendMessage(any());
         assertThat(registry.find(playerId)).isSameAs(newSession);
         handler.handleTextMessage(newSession, ping());
-        verify(newSession).sendMessage(any(TextMessage.class));
+        verify(newSession, org.mockito.Mockito.timeout(5000)).sendMessage(any(TextMessage.class));
     }
 
     @Test
@@ -87,8 +93,9 @@ class BattleWebSocketHandlerTest {
         handler.afterConnectionEstablished(session);
         handler.handleTextMessage(session, ping());
 
-        assertThat(registry.find(playerId)).isNull();
-        verify(session).close(CloseStatus.SERVER_ERROR);
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(registry.find(playerId)).isNull());
+        verify(session, org.mockito.Mockito.timeout(5000)).close(CloseStatus.SERVER_ERROR);
     }
 
     @Test
@@ -96,8 +103,9 @@ class BattleWebSocketHandlerTest {
         WebSocketSession session = session();
         handler.afterConnectionEstablished(session);
         handler.handleTransportError(session, new IOException("transport failed"));
-        assertThat(registry.find(playerId)).isNull();
-        verify(session).close(CloseStatus.SERVER_ERROR);
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(registry.find(playerId)).isNull());
+        verify(session, org.mockito.Mockito.timeout(5000)).close(CloseStatus.SERVER_ERROR);
     }
 
     private TextMessage ping() {

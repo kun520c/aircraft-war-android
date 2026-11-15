@@ -523,7 +523,7 @@ class RoomGameLoopTest {
     }
 
     @Test
-    void battleCommandsRemainUnavailableOnWebSocket() throws Exception {
+    void battleCommandsRequireAReadyPairAndRunningMatchOnWebSocket() throws Exception {
         ObjectMapper json = new ObjectMapper();
         var authorization = mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
         org.mockito.Mockito.doAnswer(call -> {
@@ -531,7 +531,8 @@ class RoomGameLoopTest {
             admission.accept(Instant.MAX);
             return null;
         }).when(authorization).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
-        BattleWebSocketHandler handler = new BattleWebSocketHandler(connections, json, clock, rooms, authorization);
+        BattleWebSocketHandler handler = new BattleWebSocketHandler(connections, json, clock, rooms, authorization,
+                new RoomMatchService(connections, rooms, authorization));
         Pilot pilot = pilot("房主");
         when(pilot.session().getAttributes()).thenReturn(new HashMap<>());
         when(pilot.session().getPrincipal()).thenReturn(
@@ -545,12 +546,15 @@ class RoomGameLoopTest {
         handler.handleTextMessage(pilot.session(), command("ACTION_INPUT", roomId, 3,
                 "{\"matchId\":\"test-match\",\"action\":\"DASH\"}"));
 
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5))
+                .until(() -> handler.senderIdle(pilot.session()));
+        handler.close();
         var responses = ArgumentCaptor.forClass(TextMessage.class);
         verify(pilot.session(), times(3)).sendMessage(responses.capture());
         for (int index = 0; index < responses.getAllValues().size(); index++) {
             var response = json.readTree(responses.getAllValues().get(index).getPayload());
             assertThat(response.path("type").asText()).isEqualTo("ERROR");
-            assertThat(response.path("payload").path("code").asText()).isEqualTo("INVALID_INPUT");
+            assertThat(response.path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
             assertThat(response.path("payload").path("requestSeq").longValue()).isEqualTo(index + 1L);
         }
         assertThat(rooms.resume(pilot.id(), pilot.session(), roomId).state().state()).isEqualTo("WAITING");

@@ -267,7 +267,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         assertRoom(bothReady, "WAITING", 2);
         assertThat(bothReady.path("payload").path("members")).allMatch(member -> member.path("ready").asBoolean());
         assertRoom(receive(host), "WAITING", 2);
-        assertError(exchange(host, command("START_GAME", room, 3, "{}")), "INVALID_INPUT", 3L, 5);
+        assertError(exchange(host, command("START_GAME", room, 3, "{\"extra\":true}")), "INVALID_INPUT", 3L, 5);
         assertRoom(exchange(guest, command("LEAVE_ROOM", room, 4, "{}")), "WAITING", 1);
         JsonNode hostAlone = receive(host);
         assertThat(hostAlone.path("payload").path("members").get(0).path("ready").asBoolean()).isFalse();

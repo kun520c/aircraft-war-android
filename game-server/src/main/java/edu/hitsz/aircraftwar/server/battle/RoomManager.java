@@ -29,6 +29,8 @@ public class RoomManager {
     // Match publication, transitions and the single-consumer result queue share this monitor.
     static final int MATCH_EVENT_CAPACITY = 256;
     private final ArrayDeque<MatchEvent> matchEvents = new ArrayDeque<>(MATCH_EVENT_CAPACITY);
+    // Survives room removal, but never follows a player to a newer Binding or room.
+    private final Map<String, MatchDelivery> deliveries = new HashMap<>();
     private int reservedEnds;
     private boolean acceptingMatches = true;
 
@@ -127,7 +129,8 @@ public class RoomManager {
             }
         }
         // Reserve a slot for the end of every admitted match, even if the consumer never reads.
-        if (matchEvents.size() + reservedEnds + 2 > MATCH_EVENT_CAPACITY) {
+        if (matchEvents.size() + reservedEnds + 2 > MATCH_EVENT_CAPACITY
+                || deliveries.size() >= MATCH_EVENT_CAPACITY) {
             throw new RejectedExecutionException("Battle result capacity exhausted");
         }
         var started = new MatchEvent.Started(room.roomId, match.loop.matchId, room.difficulty, playerIds);
@@ -138,6 +141,7 @@ public class RoomManager {
         match.deadline = deadline;
         match.loop.startAt(firstStepBase);
         room.start(match);
+        deliveries.put(match.loop.matchId, new MatchDelivery(room.roomId, match.loop.matchId, participants));
         reservedEnds++;
         appendMatchEvent(started);
         // From this point the task can run. Room observers and the result reader still take this monitor.
@@ -147,6 +151,55 @@ public class RoomManager {
     synchronized RoomMatch currentMatch(String roomId) {
         GameRoom room = rooms.get(roomId);
         return room == null ? null : room.match;
+    }
+
+    synchronized MatchDelivery delivery(String matchId) {
+        return deliveries.get(matchId);
+    }
+
+    synchronized void releaseDelivery(String matchId) {
+        deliveries.remove(matchId);
+    }
+
+    synchronized int pendingDeliveries() {
+        return deliveries.size();
+    }
+
+    synchronized void discardStoppedDeliveries() {
+        if (acceptingMatches) throw new IllegalStateException("Stop matches before discarding delivery state");
+        matchEvents.clear();
+        deliveries.clear();
+    }
+
+    // Both selection and termination use this check under connections -> rooms.
+    synchronized void requireParticipant(RoomMatch match, ConnectionRegistry.Binding binding,
+            ConnectionRegistry connections) {
+        Instant now = clock.instant();
+        if (!isCurrentMatch(match) || binding == null || binding.player() == null
+                || !match.participants.stream().anyMatch(participant -> participant == binding)
+                || !now.isBefore(match.deadline)
+                || connections.battleAccess(binding.player().playerId(), binding.session(), now) != binding
+                || !acceptsControl(match.loop, binding.player().playerId(), binding.session())) {
+            throw error("INVALID_STATE", "对局、成员或连接资格已失效");
+        }
+    }
+
+    static final class MatchDelivery {
+        private final String roomId;
+        private final String matchId;
+        private final List<ConnectionRegistry.Binding> recipients;
+        // End fences even a snapshot already dequeued by the consumer, or queued by a sender.
+        volatile boolean ended;
+
+        MatchDelivery(String roomId, String matchId, List<ConnectionRegistry.Binding> recipients) {
+            this.roomId = roomId;
+            this.matchId = matchId;
+            this.recipients = List.copyOf(recipients);
+        }
+        String roomId() { return roomId; }
+        String matchId() { return matchId; }
+        List<ConnectionRegistry.Binding> recipients() { return recipients; }
+        @Override public String toString() { return "MatchDelivery[" + matchId + "]"; }
     }
 
     private boolean isCurrentMatch(RoomMatch match) {
@@ -206,6 +259,7 @@ public class RoomManager {
             return null;
         }
         match.state = RoomMatch.State.ENDED;
+        deliveries.get(match.loop.matchId).ended = true;
         match.room.finish(match.loop.matchId);
         match.loop.stop();
         reservedEnds--;
