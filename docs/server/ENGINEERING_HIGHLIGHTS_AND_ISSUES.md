@@ -1,6 +1,6 @@
 # 飞机大战 Java 后端｜工程亮点、技术难题与设计决策档案
 
-> 2026-11-14 当前状态：G03-S1 安全修复、G03-S2 到期准入修复及 #15～#20 顺序集成已完成，业务 main 为 `902403ffec472833810899072dc30dae9f237f29`。见 [最终集成证据](#p019-g03-s2-integration)。下文 G03 / S1 历史状态按各自时点保留；P-019/V-002 的空闲通知、心跳、未来输入和 Android 等未验收范围仍开放。
+> 2026-11-15 当前状态：G03-S1/S2 和 #15～#21 已进入 main `10fafc1a225640cb13aeb2120b543ec740f7479f`（业务集成 `902403f`）。B06-B 仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23)，B06-C/D 未实现。见 [D01 对齐收据](DOCUMENTATION_ALIGNMENT_20261115.md)和 [G03 最终集成证据](#p019-g03-s2-integration)。历史状态按原时点保留；P-019/V-002 的空闲通知、心跳、实际网络输入和 Android 等验收仍开放。
 
 
 > 长期维护主档案。首次建立：2026-11-12（Asia/Shanghai）。初次归档和 B03-A 发送设计复核的代码基线为 `88267e4aa22d886753e85e1644f8a8635b7d63fc`，分支 `feature/server-room-lobby`。
@@ -318,12 +318,12 @@ B06-A 双玩家世界已合入 main。B06-B 分支完成内部权威移动、授
 
 ### H-014｜组合复用单机实体的双玩家共享世界基础
 
-- **B06-B（2026-11-14）** B06-B 的权威中心使用双精度，整机矩形保持在场内，B06-A 的整数实体视图保留为兼容投影。独立 Core 专项覆盖斜向等速、小数累计、四边夹取和历史视图。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+- **B06-B（2026-11-14，Draft）** B06-B 的权威中心使用双精度，整机矩形保持在场内，B06-A 的整数实体视图保留为兼容投影。独立 Core 专项覆盖斜向等速、小数累计、四边夹取和历史视图。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 - **阶段与业务挑战**：B06-A，`DONE_MERGED`。两名玩家属于同一对局，但飞机状态必须互相独立，且不能污染另一局的相同账号；读取不得泄漏可变对象。
 - **实际方案与源码**：[SharedWorld.create/playerView/applyDamage/snapshot](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) 在一个世界内按成员顺序建立 UUID → 私有飞机关联，复用 `HeroAircraft`、`EntityView.of` 和逻辑尺寸。实体号为局内 1/2，跨局使用 matchId + entityId；不依赖昵称或连接 ID。初始生命明确由服务端传入，不宣称应用完整三档难度。
 - **初始化完整性**：复制输入列表，先验证恰好两名不同 UUID、非空对局、正数生命及出生完整矩形，再创建/返回两架独占飞机。不修改外部集合或房间 RUNNING，不将半成品登记出去；不等于已解决多个候选初始化或并发重复开局。
-- **只读结果**：[PlayerAircraftView](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/PlayerAircraftView.java) 与 [SharedWorldView](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorldView.java) 为 final 类，成员列表复制后只读，元素和嵌套 `EntityView` 均不可变。真实伤害沿用实体 HP 归零与失效规则，旧快照不会变化；不维护平行的 HP/位置/死亡状态。
+- **只读结果**：[PlayerAircraftView](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/PlayerAircraftView.java) 与 [SharedWorldView](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorldView.java) 为 final 类，成员列表复制后只读，元素和嵌套 `EntityView` 均不可变。真实伤害沿用实体 HP 归零与失效规则，旧快照不会变化；B06-A 当时不维护平行的 HP/位置/死亡状态；B06-B Draft 后新增 double 权威中心，整数实体坐标为兼容投影。
 - **固定提交与验证**：[PR #20](https://github.com/kun520c/aircraft-war-android/pull/20)（随 G03-S2 合入 main）；[f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[SharedWorldTest](https://github.com/kun520c/aircraft-war-android/blob/f60cc689fb9d5d87b3914722b9a570e0988806bf/game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedWorldTest.java) 22 项通过。`createsTwoPlayersInOneWorldWithStableIdentityAndDeclaredOrder`、`actualDamageAndDeathDoNotPolluteTeammateOrAnotherWorldWithSameAccounts`、`spawnsFullLogicalRectanglesInsideFieldWithoutOverlap`、`snapshotsAndSinglePlayerViewsRemainHistoricalAfterWorldMutation`、`snapshotCopiesListAndExposesOnlyFinalImmutableValueFields`、`initializationFailureDoesNotPublishPartialWorldOrMutateCallerData` 分别提供身份、真实状态隔离、边界、历史/嵌套快照和初始化失败证据，其他反例验证非法入参与未知身份。完整 Core 425 / server 348 项通过，见[本轮执行记录](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)。
 - **理由与代价**：旧 `CoreWorld` 和单英雄视图不动，新世界只复用实体/快照能力，不复制千行碰撞/难度逻辑。代价是新增三类及每次快照复制，世界必须由外部串行调用；不是任意线程安全。后续规则提取、实体 ID 扩展和开局发布仍需设计。
 - **B06-A 阶段未实现/验证**：移动、控制超时、调度、开局事务、网络快照、敌机/Boss/伤害归属、双设备、高负载、Android 最低 API 真机。快照复制不能与世界修改并发；现有 `TickResult` 返回后的 CAS 已释放，不能在其外部补做世界计算。
@@ -331,12 +331,12 @@ B06-A 双玩家世界已合入 main。B06-B 分支完成内部权威移动、授
 
 ### H-015｜长连接授权与认证提交的受控排序
 
-- **B06-B（2026-11-14）** B06-B 将握手已校验截止时间和注册代际用于内存战斗授权。应用内认证变更在真实事务提交前撤销该授权；5 个真 MySQL 用例覆盖登录、刷新、退出、重放与禁用，旧 socket 仍打开。WAITING 授权与恢复测试全部保留。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+- **B06-B（2026-11-14，Draft）** B06-B 将握手已校验截止时间和注册代际用于内存战斗授权。应用内认证变更在真实事务提交前撤销该授权；5 个真 MySQL 用例覆盖登录、刷新、退出、重放与禁用，旧 socket 仍打开。WAITING 授权与恢复测试全部保留。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 - **依据与状态**：G03-S1 已有真实生产提交、旧树红灯、21 项安全绿灯和 293 项完整回归；见 [P-019](#p019-g03-s1)、[PR #22，已合并](https://github.com/kun520c/aircraft-war-android/pull/22)。G03-S2 已补充 7 项到期准入测试并完成顺序集成；最终服务端 376 / Core 425 项通过。编号继续避开既有 H-012～H-014。
 - **工程内容**：统一授权门禁、Access 哈希精确轮换识别、单 JVM 有界玩家锁与实际事务提交边界、数据库失败拒绝、WAITING 生命周期保持。
 - **G03-S2 证据边界**：不包含后台扫描、心跳、多实例、高频输入或 Android 验证，也没有性能收益数据。G03-S2 审查及 Stacked PR 集成已完成，保证范围未因此扩大。
-- **真实性与学习**：用户提出横切关注点和安全要求，Codex 实施并测试；个人独立讲解/修改尚为 `NEEDS_LEARNING`，不得直接改写为“本人独立实现”。
+- **真实性与学习（2026-11-15）**：用户提出横切关注点和安全要求，G03 分项原理已通过多轮问答，综合口述曾获反馈并修正；B06-B 分项问答已完成。生产代码与测试主要由 Codex 完成，本人独立实现、调试、修改仍未验收，不得改写为“本人独立实现”。
 
 <a id="chapter-3"></a>
 ## 第三章：开发难题与问题解决日志
@@ -1390,7 +1390,7 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 
 ### P-024｜输入入队后可能丧失对局或连接资格
 
-- **B06-B（2026-11-14）** B06-B 修正了只复核队列无法停止已采纳方向的问题。步提交先丢弃失效方向和排队输入，再推进；失效在步提交之后发生时，从下一步开始生效。B06-C 还需校验在途结果的发布。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+- **B06-B（2026-11-14，Draft）** B06-B 修正了只复核队列无法停止已采纳方向的问题。FIFO `inputs` 与每玩家持续 `controls` 分开：每步末条有效 MOVE 生效，250 ms 从入队起计，队列通用 TTL 为 1000 ms；DASH 只保留消费次序。步提交先丢弃失效方向和排队输入，再推进；失效在步提交之后发生时，从下一步开始生效。G03 协调的认证事务在 commit 前撤销 Binding，直接 SQL/其他 JVM 不保证即时失效；B06-C 还需校验在途结果的发布。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 - **阶段与分类**：2026-11-12，B05，设计风险。
 - **触发与影响**：旧会话提交合法操作后，在消费前被替换或移除，或房间结束。若只检查入队时的归属，旧移动或冲刺仍可能被纳入新连接所见的状态。
@@ -1404,8 +1404,8 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 
 - **阶段与分类**：2026-11-14，B05.1，尚未开放战斗接口的需求/协议设计问题，不是线上事故。用户通过源码学习发现，并确认 Android 使用类似《王者荣耀》的任意角度虚拟摇杆。
 - **原因与影响**：B05 用逻辑场地坐标校验 MOVE，沿用了旧单机鼠标定位思路。它未表达方向保持、转向和回中，直接套用 `moveHero(x, y)` 会把客户端目标当成位置写入，无法建立服务端按速度/固定步推进的移动契约。
-- **需求澄清性质**：这是源码学习促成的输入模型重构，不是线上事故；`PlayerInput` 只校验原始分量，死区、归一化、持续方向及实际位移均未实现。
-- **修复范围**：改为有限且各在 `[-1, 1]` 的 `axisX/axisY`，保留任意小数方向、零向量和超单位圆原始向量；MOVE 与 DASH 参数互斥。协议与源码指南同步，M00B 旧坐标输入注明已被取代。未修改单机 Core、DASH、Handler、队列算法、网络接线或 Android UI。
+- **B05.1 当时的需求澄清性质**：这是源码学习促成的输入模型重构，不是线上事故；当时 `PlayerInput` 只校验原始分量，死区、归一化、持续方向及实际位移尚未实现。B06-B Draft 后续已实现这些内部能力。
+- **B05.1 当时修复范围**：改为有限且各在 `[-1, 1]` 的 `axisX/axisY`，保留任意小数方向、零向量和超单位圆原始向量；MOVE 与 DASH 参数互斥。协议与源码指南同步，M00B 旧坐标输入注明已被取代。未修改单机 Core、DASH、Handler、队列算法、网络接线或 Android UI。
 - **验证与状态**：[2e46e85][c-2e46e85]、[PR #19][pr-b05-1]；服务端完整 348 项、Core 403 项通过，详情见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-1-joystick-input)。这是模型、验证与设计约定完成，不是权威移动完成。
 - **B05.1 当时的后续边界**：B06 才实现固定基础速度、径向死区与归一化、方向保持和安全停止，并验证同一步转向对轨迹/碰撞和 DASH 的影响。基础速度值、控制超时及刷新策略仍待确认；单位圆、死区和模拟量扩展的取舍见 D-011、V-017。
 
@@ -1532,7 +1532,7 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 
 ### D-013｜单实例玩家分段锁覆盖认证提交与房间授权准入
 
-- **B06-B（2026-11-14）** B06-B 用短 Registry 临界区取得提交前失效顺序，沿用同玩家事务边界。可能提交失败时保守失效并要求重新握手，受保护 WAITING 命令仍按持久化状态复核。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+- **B06-B（2026-11-14，Draft）** B06-B 用短 Registry 临界区取得提交前失效顺序，沿用同玩家事务边界。可能提交失败时保守失效并要求重新握手，受保护 WAITING 命令仍按持久化状态复核；40 ms 内部循环只查内存 Binding/截止时间，不是对外部数据库变更或多实例的即时保证。 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 - **状态**：2026-11-14 已在生产修复提交 `73bcf0443acfa6cc5da44cc876e1aa22d7fdb946` 实现并验证，G03-S2 审查、到期准入补强及 #22 → #15 → main 集成已完成；编号避开已有 D-011/D-012。
 - **决策**：256 段公平 ReentrantLock，认证变更在锁内用 TransactionTemplate 提交/回滚；低频命令在同锁内按 Access 哈希查库，再在 registry→room Monitor 中准入/修改；拒绝 ambient transaction 和嵌套玩家边界。
@@ -1575,7 +1575,7 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 2. **详细项目介绍表述**：握手从Access Token建立身份，消息中的playerId不作为身份输入。新连接替换映射后再关闭旧连接，旧回调只能清自己的session；应用JSON PING/PONG、ERROR与ROOM_STATE有独立下行序号，不能直接复用请求seq。
 3. **面试官可能追问**：ConcurrentHashMap的线程安全能保证哪些操作？remove(key,value)为何比get后remove安全？从Map删除是否等于断开网络？Token过期/退出对已连WS有什么影响？
 4. **我需要真正掌握的源码和原理**：[ConnectionRegistry][registry]、[Handler][handler]、[Security配置][security]及[真实WS测试][ws-test]；P-013。
-5. **还缺少哪些证据才能正式写入简历**：本人独立解释并复现旧回调；当前“两个客户端”是JDK测试客户端，不是Android双真机。心跳超时、在线撤销、WSS和容量验收还没有完成。
+5. **还缺少哪些证据才能正式写入简历**：本人独立解释并复现旧回调；当前“两个客户端”是 JDK 测试客户端，不是 Android 双真机。G03 已覆盖限定范围的 WAITING 在线授权复核；空闲撤销通知、心跳超时、WSS 和容量验收仍未完成。
 
 ### R-005｜双人大厅并发不变量与成员恢复（H-008，辅以H-009/H-010）
 
@@ -1584,6 +1584,12 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 3. **面试官可能追问**：两个 Map 为什么要一把业务锁？恢复窗口何时开始？锁外发送如何保序？通知已经出队但 CAS 失败时，谁继续处理消息？队满能否中断正在阻塞的发送？
 4. **我需要真正掌握的源码和原理**：[RoomManager][rooms]、[GameRoom][room-model]、[Handler.broadcast/flush][handler]、[RoomManagerTest][room-test]与[RoomBroadcastTest][broadcast-test]；P-014～P-016。
 5. **还缺少哪些证据才能正式写入简历**：本人独立复现索引竞争，补同玩家cross-room join专项、Android断网/恢复和真实慢接收测试；若写“完整重连/高并发/共享Boss”，必须先完成对应功能和实测，当前草稿不支持这些表述。
+
+### R-006｜受控授权与双玩家权威移动（H-012～H-015）
+
+1. **候选表述**：在 Codex 辅助下参与单 JVM WebSocket 授权修复的方案讨论与学习，并完成双玩家内部权威移动源码的分项问答；实现与自动化测试主要由 Codex 完成。B06-B 仍为 Draft。
+2. **可追溯内容**：G03 用分段锁和 `TransactionTemplate` 约束认证提交与 WAITING 准入；B06-B 在同一 CAS 执行权内使用 FIFO 与持续控制、40 ms 固定步和不可变快照。分别见 [P-019](#p019-g03-s1)、[B06-B 指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+3. **待验收**：G03 综合口述经反馈修正；B06-B 最终完整项目口述未进行。独立实现、调试和修改均未验证；不得宣称独立完成或已交付生产联机。
 
 **面试优先五题**：P-008（真实chunked阻塞）、P-010（撤销为什么要先提交后报错）、P-011（并发refresh与当前读）、P-013（旧回调与条件删除）、P-014（双索引与抢位）。之后准备P-016（业务锁与发送顺序）及P-001/P-002（Core公开API缺陷）。讲解时先说背景与触发条件，再给不变量、方案、验证，最后主动说明边界。
 
@@ -1632,9 +1638,9 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 ### 6.3 证据与学习待补
 
 - [ ] **V-013 历史服务端红灯制品**：P-007（SQL正则）、P-008（chunk阻塞）、P-009（访客Instant）和P-018（构建/故障测试）有明确历史报告及最终代码，但修复前独立日志/版本未全部找到。若补到，更新原ID；找不到则保持“报告记载”，不编造独立fix SHA。
-- [ ] **V-014 原始证据可长期访问**：Core归档在仓库外，build目录会覆盖；未来按授权保存去敏、可关联提交的测试制品并记录hash/执行命令。此轮不复制大量XML/日志、不上传凭据。
+- [ ] **V-014 原始证据可长期访问**：D01 已将 G03、B06-B 的历史测试日志/XML 和本轮回归证据复制到本机课程目录并生成 SHA-256 清单，详见 [D01 收据](DOCUMENTATION_ALIGNMENT_20261115.md#测试与证据)。原 Core 归档仍在仓库外；这些本地文件不等于可供协作者访问的长期 CI 制品。未来按授权保存去敏、可关联提交的证据，不上传凭据。
 - [ ] **V-015 规则与旧文档状态**：普通英雄固定20与Lab1部分表述仍需课程人工确认；M10火力先到期、M11正式射击公式已批准，不能沿用Astra早期未批准结论。Astra的完整模板/HUD缺口已由M09的55c43f3/4e20381处理，不再列为未完成。README/ARCHITECTURE/WORK_SPLIT 的过时阶段文字已在本日路线图建设时同步；课程规则确认仍待完成。
-- [ ] **V-016 本人掌握程度**：B05 主要生产方法第一轮讲解完成，部分关键场景已口头复核；独立编码、调试与修改待验收。对 H-004/H-005/H-007/H-008/H-011/H-012/H-013/H-014 完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录。未核实前保留 NEEDS_LEARNING。READY 也不是独立贡献证明。
+- [ ] **V-016 本人掌握程度（2026-11-15）**：B05 主要生产方法第一轮讲解和部分场景口头复核完成。G03 已通过分项问答，综合口述曾获反馈并修正；B06-B 已通过向量、固定步、FIFO/持续方向、CAS/finally、快照、double/Clamp、超时和 Binding 等分项问答，但最终完整项目口述未进行。独立编码、调试与修改待验收，生产代码与测试主要由 Codex 完成。对 H-004/H-005/H-007/H-008/H-011/H-012/H-013/H-014 完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录。未核实前保留 NEEDS_LEARNING。READY 也不是独立贡献证明。
 
 <a id="chapter-7"></a>
 ## 第七章：长期更新日志

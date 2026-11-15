@@ -19,4 +19,4 @@
 5. Android 可用模拟记录先做 Room，本地单机结算就绪后接入；后端并行起草成绩模型和 REST 样例。
 6. 后端可并行验证房间和通信，Android 用协议样例开发联机画面。以同一核心先打通双玩家移动与结束，再加入共享敌机、子弹和 Boss。通过双人输入回放验证归属、Boss 血量和一次性结算，之后验证重连快照。
 
-初始化基线仅迁入 `Difficulty`，保留原有难度 ID 与 Boss 资格。各批次进入集成的条件见[阶段与实验验收](WORK_SPLIT.md#阶段与实验验收)。旧版单元测试的运行方法见[开发指南](DEVELOPMENT_GUIDE.md#桌面回归测试)。
+M00A 初始化时基线仅迁入 `Difficulty`（历史记录；单机 Core 已合并，当前状态见[进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)），保留原有难度 ID 与 Boss 资格。各批次进入集成的条件见[阶段与实验验收](WORK_SPLIT.md#阶段与实验验收)。旧版单元测试的运行方法见[开发指南](DEVELOPMENT_GUIDE.md#桌面回归测试)。

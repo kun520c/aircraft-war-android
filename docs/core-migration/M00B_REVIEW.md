@@ -1,5 +1,7 @@
 # M00B｜评审决策
 
+> **历史记录说明（2026-11-15）**：本文的“当前”“Draft”“尚未合并”及实现范围保留撰写时点。PR #7/#8 后续已合入 main；多人增量与最新 Git、验证边界见 [D01 文档对齐收据](../server/DOCUMENTATION_ALIGNMENT_20261115.md)。本文不代表 Android 设备或多人功能已验收。
+
 配套设计见 [M00B_CONTRACT.md](M00B_CONTRACT.md)。基线 `95ab5846d45ebc17f1d29594de0ad3caad023f45`。已经确认的项目按确认结果执行。仍标为待确认或未批准的玩法，不能由 M01 自行实现或改写。
 
 PR #1（`eafd9a0c1664648a80ca3664c4f5cad1900c0a4f`）仍未合并。它的最后一击得分、协作 Boss 结束和 `ranked` 不是已批准规则。

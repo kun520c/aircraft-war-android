@@ -1,5 +1,7 @@
 # M00B｜最小公共契约
 
+> **历史记录说明（2026-11-15）**：本文的“当前”“Draft”“尚未合并”及实现范围保留撰写时点。PR #7/#8 后续已合入 main；多人增量与最新 Git、验证边界见 [D01 文档对齐收据](../server/DOCUMENTATION_ALIGNMENT_20261115.md)。本文不代表 Android 设备或多人功能已验收。
+
 状态：几何、单例范围、课程模式的可追踪实现、8 秒火力和困难模式英雄射击周期的方向已经确认。其余输入、补步、双人结算和未定数值公式仍待确认。本文只约定 C01、C03、C04 的最小设计，供 M01 使用。它不修改 `docs/PROTOCOL.md`，本轮也不创建实现类。
 
 基线是 `origin/main` 的 `95ab5846d45ebc17f1d29594de0ad3caad023f45`（PR #2，M00A）。撰写时 PR #1 仍未合并，head 为 `docs/taskbook-sync-20261109` 的 `eafd9a0c1664648a80ca3664c4f5cad1900c0a4f`。PR #1 里的 `matchId`、玩家 `entityId`、最后一击得分、协作 Boss 结束和 `ranked` 只作差异参考。

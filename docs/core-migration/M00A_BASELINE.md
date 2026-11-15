@@ -1,5 +1,7 @@
 # M00A｜旧版行为基线与特征测试
 
+> **历史记录说明（2026-11-15）**：本文的“当前”“Draft”“尚未合并”及实现范围保留撰写时点。PR #7/#8 后续已合入 main；多人增量与最新 Git、验证边界见 [D01 文档对齐收据](../server/DOCUMENTATION_ALIGNMENT_20261115.md)。本文不代表 Android 设备或多人功能已验收。
+
 ## 基线与证据来源
 
 - 2026-11-10（北京时间）通过 GitHub SSH 443 执行 `git fetch origin`。实际 `origin/main` 为 `ce2d0647c99d08f3d8376acc5b7ca46e249e4498`，与任务审查快照相同。从该提交建立 `feature/core-00-baseline`。本批次对应 C01 的桌面取证，以及 C02、C03、C04 的前置证据。

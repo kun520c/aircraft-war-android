@@ -1,5 +1,7 @@
 # M09｜完整主流程模板与英雄 HUD 状态视图
 
+> **历史记录说明（2026-11-15）**：本文的“当前”“Draft”“尚未合并”及实现范围保留撰写时点。PR #7/#8 后续已合入 main；多人增量与最新 Git、验证边界见 [D01 文档对齐收据](../server/DOCUMENTATION_ALIGNMENT_20261115.md)。本文不代表 Android 设备或多人功能已验收。
+
 日期：2026-11-11（Asia/Shanghai）。范围：`game-core/`、`docs/core-migration/`。A09、A10 已完成实现和本地回归；PR #8 保持 Draft，等待人工验收。本报告不代表未批准玩法、Android 设备运行或多人规则已经验收。
 
 历史问题以 [Astra 独立审计 A09–A11](ASTRA_CORE_AUDIT_20261111.md) 为准，原报告没有重写。修改前结构分析先保存于仓库外 `m09-20261111/structure-plan.md`；下文记录最终实现。

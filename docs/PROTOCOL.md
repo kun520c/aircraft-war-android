@@ -4,7 +4,7 @@
 
 安全状态（2026-11-14 G03-S2）：#22 安全修复已随 #15～#20 顺序合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。受保护 WAITING 命令在单 JVM 玩家协调锁下复核数据库授权，认证变更持锁至实际事务提交；数据库查询失败拒绝。具体授权准入、失效、关闭与恢复规则以下述已实现章节为准，见 [P-019 最终证据](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s2-integration)。不得把当前低频房间门禁扩展为未来高频游戏输入的已完成保证；40ms 循环不得查 MySQL。本协议仍是**后端暂定基线，Android 联调待验收**。
 
-B06-A 的 Java 双玩家世界和只读视图已进入 main。B06-B 在独立分支完成内部权威移动、安全停止与按步复制快照。当前网络收到 `START_GAME`、`MOVE_INPUT` 或 `ACTION_INPUT` 仍返回 `INVALID_INPUT`，没有战斗 `SNAPSHOT` 下行。v1 信封、字段与公开错误码沿用现状。[B06-B 实现与接线条件](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)
+B06-A 的 Java 双玩家世界和只读视图已进入 main。B06-B 在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 完成内部权威移动、安全停止与按步复制快照，尚未合并 main。当前网络收到 `START_GAME`、`MOVE_INPUT` 或 `ACTION_INPUT` 仍返回 `INVALID_INPUT`，没有战斗 `SNAPSHOT` 下行。v1 信封、字段与公开错误码沿用现状。[B06-B 实现与接线条件](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)
 
 ## 正式账号 HTTP（A2/A3 已合并，待跨端审核）
 

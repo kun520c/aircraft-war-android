@@ -2,7 +2,7 @@
 
 记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
-最新状态见 [G03-S2 最终集成](#g03-s2-integration)：#22 已合入 #15，#15～#20 已按序 Merge Commit 合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。以下 G01/G02/G03 各段保留当时结论，不代表当前仍阻塞。
+截至 2026-11-15，远端 main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`；#22 已合入 #15，#15～#21 均已合入 main，业务集成提交为 `902403ffec472833810899072dc30dae9f237f29`。[PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，base main、head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，main 是该 head 的祖先。详见 [D01 当前收据](DOCUMENTATION_ALIGNMENT_20261115.md)和 [G03-S2 最终集成](#g03-s2-integration)。以下 G01/G02/G03 各段保留当时结论，不代表当前仍阻塞。
 
 - 整理前及本次结束时远端 main：`7124539f094001ff28c4b949549fd6372c4c300c`；本地 main 为 `ce2d0647c99d08f3d8376acc5b7ca46e249e4498`，未更新。
 - 正式依赖顺序：#12 → #13 → #14 → #15 → #16 → #17 → #18 → #19 → #20。每个 head 包含前一 head；当前 #12 base 为 main，后续 PR 的 base 是前一 PR 的 head 分支。

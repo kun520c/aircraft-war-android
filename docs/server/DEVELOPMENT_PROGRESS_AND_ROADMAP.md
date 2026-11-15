@@ -1,13 +1,13 @@
 # 飞机大战 Java 后端｜开发进度、阶段安排与待办跟踪
 
-最后更新：2026-11-14（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[协议草案](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
+最后更新：2026-11-15（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[协议草案](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
 
-**当前状态：B06-B 内部权威移动已实现并完成回归，供 Draft PR 审查。** G03-S1/S2 及 #12～#20 对应阶段已在 main。B06-B 基于 `10fafc1a225640cb13aeb2120b543ec740f7479f`，Core 439 项、服务端 392 项通过。生产开局、共享调度和战斗网络接线待 B06-C/D。历史测试数字保留原统计时点。[B06-B 交付记录](#b06-b-movement) · [G03-S2 集成收据](GIT_INTEGRATION_TRACKER.md#g03-s2-integration)
+**当前状态：B06-B 内部权威移动已实现并完成回归，供 Draft PR 审查。** G03-S1/S2 及 #12～#21 对应范围已在 main（`10fafc1a225640cb13aeb2120b543ec740f7479f`）。B06-B 基于 `10fafc1a225640cb13aeb2120b543ec740f7479f`，Core 439 项、服务端 392 项通过。生产开局、共享调度和战斗网络接线待 B06-C/D。历史测试数字保留原统计时点。[D01 当前状态与文档矩阵](DOCUMENTATION_ALIGNMENT_20261115.md) · [B06-B 交付记录](#b06-b-movement) · [G03-S2 集成收据](GIT_INTEGRATION_TRACKER.md#g03-s2-integration)
 
 ## 1. 状态和证据口径
 
 - `DONE_DRAFT`：所列代码范围已实现，自动化测试通过，PR 仍为 Draft。仅指该条目列出的范围。
-- `DONE_MERGED`：所列范围已进入正式主分支。
+- `DONE_MERGED`：所列范围已进入指定正式分支并完成相应验证；没有证据的验收维度仍单独标 `NEEDS_VALIDATION`。
 - `IN_PROGRESS`：已开始实施，验收结果待补。`PLANNED`：排入计划，尚未实施。
 - `BLOCKED`：有具体依赖或外部条件未满足，记录解除条件。`DEFERRED`：明确暂缓，记录重新评估条件。
 - `OPTIONAL`：选做，核心验收后再决定。`NEEDS_VALIDATION`：已有实现或测试，但仍缺该维度的关键验收。
@@ -180,10 +180,11 @@ cd game-server
 
 - **实现** `DONE_DRAFT`。在两架私有飞机上按 40 ms、240 单位/秒推进，径向死区 0.1，死区外归一化。按完整矩形钳制并保留小数中心。同一步末条有效 MOVE 决定一次普通位移，DASH 保留 FIFO 审计次序。
 - **安全停止** MOVE 从入队起算 250 ms，通用队列 TTL 仍为 1000 ms。步提交时复核排队及持续方向的连接授权代际、到期和成员资格。应用内认证变更在实际 commit 前令战斗授权失效。快照与步号在同一房间 CAS 权限内产生。
-- **Git** 基于 `10fafc1` 的 `feature/b06-b-authoritative-movement`。生产与测试 [25e7a6e](https://github.com/kun520c/aircraft-war-android/commit/25e7a6e9888020610b0d166fa07c35c33a17bb4c)。源码 Before/After、锁边界和接线条件见 [B06-B 指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+- **Git** 基于 `10fafc1` 的 `feature/b06-b-authoritative-movement`，截至 2026-11-15 [PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，base main；尚未合并。生产与测试 [25e7a6e](https://github.com/kun520c/aircraft-war-android/commit/25e7a6e9888020610b0d166fa07c35c33a17bb4c)。源码 Before/After、锁边界和接线条件见 [B06-B 指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 - **实际测试** 分别在 `game-core/` 和 `game-server/` 执行 `./gradlew clean test build --offline --no-daemon --console=plain`，均为 BUILD SUCCESSFUL。macOS ARM64、Temurin 21.0.13、Gradle 8.14.3，服务端使用 Docker Engine 29.9.2 / Testcontainers MySQL 8.4.7。Core 40 套件 439 项，服务端 31 套件 392 项，失败、错误和跳过各为 0。与 G03-S2 最终 XML 按 suite/classname、case 名核对（规范化 Core 对象标识），原 425/376 项均保留。Core JAR 全部 56 个生产 class 的 major version 为 55。
 - **中间回归** 首次服务端构建缺 `Instant` import，修正后全量测试发现 RUNNING 断线直接清除成员连接破坏原阶段语义。现只撤销该成员控制资格，原断线/超期回归断言保留。最终全量重跑通过。
 - **专项** 新增 Core 移动 14 项、服务端循环 11 项、真实 MySQL 认证变更与内部移动组合 5 项。最后一组以可信内部调用构造对局和 MOVE。Android 真机、多人碰撞/冲刺、生产调度、外部撤销探测和负载验收待后续。
+- **学习（2026-11-15）** G03 和 B06-B 的分项原理已通过多轮问答；G03 综合口述得到反馈并作过修正，B06-B 最终完整项目口述尚未进行。独立实现、调试、修改尚未验收；生产代码与测试主要由 Codex 完成。见 [V-016](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-6)。
 - **交接** B06-C 需要在锁外准备候选、最终复核双方资格并原子发布 RUNNING 和 loop；调度只调用 `tickOnce()`，对结果发布及停止做当前对局校验。B06-D 处理对外战斗消息与最小结束清理。验收延续 V-002/V-017。
 
 ## 3. 后续任务和验收
@@ -219,7 +220,7 @@ B05 内部基础提前完成，B06 的 11 月 19–24 日窗口与 12 月 10 日
 
 ## 5. 技术债与风险
 
-- **连接生命周期。** PING/PONG 可用，静默断网未做超时检测，已有 WebSocket 在 Access 失效或退出后没有主动撤销。G03 将在线授权与房间提交一致性列为 #15～#20 合并前置，不再推迟到 B09；心跳与运行中恢复仍分别待后续实现。WAITING 断线窗口从服务端发现断线时起算。见工程档案 P-019、V-001、V-002、V-004。
+- **连接生命周期。** G03-S1/S2 已使单 JVM 内的 WAITING 受保护命令在提交前复核授权并与协调入口的认证事务排序；失效后旧连接仍可能保持物理打开，PING 可响应，未提供空闲撤销推送。静默断网超时检测与 RUNNING 恢复仍待实现；WAITING 断线窗口从服务端发现断线时起算。直接 SQL、多实例与查询后外部故障不享有同等排序保证。见 P-019、V-001、V-002、V-004。
 - **发送与容量。** 已将网络发送放到业务锁外，每连接待发队列容量为 256。发送仍可阻塞当前调用线程，真实慢接收者延迟、全局通知积压和总容量未压测。B11 记录实测后再评估发送执行器或写超时。见 H-010、P-016、V-009、V-010。
 - **战斗输入与调度。** 容量 128、每步最多 32 项、每连接每固定秒 100 次及 1 秒 TTL 是 B05 内部参数。固定窗口允许窗口交界的突发，单个玩家可占据较多 FIFO 槽位，回中输入也可能被队满拒绝。B06-B 分开了队列 TTL 和控制时限，已验证两个玩家独立移动与同一步转向/DASH FIFO。设备手感、刷新节奏和完整冲刺仍待评审。晚到只推进一步，持续过载时逻辑时间会落后于墙钟。B06-C/D 需验证生产调度、首个快照、停止与结束发布，B11 再测持续高负载和总容量。房间运行状态只存在于当前进程。见 H-012、H-013、P-024、P-025、D-011、V-017。
 - **跨端和共享契约。** C03/C04 的多人归属、固定步与快照以及 C05 三批契约需要双方确认。当前 Android 真机、设备互通、WSS 和协议审核缺验收记录。先复用样例对照请求/响应，再记录两台设备、版本和网络。见 V-007、V-008。
