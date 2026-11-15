@@ -4,7 +4,7 @@
 
 新对话接手入口：[D02 工程交接包](../handoff/2026-11-15-d02-chatgpt/HANDOFF_INDEX.md)。交接包是 2026-11-15 的基线快照；后续阶段仍以本页、协议、工程档案和实时 Git 状态持续维护。
 
-**当前状态。** B06-D 已接真实双客户端网络开局、权威 MOVE/ACTION 入队、两玩家快照和最小非排名结束，完整工程验收已通过，Draft PR 收口中，状态 `IN_PROGRESS`。main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，B06-B/C/D 沿 Draft 依赖交付。共享 Boss、完整 DASH、权威结算、RUNNING 恢复、排行榜和 Android 双机验收仍待后续。[B06-D 证据](#b06-d-battle-network) · [Git 收据](GIT_INTEGRATION_TRACKER.md#b06-d-integration)
+**当前状态。** B06-D 已接真实双客户端网络开局、权威 MOVE/ACTION 入队、两玩家快照和最小非排名结束，完整工程验收已通过，状态 `DONE_DRAFT`，[Draft PR #27](https://github.com/kun520c/aircraft-war-android/pull/27) 直接依赖 #26。main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，B06-B/C/D 沿 Draft 依赖交付。共享 Boss、完整 DASH、权威结算、RUNNING 恢复、排行榜和 Android 双机验收仍待后续。[B06-D 证据](#b06-d-battle-network) · [Git 收据](GIT_INTEGRATION_TRACKER.md#b06-d-integration)
 
 ## 1. 状态和证据口径
 
@@ -201,7 +201,7 @@ cd game-server
 <a id="b06-d-battle-network"></a>
 ### B06-D · 战斗 WebSocket 与网络生命周期（2026-11-16）
 
-- **实现** `IN_PROGRESS`，代码与测试固定于 `a0c1a6fa370b8f28c173f3785cfa37e3bd7a2c4b`，分支 `feature/b06-d-battle-websocket`，直接依赖 #26 `0ff91a1`。START 在认领请求后退出业务锁及单人授权，再执行原双人最终授权；运行中 LEAVE 同样锁外调用并最终复核原 Binding/运行时。MOVE/ACTION 保留可信身份和原 seq，既有限流、TTL、250 ms 控制期限未改。
+- **实现** `DONE_DRAFT`，[PR #27](https://github.com/kun520c/aircraft-war-android/pull/27)。代码与测试固定于 `a0c1a6fa370b8f28c173f3785cfa37e3bd7a2c4b`，分支 `feature/b06-d-battle-websocket`，直接依赖 #26 `0ff91a1`。START 在认领请求后退出业务锁及单人授权，再执行原双人最终授权；运行中 LEAVE 同样锁外调用并最终复核原 Binding/运行时。MOVE/ACTION 保留可信身份和原 seq，既有限流、TTL、250 ms 控制期限未改。
 - **网络** 单一 Spring 消费者将内部不可变结果显式映射 DTO，经同一 outbox 异步发送。每连接 256 条、8 个发送线程、128 个待执行任务、128 条保留发送状态的连接，投递上下文最多 256 份。结束封闭已出队和待发快照，已准入的帧先于结束完成；原 Binding 阻止旧事件投递给新连接。
 - **真实主链** 两个不同 HTTP 账号、隔离 MySQL、独立 Java WebSocket，从网络 START 到双方移动、回中、方向超时、DASH 无世界效果、主动退出和下一局；不是调用内部 start 的主链演示。
 - **验证** 新增 30 项真实网络与 15 项受控 Mock 并发测试；定向 142 项全通过。Core 完整 40 套件/439 项、server 37 套件/484 项，失败/错误/跳过均为0；退化 3 项中 2 项按预期失败，恢复后同组3项通过。完整数据见 [B06-D 指南](B06_D_BATTLE_NETWORK_GUIDE.md#验证与原始证据)。

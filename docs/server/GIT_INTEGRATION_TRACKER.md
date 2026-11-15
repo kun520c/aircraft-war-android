@@ -90,7 +90,7 @@
 
 - **真实直接依赖。** 开工通过 GitHub 连接器核实 #26 仍 Open / Draft，head `feature/b06-c-match-lifecycle` / `0ff91a1f8f437f882946a11fb96dc8b76211b895`，base `docs/d02-chat-handoff-20261115` / `5d3c7444d8846b248d2b6c114680ca9e9f237178`。HTTPS fetch 的实际 main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，上游尚未进入主线；依赖仍为 main → #23 → #24 → #25 → #26 → B06-D。
 - **工作区保护。** 原 `aircraft-war-android` checkout 仍在 `feature/server-shared-world`，有用户未提交内容和课程文件。复用干净的 `aircraft-war-android-b06-c` checkout 新建独立 `feature/b06-d-battle-websocket`；没有 reset/clean、强推、合并或删除原分支，B06-C 分支引用保留。
-- **固定代码。** `a0c1a6fa370b8f28c173f3785cfa37e3bd7a2c4b` 包含生产和测试，后续文档提交与此代码分开。最终 Draft PR、base、远端与本地 HEAD 回读结果在收口时补录；未完成前状态为 IN_PROGRESS。
+- **固定代码与 Draft。** `a0c1a6fa370b8f28c173f3785cfa37e3bd7a2c4b` 包含生产和测试，后续提交只改文档。[PR #27](https://github.com/kun520c/aircraft-war-android/pull/27) 已创建并回读为 Open / Draft，base 为 `feature/b06-c-match-lifecycle` / `0ff91a1f8f437f882946a11fb96dc8b76211b895`，状态 `DONE_DRAFT`，未合并。创建时本地、远端和 PR HEAD 一致为 `7c699384a8208288329d859a3489683951586e7d`；回填 PR 链接后的最终 SHA 与再次核对结果保存于 `/Users/kun/Documents/University/实验课/软件构造实验/2026-11-16-B06-D-测试证据/final-git-receipt.json`，避免在提交正文内自引用尚未生成的提交哈希。
 - **验证。** Core/server 顺序完整构建、实际 XML 数量、失败与复测、退化补丁以及真实双客户端步骤见 [B06-D 指南](B06_D_BATTLE_NETWORK_GUIDE.md#验证与原始证据)。测试用隔离 Testcontainers MySQL，不操作个人数据库。
 - **边界。** 后端 Java 客户端自测不等于 Android 协议确认或双机验收；真实慢 socket/WSS/部署/持续 TPS 未验收。用户个人学习状态不自动变为通过。专用 Security Review 子代理在本环境不可用，本轮为 Codex 直接源码复核、测试与故障注入，未声称独立代理审计。
 - **额度。** 本轮授权仅在可确认剩余 ≤1% 时最多使用一张重置卡；实际消耗 0 张，没有在额度/卡状态不明时调用重置。

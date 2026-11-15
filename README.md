@@ -2,7 +2,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-截至 2026-11-16，main 已合入单机 Core、账号认证、WebSocket、WAITING 大厅、G03 安全修复及 B04～B06-A 的内部基础。B06-B 权威移动仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 中，尚未合并；B06-C 的内部双人原子开局、共享调度和结束回收见 [Draft PR #26](https://github.com/kun520c/aircraft-war-android/pull/26)。本 B06-D 分支已实现真实双客户端 WebSocket 开局、权威输入、两人快照和最小网络终止闭环，见 [B06-D 指南](docs/server/B06_D_BATTLE_NETWORK_GUIDE.md)。完整冲刺、共享 Boss、权威结算、战斗恢复、排行榜和 Android 真机联合验收仍待后续阶段。当前状态入口与证据见 [D01 文档对齐收据](docs/server/DOCUMENTATION_ALIGNMENT_20261115.md)及[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
+截至 2026-11-16，main 已合入单机 Core、账号认证、WebSocket、WAITING 大厅、G03 安全修复及 B04～B06-A 的内部基础。B06-B 权威移动仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 中，尚未合并；B06-C 的内部双人原子开局、共享调度和结束回收见 [Draft PR #26](https://github.com/kun520c/aircraft-war-android/pull/26)。B06-D 已以 [Draft PR #27](https://github.com/kun520c/aircraft-war-android/pull/27) 交付真实双客户端 WebSocket 开局、权威输入、两人快照和最小网络终止闭环，见 [B06-D 指南](docs/server/B06_D_BATTLE_NETWORK_GUIDE.md)。完整冲刺、共享 Boss、权威结算、战斗恢复、排行榜和 Android 真机联合验收仍待后续阶段。当前状态入口与证据见 [D01 文档对齐收据](docs/server/DOCUMENTATION_ALIGNMENT_20261115.md)及[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
 
 ## 工程目录
 

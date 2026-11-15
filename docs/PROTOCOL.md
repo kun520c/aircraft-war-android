@@ -212,6 +212,7 @@ MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 
 - ERROR：code/message/requestSeq；信封 roomId=null，tick=null。既有错误码保持，新增使用 RATE_LIMITED、INPUT_QUEUE_FULL、SERVER_BUSY、INTERNAL_ERROR。错误仍受同一 outbox 和发送失败边界约束。
 - PLAYER_JOINED/PLAYER_LEFT、GAME_EVENT、可排名 GAME_ENDED 仍是后续提案；B07 扩展共享实体、分数与权威结算前重新评审字段，兼容新增字段须双方确认，不兼容更改升级协议版本，不能偷偷把当前空集合替换成假游戏数据。
 
+<a id="战场与结算提案"></a>
 ## B07/B10 战场与结算提案（未实现）
 
 - 逻辑坐标原点在左上，x 向右、y 向下；以桌面 `512 × 768` 和 `40 ms` 固定步作为评审起点。房间每步按确定顺序消费输入、推进共享规则并生成不可变状态。双方按 `matchId + tick` 对照战场。快照频率可低于逻辑步频率，限流和广播节奏在 C04/C05 确认。
