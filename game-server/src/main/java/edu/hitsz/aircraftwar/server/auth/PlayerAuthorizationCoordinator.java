@@ -1,5 +1,6 @@
 package edu.hitsz.aircraftwar.server.auth;
 
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -25,19 +26,52 @@ public final class PlayerAuthorizationCoordinator {
     }
 
     public <T> T forPlayer(UUID playerId, Supplier<T> work) {
+        return withStripes(stripe(playerId), null, work);
+    }
+
+    // Used for final match authorization. Order the physical locks, not the player identities.
+    <T> T forMatchPlayers(UUID first, UUID second, Supplier<T> work) {
+        Objects.requireNonNull(first, "first player");
+        Objects.requireNonNull(second, "second player");
+        if (first.equals(second)) {
+            throw new IllegalArgumentException("Match requires two distinct players");
+        }
+        int a = stripe(first);
+        int b = stripe(second);
+        return withStripes(Math.min(a, b), a == b ? null : locks[Math.max(a, b)], work);
+    }
+
+    private static int stripe(UUID playerId) {
+        int hash = playerId.hashCode();
+        return (hash ^ (hash >>> 16)) & (STRIPES - 1);
+    }
+
+    void requireOutsideBoundary() {
         requireNoTransaction();
         if (Boolean.TRUE.equals(coordinating.get())) {
             throw new IllegalStateException("Nested player authorization boundaries are not supported");
         }
-        int hash = playerId.hashCode();
-        ReentrantLock lock = locks[(hash ^ (hash >>> 16)) & (STRIPES - 1)];
-        lock.lock();
-        coordinating.set(true);
+    }
+
+    private <T> T withStripes(int first, ReentrantLock second, Supplier<T> work) {
+        requireOutsideBoundary();
+        ReentrantLock firstLock = locks[first];
+        firstLock.lock();
         try {
-            return work.get();
+            if (second != null) {
+                second.lock();
+            }
+            try {
+                coordinating.set(true);
+                return work.get();
+            } finally {
+                coordinating.remove();
+                if (second != null) {
+                    second.unlock();
+                }
+            }
         } finally {
-            coordinating.remove();
-            lock.unlock();
+            firstLock.unlock();
         }
     }
 }

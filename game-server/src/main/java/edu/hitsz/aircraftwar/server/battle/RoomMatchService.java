@@ -1,0 +1,148 @@
+package edu.hitsz.aircraftwar.server.battle;
+
+import edu.hitsz.aircraftwar.core.world.SharedWorld;
+import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.battle.MatchEvent.EndReason;
+import jakarta.annotation.PreDestroy;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.LongSupplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.web.socket.WebSocketSession;
+
+/** Internal start and finish entry. Call outside the authorization and business monitors. */
+@Service
+final class RoomMatchService implements AutoCloseable {
+    private static final Logger log = LoggerFactory.getLogger(RoomMatchService.class);
+    private static final int INITIAL_HP = 900;
+    private final ConnectionRegistry connections;
+    private final RoomManager rooms;
+    private final AuthTransactions authorization;
+    private final MatchScheduler scheduler;
+    private final LongSupplier nanoTime;
+    private final BiFunction<String, List<UUID>, SharedWorld> worlds;
+
+    @Autowired
+    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization) {
+        this(connections, rooms, authorization, new MatchScheduler(), System::nanoTime,
+                (matchId, players) -> SharedWorld.create(matchId, players, INITIAL_HP));
+    }
+
+    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization,
+            MatchScheduler scheduler, LongSupplier nanoTime, BiFunction<String, List<UUID>, SharedWorld> worlds) {
+        this.connections = connections;
+        this.rooms = rooms;
+        this.authorization = authorization;
+        this.scheduler = scheduler;
+        this.nanoTime = nanoTime;
+        this.worlds = worlds;
+    }
+
+    RoomMatch start(String roomId, WebSocketSession requester) {
+        requireOutsideMonitors();
+        authorization.requireOutsideAuthorizationBoundary();
+        RoomManager.StartCandidate candidate;
+        synchronized (connections) {
+            candidate = rooms.captureStart(roomId, requester, connections);
+        }
+
+        String matchId = UUID.randomUUID().toString();
+        SharedWorld world = worlds.apply(matchId, candidate.playerIds());
+        RoomGameLoop loop = new RoomGameLoop(rooms, connections, roomId, matchId, nanoTime, world);
+        RoomMatch match = new RoomMatch(candidate.room(), loop, candidate.participants());
+
+        try {
+            match.task = Objects.requireNonNull(scheduler.register(() -> step(match)));
+            var players = candidate.participants();
+            authorization.withActiveMatchAccess(players.get(0).player(), players.get(1).player(), deadline -> {
+                synchronized (connections) {
+                    rooms.publishMatch(candidate, match, connections, nanoTime, deadline);
+                }
+            });
+            return match;
+        } finally {
+            // An ended match has already transferred its task to the terminator.
+            if (match.state == RoomMatch.State.PREPARED) {
+                loop.stop();
+                if (match.task != null) {
+                    match.task.cancel();
+                }
+            }
+        }
+    }
+
+    boolean finish(RoomMatch match) {
+        return end(match, EndReason.COMPLETED);
+    }
+
+    boolean cancel(RoomMatch match) {
+        return end(match, EndReason.CANCELLED);
+    }
+
+    private boolean end(RoomMatch match, EndReason reason) {
+        requireOutsideMonitors();
+        MatchScheduler.Task task = rooms.endMatch(match, reason);
+        if (task == null) {
+            return false;
+        }
+        task.cancel();
+        return true;
+    }
+
+    private void step(RoomMatch match) {
+        if (match.state != RoomMatch.State.ACTIVE) {
+            return;
+        }
+        RoomGameLoop.TickResult result;
+        try {
+            result = match.loop.tickOnce();
+        } catch (RuntimeException | Error failure) {
+            fail(match, EndReason.STEP_FAILED, failure);
+            return;
+        }
+
+        try {
+            switch (result.status()) {
+                case ADVANCED -> rooms.publishSnapshot(match, result);
+                case INELIGIBLE -> end(match, EndReason.PARTICIPANT_INELIGIBLE);
+                case STOPPED -> end(match, EndReason.SCHEDULER_FAILED);
+                case BUSY, NOT_DUE -> { }
+            }
+        } catch (RuntimeException | Error failure) {
+            fail(match, EndReason.RESULT_FAILED, failure);
+        }
+    }
+
+    private void fail(RoomMatch match, EndReason reason, Throwable failure) {
+        if (end(match, reason)) {
+            log.warn("Battle {} ended with {} ({})", match.loop.matchId, reason, failure.getClass().getSimpleName());
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+    }
+
+    @PreDestroy
+    @Override
+    public void close() {
+        requireOutsideMonitors();
+        try {
+            for (MatchScheduler.Task task : rooms.endMatchesForShutdown()) {
+                task.cancel();
+            }
+        } finally {
+            scheduler.close();
+        }
+    }
+
+    private void requireOutsideMonitors() {
+        if (Thread.holdsLock(connections) || Thread.holdsLock(rooms)) {
+            throw new IllegalStateException("Match service requires the caller to release business monitors");
+        }
+    }
+}

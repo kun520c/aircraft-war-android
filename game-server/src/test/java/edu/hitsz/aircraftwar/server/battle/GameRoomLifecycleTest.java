@@ -1,5 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
@@ -120,12 +121,14 @@ class GameRoomLifecycleTest {
     }
 
     @Test
-    void rejectsMissingOrBlankInitializedMatchId() {
+    void rejectsMissingRuntimeWrongRoomAndUnregisteredTask() {
         synchronized (owner) {
             GameRoom room = readyRoom();
-            rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, null));
-            rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, ""));
-            rejected("INVALID_INPUT", () -> room.startAfterInitialization(hostId, hostSession, " \t "));
+            rejected("INVALID_STATE", () -> room.start(null));
+            rejected("INVALID_STATE", () -> room.start(prepared(readyRoom(), MATCH_ID)));
+            var unregistered = prepared(room, MATCH_ID);
+            unregistered.task = null;
+            rejected("INVALID_STATE", () -> room.start(unregistered));
 
             assertWaitingWithoutMatch(room);
             assertThat(room.members.get(hostId).ready).isTrue();
@@ -137,7 +140,7 @@ class GameRoomLifecycleTest {
     void startsFinishesAndClosesOneMatch() {
         synchronized (owner) {
             GameRoom room = readyRoom();
-            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+            room.start(prepared(room, MATCH_ID));
 
             assertThat(room.phase()).isEqualTo(RUNNING);
             assertThat(room.matchId()).isEqualTo(MATCH_ID);
@@ -163,7 +166,7 @@ class GameRoomLifecycleTest {
             GameRoom room = readyRoom();
             room.close();
 
-            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, MATCH_ID));
+            rejected("INVALID_STATE", () -> room.start(prepared(room, MATCH_ID)));
             rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
             rejected("INVALID_STATE", room::close);
             assertThat(room.phase()).isEqualTo(CLOSED);
@@ -187,10 +190,10 @@ class GameRoomLifecycleTest {
     void rejectsRepeatStartAndEarlyCloseDuringMatch() {
         synchronized (owner) {
             GameRoom room = readyRoom();
-            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+            room.start(prepared(room, MATCH_ID));
 
-            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, MATCH_ID));
-            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, "second-match"));
+            rejected("INVALID_STATE", () -> room.start(prepared(room, MATCH_ID)));
+            rejected("INVALID_STATE", () -> room.start(prepared(room, "second-match")));
             rejected("INVALID_STATE", room::close);
             assertThat(room.phase()).isEqualTo(RUNNING);
             assertThat(room.matchId()).isEqualTo(MATCH_ID);
@@ -202,7 +205,7 @@ class GameRoomLifecycleTest {
     void rejectsMissingAndStaleFinishAndCanStillFinishTheCurrentMatch() {
         synchronized (owner) {
             GameRoom room = readyRoom();
-            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+            room.start(prepared(room, MATCH_ID));
 
             rejected("INVALID_STATE", () -> room.finish(null));
             rejected("INVALID_STATE", () -> room.finish("stale-match"));
@@ -218,10 +221,10 @@ class GameRoomLifecycleTest {
     void finishedRoomRejectsRestartAndRepeatFinish() {
         synchronized (owner) {
             GameRoom room = readyRoom();
-            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+            room.start(prepared(room, MATCH_ID));
             room.finish(MATCH_ID);
 
-            rejected("INVALID_STATE", () -> room.startAfterInitialization(hostId, hostSession, "second-match"));
+            rejected("INVALID_STATE", () -> room.start(prepared(room, "second-match")));
             rejected("INVALID_STATE", () -> room.finish(MATCH_ID));
             assertThat(room.phase()).isEqualTo(FINISHED);
             assertThat(room.matchId()).isEqualTo(MATCH_ID);
@@ -234,12 +237,12 @@ class GameRoomLifecycleTest {
         GameRoom room = readyRoom();
         assertThatThrownBy(() -> room.checkStartConditions(hostId, hostSession))
                 .isInstanceOf(IllegalStateException.class).hasMessage("RoomManager monitor required");
-        assertThatThrownBy(() -> room.startAfterInitialization(hostId, hostSession, MATCH_ID))
+        assertThatThrownBy(() -> room.start(prepared(room, MATCH_ID)))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> room.finish(MATCH_ID)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(room::close).isInstanceOf(IllegalStateException.class);
         synchronized (room) {
-            assertThatThrownBy(() -> room.startAfterInitialization(hostId, hostSession, MATCH_ID))
+            assertThatThrownBy(() -> room.start(prepared(room, MATCH_ID)))
                     .isInstanceOf(IllegalStateException.class);
         }
         RoomManager otherManager = new RoomManager(Clock.systemUTC());
@@ -248,7 +251,7 @@ class GameRoomLifecycleTest {
         }
         synchronized (owner) {
             assertWaitingWithoutMatch(room);
-            room.startAfterInitialization(hostId, hostSession, MATCH_ID);
+            room.start(prepared(room, MATCH_ID));
             assertThat(room.phase()).isEqualTo(RUNNING);
         }
     }
@@ -265,7 +268,6 @@ class GameRoomLifecycleTest {
 
     private void assertStartRejected(GameRoom room, String code, UUID requester, WebSocketSession session) {
         rejected(code, () -> room.checkStartConditions(requester, session));
-        rejected(code, () -> room.startAfterInitialization(requester, session, MATCH_ID));
         assertWaitingWithoutMatch(room);
     }
 
@@ -277,6 +279,14 @@ class GameRoomLifecycleTest {
     private void rejected(String code, Runnable action) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(RoomManager.RoomException.class,
                 failure -> assertThat(failure.code).isEqualTo(code));
+    }
+
+    private RoomMatch prepared(GameRoom room, String matchId) {
+        SharedWorld world = SharedWorld.create(matchId, List.of(hostId, guestId), 900);
+        var loop = new RoomGameLoop(owner, new ConnectionRegistry(), room.roomId, matchId, () -> 0L, world);
+        var match = new RoomMatch(room, loop, List.of());
+        match.task = () -> { };
+        return match;
     }
 
     private GameRoom readyRoom() {

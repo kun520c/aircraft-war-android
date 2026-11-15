@@ -133,11 +133,11 @@ class OnlineAuthorizationBoundaryTest extends OnlineAuthorizationSupport {
     static class QueryGate implements Interceptor {
         final ConnectionRegistry registry;
         final RoomManager rooms;
-        volatile OnlineAuthorizationConcurrencyTest.Gate gate;
+        volatile AuthCommitTestConfiguration.Gate gate;
         volatile boolean globalMonitorHeld;
         QueryGate(ConnectionRegistry registry, RoomManager rooms) { this.registry = registry; this.rooms = rooms; }
-        OnlineAuthorizationConcurrencyTest.Gate arm() {
-            gate = new OnlineAuthorizationConcurrencyTest.Gate();
+        AuthCommitTestConfiguration.Gate arm() {
+            gate = new AuthCommitTestConfiguration.Gate();
             globalMonitorHeld = false;
             return gate;
         }
