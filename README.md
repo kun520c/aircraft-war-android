@@ -2,7 +2,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-截至 2026-11-15，main 已合入单机 Core、账号认证、WebSocket、WAITING 大厅、G03 安全修复及 B04～B06-A 的内部基础。B06-B 权威移动仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 中，尚未合并；B06-C 的内部双人原子开局、共享调度和结束回收见 [Draft PR #26](https://github.com/kun520c/aircraft-war-android/pull/26)。战斗网络接线待 B06-D。可玩的联机战场、共享 Boss 和在线排行榜尚未交付。当前状态入口与证据见 [D01 文档对齐收据](docs/server/DOCUMENTATION_ALIGNMENT_20261115.md)及[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
+截至 2026-11-16，main 已合入单机 Core、账号认证、WebSocket、WAITING 大厅、G03 安全修复及 B04～B06-A 的内部基础。B06-B 权威移动仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 中，尚未合并；B06-C 的内部双人原子开局、共享调度和结束回收见 [Draft PR #26](https://github.com/kun520c/aircraft-war-android/pull/26)。本 B06-D 分支已实现真实双客户端 WebSocket 开局、权威输入、两人快照和最小网络终止闭环，见 [B06-D 指南](docs/server/B06_D_BATTLE_NETWORK_GUIDE.md)。完整冲刺、共享 Boss、权威结算、战斗恢复、排行榜和 Android 真机联合验收仍待后续阶段。当前状态入口与证据见 [D01 文档对齐收据](docs/server/DOCUMENTATION_ALIGNMENT_20261115.md)及[后端进度与路线图](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。课程要求见[项目需求](docs/REQUIREMENTS.md)，验收顺序见[阶段与实验验收](docs/WORK_SPLIT.md#阶段与实验验收)。
 
 ## 工程目录
 
@@ -15,7 +15,7 @@
 
 使用 JDK 21 运行 Gradle。Android 工程还需 Android SDK Platform 36 与 Build Tools 35.0.0。以下命令从仓库根目录执行，服务端启动后可在另一个终端检查健康状态。
 
-B02-A1 分支统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 MyBatis Starter 为 3.0.5。服务端测试需要 Docker，会自动创建独立 MySQL 测试容器；`bootRun` 需要显式配置专用数据库与迁移账号。配置、实际验证、Mapper 源码学习和安全同步命令见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)。B02-A2/A3 正式账号注册、登录、刷新、退出及当前玩家的 Spring Security HTTP 闭环已合入 main。见 [认证设计与实现状态](docs/server/ACCOUNT_AUTH_REDESIGN.md) 和 [A2/A3 源码学习导航](docs/server/B02_A2_A3_AUTH_GUIDE.md)。main 已包含 [WebSocket 基础](docs/server/B02_2_A_WEBSOCKET_GUIDE.md)及 [WAITING 大厅](docs/server/B03_A_ROOM_LOBBY_GUIDE.md)；START_GAME 尚未开放，双方准备后仍在 WAITING。
+B02-A1 分支统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 MyBatis Starter 为 3.0.5。服务端测试需要 Docker，会自动创建独立 MySQL 测试容器；`bootRun` 需要显式配置专用数据库与迁移账号。配置、实际验证、Mapper 源码学习和安全同步命令见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)。B02-A2/A3 正式账号注册、登录、刷新、退出及当前玩家的 Spring Security HTTP 闭环已合入 main。见 [认证设计与实现状态](docs/server/ACCOUNT_AUTH_REDESIGN.md) 和 [A2/A3 源码学习导航](docs/server/B02_A2_A3_AUTH_GUIDE.md)。main 已包含 [WebSocket 基础](docs/server/B02_2_A_WEBSOCKET_GUIDE.md)及 [WAITING 大厅](docs/server/B03_A_ROOM_LOBBY_GUIDE.md)；main 尚未包含 Draft 战斗链，需使用 B06-D 分支运行新战斗网络。READY 本身仍保持 WAITING，由房主明确发送 START_GAME 开局。
 
 ```sh
 (cd game-core && ./gradlew build)
@@ -35,6 +35,7 @@ Windows 使用各模块的 `gradlew.bat`。请从整个仓库的 Clone 打开模
 - [B06-A 双玩家共享世界生产源码指南](docs/server/B06_A_SHARED_WORLD_GUIDE.md)
 - [B06-B 权威移动与安全停止指南（Draft）](docs/server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)
 - [B06-C 双玩家授权、原子开局与内部调度指南](docs/server/B06_C_MATCH_LIFECYCLE_GUIDE.md)
+- [B06-D 战斗网络、异步发送与真实双客户端验证](docs/server/B06_D_BATTLE_NETWORK_GUIDE.md)
 - [D01 文档审计与当前基线](docs/server/DOCUMENTATION_ALIGNMENT_20261115.md)
 - [B04 房间状态机生产源码学习指南](docs/server/B04_ROOM_STATE_MACHINE_GUIDE.md)
 - [课程任务书需求与验收范围](docs/REQUIREMENTS.md)

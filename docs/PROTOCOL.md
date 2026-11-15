@@ -1,10 +1,10 @@
 # 联机与排行榜协议草案
 
-协议版本为 `1`，当前作为后端暂定开发基线；截至 2026-11-15，本仓库 Android 客户端仅有初始化骨架，队友仓库外进度及双方协议确认尚未核实，不能视为已联合验收或双方已批准。客户端开发时按会话与房间、战场与恢复、成绩三批联合验收对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；战场网络、战斗恢复和战绩仍未实现。
+协议版本为 `1`，当前作为后端暂定开发基线；截至 2026-11-16，本仓库 Android 客户端仅有初始化骨架，队友仓库外进度及双方协议确认尚未核实，不能视为已联合验收或双方已批准。客户端开发时按会话与房间、战场与恢复、成绩三批联合验收对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；B06-D 分支已接入最小战斗网络；完整战斗恢复和战绩仍未实现。
 
-安全状态（2026-11-14 G03-S2）：#22 安全修复已随 #15～#20 顺序合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。受保护 WAITING 命令在单 JVM 玩家协调锁下复核数据库授权，认证变更持锁至实际事务提交；数据库查询失败拒绝。具体授权准入、失效、关闭与恢复规则以下述已实现章节为准，见 [P-019 最终证据](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s2-integration)。不得把当前低频房间门禁扩展为未来高频游戏输入的已完成保证；40ms 循环不得查 MySQL。本协议仍是**后端暂定基线，Android 联调待验收**。
+安全状态（2026-11-14 G03-S2）：#22 安全修复已随 #15～#20 顺序合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。受保护 WAITING 命令在单 JVM 玩家协调锁下复核数据库授权，认证变更持锁至实际事务提交；数据库查询失败拒绝。具体授权准入、失效、关闭与恢复规则以下述已实现章节为准，见 [P-019 最终证据](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s2-integration)。低频房间门禁不自动证明高频游戏输入安全；B06-D 另用 Binding 内存复核及终止围栏，40ms 循环不查 MySQL。本协议仍是**后端暂定基线，Android 联调待验收**。
 
-B06-A 的 Java 双玩家世界和只读视图已进入 main。B06-B 在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 完成内部权威移动、安全停止与按步复制快照，尚未合并 main。B06-C 分支已验证内部双玩家开局、共享调度和结束清理。当前网络收到 `START_GAME`、`MOVE_INPUT` 或 `ACTION_INPUT` 仍返回 `INVALID_INPUT`，战斗下行待 B06-D，v1 信封、字段与公开错误码沿用现状。[B06-C 实现与接线条件](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)
+B06-A 已进入 main；B06-B、B06-C 及 B06-D 沿 Draft 依赖交付，尚未合并。B06-D 已开放真实 `START_GAME`、`MOVE_INPUT`、`ACTION_INPUT` 和 `GAME_STARTED/SNAPSHOT/GAME_ENDED`。本页冻结后端最小可运行网络契约，**不表示 Android 组员已确认**。当前世界只有两架飞机：**DASH 仅按 FIFO 消费，无冲刺位移或冷却；结束不排名、无成绩结算**。共享敌机、Boss、伤害归属及成绩留给 B07/B10，RUNNING 恢复留给 B09。[B06-D 实现与证据](server/B06_D_BATTLE_NETWORK_GUIDE.md)
 
 ## 正式账号 HTTP（A2/A3 已合并，待跨端审核）
 
@@ -45,10 +45,10 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 入口为 `GET /ws/v1/battle` 的原生 WebSocket Upgrade；只从一个 `Authorization: Bearer <accessToken>` 请求头认证。复用 HTTP 安全链与数据库 Access 校验，无/无效/过期/撤销凭据返回 HTTP 401、`UNAUTHENTICATED` 和 `WWW-Authenticate: Bearer`，不会升级连接。数据库不可用沿用 HTTP 503。
 - 不接受 Query、Cookie、Basic 或 Refresh Token 作为认证来源。客户端不得把 Token 放入 URL；Query 中的 playerId 也不影响身份。握手路径要求 authenticated，保留默认同源检查，未开放跨域浏览器客户端。
 - Spring 默认握手把 HTTP `Authentication` 作为 WebSocket principal；Handler 从其内部 `AuthenticatedPlayer` 取得真实 playerId。每个玩家只登记当前连接，新连接替换后关闭旧连接（1008）。旧关闭/错误回调只能条件删除自己的映射，不影响新连接。
-- G03-S1 在连接登记前再次复核认证，并在 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME 前校验数据库中的当前 Access 哈希、账号状态、会话、版本及有效期。同玩家认证变更与这些操作在单 JVM 内串行化，认证事务提交完成后才释放协调锁。
+- G03-S1 在连接登记前再次复核认证，并在 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME/START_GAME 前校验数据库中的当前 Access 哈希、账号状态、会话、版本及有效期。同玩家认证变更与这些操作在单 JVM 内串行化，认证事务提交完成后才释放协调锁。
 - Access 到期、Refresh 轮换、退出、新登录、重放撤销及账号禁用均使旧授权失效。旧连接下一条房间命令返回 `ERROR / UNAUTHENTICATED` 并关闭 1008；认证查询失败返回 `ERROR / AUTH_SERVICE_UNAVAILABLE` 并关闭 1011。ERROR 的 requestSeq 对应来包合法数值序号。认证拒绝优先于该房间命令的业务/序号错误；失效授权绝不以业务校验失败为理由继续存活。
 - 拒绝时立即阻止该连接后续命令、标记成员离线并清除 ready；网络发送/关闭在业务锁外。消息因网络故障或队列满可能无法送达，物理关闭没有时限保证，成员离线不等待关闭回调。保持原 WAITING 30 秒保留期、条件删除和 RESUME 规则。
-- 空闲连接和 PING 不执行数据库复核，不新增后台认证扫描或撤销推送；已提交的准备状态不会在 HTTP 退出时立即重置，要等房间命令检测失效、连接替换或断线。B06-C 内部开局另外共同复核两个参与者，网络 START_GAME 仍待接线。静默断网心跳检测仍未实现。直接 SQL 禁用只保证下一次查询看到提交后拒绝，不参与应用锁的线性化。
+- 空闲连接和 PING 不执行数据库复核，不新增后台认证扫描或撤销推送；已提交的准备状态不会在 HTTP 退出时立即重置，要等房间命令检测失效、连接替换或断线。B06-D 网络开局在认领请求后退出上述单人边界，再由 B06-C 双人边界共同复核双方并原子发布。静默断网心跳检测仍未实现。直接 SQL 禁用只保证下一次查询看到提交后拒绝，不参与应用锁的线性化。
 - B02.2-A 基线只实现 `PING`；B03-A 在此基础上增加下节房间消息。`PING` 的 payload 仍必须为 `{}`，roomId/playerId/tick 仍必须为 null（即使玩家已在房间内）；PONG 的这三个字段也为 null，只带 requestSeq/serverTimeMs。
 
 ### G03 在线授权与重连约束（WAITING 已实现）
@@ -67,7 +67,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 
 - 每条完整文本消息上限 **4096 UTF-8 字节**，包含空白与转义；分片合并后同样受限。同时设置容器会话的文本缓冲上限；超限关闭 1009，不保证 ERROR 回包。二进制应用消息不支持，关闭 1003。PING/PONG 是 JSON 消息类型，不是 WebSocket 控制帧。
 - JSON 必须恰有信封的七个字段；拒绝缺失/额外/重复字段、多个根值、类型强转及深度超过 4 的输入。畸形 JSON、未知/未实现消息、非法字段或序号返回 ERROR/INVALID_INPUT，连接可继续使用；不回显原始报文。
-- 上行 seq 必须为 1 至 9007199254740991 的整数。首个合法信封从 1 开始，之后严格增大，允许跳号；重复或倒退返回 STALE_SEQ。结构或首序号无效不占用序号；通过信封与序号校验后即占用序号，即使业务类型/内容未支持。下行 PONG/ERROR/ROOM_STATE 共用另一组从 1 开始的序号，新连接双方都重新计数。
+- 上行 seq 必须为 1 至 9007199254740991 的整数。首个合法信封从 1 开始，之后严格增大，允许跳号；重复或倒退返回 STALE_SEQ。结构或首序号无效不占用序号；通过信封与序号校验后即占用序号，即使业务类型/内容未支持。所有下行（包括 PONG/ERROR/ROOM_STATE/GAME_STARTED/SNAPSHOT/GAME_ENDED）共用另一组从 1 开始的序号，新连接双方都重新计数。
 - ERROR.payload.requestSeq 在可可靠提取合法整数时回传，否则为 null；畸形 JSON 不尝试猜测序号。整数 version 不等于 1 时返回 UNSUPPORTED_VERSION，再关闭 1008；非整数 version 作为 INVALID_INPUT。信封结构校验先于版本检查，版本检查先于连接序号顺序检查。
 - 发生传输或发送错误时先条件清理映射，再尝试关闭（1011）；不依赖错误连接一定触发关闭回调。下行序号达到安全整数上限后关闭 1008，避免溢出。
 
@@ -102,7 +102,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 房主主动离开或恢复超时：删除房间和全部玩家索引，原在线成员收到 `state=CLOSED`、`members=[]` 的最终 ROOM_STATE。CLOSED 只是销毁通知，服务器不保留关闭房间对象；双方 WebSocket 继续可用，可创建/加入其他房间。
 - `RESUME`：信封填原 roomId，payload 为 `{}`。必须是已保留的成员且未超时；恢复绑定当前连接并广播完整 ROOM_STATE。同一当前连接重复 RESUME 可幂等同步状态。
 - 所有房间操作成功都使用 ROOM_STATE 同步，信封 roomId 为对应房间码，playerId/tick 为 null，payload 使用下文列出的字段。无需 PLAYER_JOINED/PLAYER_LEFT。离线成员不接收广播；已断开或被替换的连接不继续发送队列中的消息。
-- 每条连接最多排队 256 条下行消息。慢连接队列满时停止接受其请求，丢弃积压消息，待当前网络发送返回后关闭 1013；过载时不保证 ERROR 回包。客户端可按正常断线恢复流程取得最新状态。这是队列容量保护，不是网络写超时或心跳检测。
+- 每条连接最多排队 256 条消息，全部消息由异步发送器处理。快照容量不足允许丢弃新快照；关键消息无法入队则立即撤销资格，清积压并关闭 1013，不保证 ERROR/结束必达。单进程最多保留 128 条连接发送状态（含等待在途发送退出的旧连接），8 个工作线程、最多 128 个待执行任务、每连接最多一个 drain；无重复 pendingSends 队列。Tomcat 阻塞写超时为 2000 ms。WAITING 可按原窗口恢复；RUNNING 本局安全终止，不能 RESUME 战斗。这些限制不是静默网络黑洞心跳检测。
 - 房间消息的 ERROR 信封 roomId 统一为 null，不回显未验证的房间；payload.requestSeq 仍关联原请求。广播 ROOM_STATE 不带 requestSeq，客户端依据本连接递增 seq 应用完整状态。
 
 ### 断线、替换与到期
@@ -123,7 +123,7 @@ ROOM_STATE 中 `heartbeatIntervalMs=10000` 只是建议客户端发送 JSON PING
 - `RESUME_EXPIRED`：指定房间没有该账号可恢复的成员身份，或窗口已到期；不泄露其他玩家的归属。
 - `INVALID_INPUT`：未知或尚未实现消息、无效房间码、错误的 payload 字段/类型。非法身份字段、版本及序号继续遵守前节校验顺序。
 
-未实现 START_GAME、MOVE_INPUT、ACTION_INPUT、SNAPSHOT、GAME_STARTED、PLAYER_JOINED/PLAYER_LEFT、战斗重连、排行榜、持久化房间和多实例共享。重启会丢失全部房间，客户端旧 RESUME 返回 RESUME_EXPIRED。在线授权边界以 G03-S1 条款为准；仅低频房间命令和连接登记复核 MySQL，未来高频输入和 40ms 循环不得调用此查库门禁，必须先完成独立授权代际/失效消费设计。
+B06-D 已接入下节战斗消息。PLAYER_JOINED/PLAYER_LEFT、GAME_EVENT、战斗重连、排行榜、持久化房间及多实例共享仍未实现。重启丢失房间，旧 RESUME 返回 RESUME_EXPIRED。仅低频命令、连接登记与最终双人开局复核 MySQL；高频输入和 40 ms 循环使用当前 Binding、原会话、成员、matchId 和期限进行内存资格复核。
 
 ### 可执行的双客户端顺序
 
@@ -155,24 +155,15 @@ B 主动离开使用 seq=3、type=LEAVE_ROOM、payload={}；A/B 都收到只剩 
 
 两端得到最新 ROOM_STATE。再由 A 使用尚未用过的 seq 发送 LEAVE_ROOM，可观察 CLOSED 通知。自动化的真实 HTTP/MySQL/WebSocket 样例位于 `BattleWebSocketIntegrationTest`。
 
-## B04 内部生命周期规则（客户端行为不变）
+## B06-D 网络开局和最小终止（后端实现，跨端待审核）
 
-RoomPhase 明确 `WAITING → RUNNING → FINISHED → CLOSED` 和 `WAITING → CLOSED`。B04 初始范围是等待房间关闭、大厅状态门禁和严格转换规则。B06-C 将 RUNNING/FINISHED 接入可信内部应用服务。具体方法、同步范围和验证层次见 [B04 学习指南](server/B04_ROOM_STATE_MACHINE_GUIDE.md)。
+四态为 `WAITING → RUNNING → FINISHED → CLOSED`。FINISHED 后立即 CLOSED，释放房间和两个玩家索引；不保留可恢复的战斗结果。READY 不自动开局。房主使用当前可信连接发送有效房间码、`payload={}` 的 START_GAME，只有双方在线、READY 且双人最终授权有效时才能发布唯一对局。非房主、单人、未准备、并发重复请求返回 INVALID_STATE；候选或授权失败不发布世界，也不修改 WAITING 成员准备状态（认证拒绝后的断线清理仍按安全规则发生）。
 
-START_GAME 继续按未实现消息返回 `INVALID_INPUT`，不会产生 GAME_STARTED、matchId、tick 或快照。可沿前节双客户端样例先让双方准备，再用房主下一条合法 seq 发以下消息（房间码替换为真实值）：
+START_GAME 先维持认证拒绝优先级，在短临界区认领原始连接 seq；退出连接/房间锁和单玩家授权边界后，执行双人认证及原子发布。认证失败返回 UNAUTHENTICATED 并关闭 1008；查询失败返回 AUTH_SERVICE_UNAVAILABLE 并关闭 1011。任一参与者授权失败都可拒绝开局；错误不透露另一人的凭据。容量不足为 SERVER_BUSY，候选资源回收；构造等内部异常为 INTERNAL_ERROR 并关闭 1011。
 
-```json
-{"version":1,"type":"START_GAME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
-```
+RUNNING 的 LEAVE_ROOM 沿用同一七字段信封和空 payload，以当前 roomId 表达主动退出。服务内重新核验认领时的原 Binding、原 roomId/matchId/loop 与成员身份后结束；旧请求不能作用于下一局。WAITING 的离开和 30 秒 RESUME 语义保持。
 
-预期为 ERROR/INVALID_INPUT，payload.requestSeq=3，ERROR 信封 roomId=null；房间仍为 WAITING，之后按新 seq 继续 READY/LEAVE_ROOM/PING。下行 seq 取决于该连接已收消息，不固定写死。当前客户端不能主动触发 RUNNING 或 FINISHED。此说明未改变 JSON v1 字段、已有错误码及等待恢复语义，公共协议仍待双方审核。
-
-## 连接与房间（当前大厅与后续战场约定）
-
-1. 客户端先通过 `POST /api/v1/auth/register` 建立长期账号，再通过 `/auth/login` 获取 Access/Refresh Token。注册不自动登录；两名玩家使用不同 username，可同 nickname。playerId 跨登录保持不变；旧 `/api/v1/sessions` 统一 404，不作为兼容入口。
-2. 客户端连接 `/ws/v1/battle`，握手带 `Authorization: Bearer <accessToken>`。服务端从会话确定身份，再校验房间成员资格。共享环境使用 HTTPS/WSS，令牌放请求头并从日志脱敏。
-3. 房间码 `roomId` 是服务端生成的不透明字符串，容量为 2。创建者是房主。内部已定义 `WAITING → RUNNING → FINISHED → CLOSED` 规则；当前网络仍只提供 WAITING 及其关闭通知。仅 WAITING 接收新成员。双方准备后仍需内部服务实际开局，客户端入口待 B06-D。等待时房主离开则关闭，另一人离开则释放名额并重置房主的准备状态。WAITING 掉线超过保留期按离开处理。
-4. 内部对局生成 `matchId`，一房一局。B06-C 对失去资格的对局执行安全中止，FINISHED 后立即 CLOSED。网络主动退出和终结通知由 B06-D 接入，心跳超时及 RUNNING 保留和恢复由 B09 定义。
+断线、替换、应用内认证撤销或期限到达会在下一次步准入安全中止整局。仍有效的原参与连接收到 GAME_ENDED；已经撤销/过期的原连接关闭 1008，被替换的旧连接没有补发特权，新连接没有旧局发送资格。可能已经准入的在途帧允许完成；网络故障时不承诺终止消息必达。客户端收到 GAME_ENDED 或连接关闭即停发本局操作、清方向及渲染缓存，按 matchId 幂等封闭本局，之后拒绝旧快照；重新建房，不尝试 RUNNING 恢复。PING/PONG 不证明授权仍有效。
 
 ## WebSocket 消息信封
 
@@ -187,39 +178,41 @@ START_GAME 继续按未实现消息返回 `INVALID_INPUT`，不会产生 GAME_ST
 
 ## 上行消息
 
-- **已实现：**`CREATE_ROOM` 的 `difficulty` 取 `EASY`、`MEDIUM`、`HARD`。初始难度随房间建立，协作 Boss 联调用 `MEDIUM` 或 `HARD`。
-- `JOIN_ROOM` 使用信封中的房间码，`READY` 的 `ready` 为布尔值，`LEAVE_ROOM` 无业务字段；`START_GAME` 无业务字段但尚未实现。
-- **网络未接入，内部模型已实现：**`MOVE_INPUT` 的 payload 仅含当前 `matchId` 与 `axisX`、`axisY` 两个数值分量。各分量必须有限且在闭区间 `[-1, 1]`；X 负向左、正向右，Y 负向上、正向下。连续二维向量支持 360° 任意角度，不使用四方向或八方向枚举；`(0, 0)` 表示摇杆回中、停止普通移动。玩家身份取可信 WebSocket 会话，客户端不能指定权威坐标或最大移动速度。射击随共享规则自动推进。
-- **未实现：**`ACTION_INPUT` 携带当前 `matchId` 与 `action` 字符串。初版为 `DASH`，服务端按玩家当前状态与冷却决定是否执行。
-- `PING` 无业务字段，服务端以 `PONG` 回传 `requestSeq` 和 `serverTimeMs`。`RESUME` 携带信封房间码，无业务字段。
+- CREATE_ROOM、JOIN_ROOM、READY、PING、WAITING RESUME 的字段沿用上述大厅契约；difficulty 仅作为房间选择值保留，目前没有驱动多人敌机/Boss 难度规则。
+- START_GAME：有效当前 roomId，payload 严格为 `{}`，房主当前连接发起。
+- MOVE_INPUT：payload 严格为 `{"matchId":"当前局 UUID","axisX":0.6,"axisY":-0.8}`。分量必须为有限数值且在 [-1,1]，拒绝字符串、NaN、Infinity、未知/多余字段。playerId 仅从已认证会话取得，上行 playerId/tick 必须为 null。不接受坐标、伤害或客户端速度。
+- ACTION_INPUT：payload 严格为 `{"matchId":"当前局 UUID","action":"DASH"}`，不接受其他动作或坐标。**DASH 只入队并按 FIFO 消费，无权威冲刺位移、冷却、命中或音画事件，完整玩法待 B07。**
+- LEAVE_ROOM：当前 roomId，payload 严格为 `{}`。WAITING 按大厅规则离开，RUNNING 的合法参与者主动结束本局。RESUME 仍只允许 WAITING。
+
+MOVE/ACTION 与 PING、房间命令共享原始连接 seq。输入队列每房 128 项、每步最多检查 32 项；每玩家每固定秒最多 100 次输入尝试。限流返回 RATE_LIMITED、队满返回 INPUT_QUEUE_FULL，已消费原始 seq 不能重放。旧 session/Binding、错误 roomId/matchId、非成员、已停止 loop 或过期资格返回 INVALID_STATE，失效后的已排队输入在步准入丢弃。
 
 <a id="b06-joystick-movement"></a>
-### B06 摇杆移动契约（B06-B 内部实现）
+### B06 摇杆移动契约（B06-D 已接网络）
 
 1. **方向与步长。** 原始分量在 `[-1, 1]`，由 `hypot(axisX, axisY)` 求长度。长度 ≤ 0.1 清除普通移动方向，包含精确回中。死区外归一化，任意角度同速。服务端每 40 ms 逻辑步以 240 逻辑单位/秒推进，空旷处走 9.6 单位。消息携带方向，权威中心由世界积分和钳制。晚到只计算一步。
 2. **场地与精度。** 两架飞机独立移动，完整逻辑矩形留在 512 × 768 场地内。内部中心与快照保留小数。多人碰撞、冻结、减速和冲刺的整合留待后续战斗规则。
-3. **持续方向与两类时限。** 队列 TTL 是 1000 ms。MOVE 控制时限为服务端成功入队起算 250 ms，达到时在步提交前清除。达到控制时限才消费的 MOVE 直接丢弃。空队列可沿用有效方向，DASH、PING 不刷新方向。未来客户端持杆刷新可用 50 ms 作为联调起点，频率与抖动容差待双方测量。
+3. **持续方向与两类时限。** 队列 TTL 是 1000 ms。MOVE 控制时限为服务端成功入队起算 250 ms，达到时在步提交前清除。达到控制时限才消费的 MOVE 直接丢弃。空队列可沿用有效方向，DASH、PING 不刷新方向。客户端持杆刷新可用 50 ms 作为联调起点，频率与抖动容差待双方测量。
 4. **资格检查。** 提交、消费及沿用方向均复核当前 RUNNING 对局、成员、连接和内存授权代际。连接替换、移除、关闭、成员控制解绑、Access 到期或应用内认证变更失效后，B06-C 在下一次步准入中止当前对局，空输入时也执行检查。已准入的计算允许完成，其结果由当前对局边界决定是否接纳。G03 的 WAITING 查库门禁独立保留。
-5. **同一步顺序。** 依 FIFO 检查最多 32 项，保留 MOVE 和 DASH 的审计顺序。对每名玩家，最后一条有效 MOVE（含回中）决定该步普通移动。中间方向没有额外路径段。DASH 在 B06-B 只出队，不触发冲刺、位移或冷却。未来接入 DASH 时需按该动作的 FIFO 位置取前序有效方向，并以步首权威位置为起点；同一步的冲刺和普通位移组合规则另行评审。
+5. **同一步顺序。** 依 FIFO 检查最多 32 项，保留 MOVE 和 DASH 的审计顺序。对每名玩家，最后一条有效 MOVE（含回中）决定该步普通移动。中间方向没有额外路径段。DASH 在 B06-B/B06-D 只出队，不触发冲刺、位移或冷却。未来接入 DASH 时需按该动作的 FIFO 位置取前序有效方向，并以步首权威位置为起点；同一步的冲刺和普通位移组合规则另行评审。
 
-MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。网络 payload 解析和快照序列化随 B06-D 验证，战斗恢复待 B09。
+MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 payload 并单独映射网络 DTO；战斗恢复待 B09。
 
-### B06-C 内部顺序与 B06-D 接线要求
+### 内部 FIFO、outbox 与终止顺序
 
-可信服务内部可以为双方 READY 的 WAITING 房间复核双玩家授权并开局。内部队列先接纳开始，随后接纳同一 `matchId` 的递增 tick 快照。结束封闭本局入口，在途结果随后到达时丢弃。已接纳快照最迟排在结束之前，队满允许丢快照。参与资格丧失后的安全中止释放两名玩家的房间归属。结果仅供服务内部读取。
+单一 Spring 事件消费者读取容量 256 的内部 FIFO，锁外转换 DTO，再进入每连接统一 outbox；游戏线程不发送网络。开局保存原双方 Binding 的投递上下文（最多 256 份），结束事件处理后回收。原房间索引删除后仍可向有效原参与者投递，不能转投新房间或新连接。
 
-B06-D 需在每连接 outbox 和实际发送中保证开始先于快照、同局 tick 递增、结束后无旧快照，并落实可信输入、运行中主动退出、断线或替换、认证失效与异常的最小关闭和客户端状态收尾。终止原因和关闭方式须经双方协议审核。Android 双机、WSS、部署、慢连接和负载待验收。
+每连接先发送 GAME_STARTED，再发送同局严格递增 tick 的 SNAPSHOT。内部结束立即封闭已出队/已排队快照的后续准入；结束事件进入 outbox 时清除尚未发送的本局快照。已经准入的单次发送返回后，才能发送 GAME_ENDED。所有消息在同一个串行发送路径生成全连接 seq，快照可能跳 tick，但已发送的 seq 连续递增。关键消息不能安全排队或发送时关闭连接，不无限重试。投递转换异常关闭受影响连接、终止相应局并继续消费其他事件；不可恢复的消费者故障停止战斗服务并清理投递上下文，记录有限日志。
 
 ## 下行消息
 
-- `ROOM_STATE` 携带 `state`、`difficulty`、`hostPlayerId`、`matchId`（开局前为 `null`）、`members`、`heartbeatIntervalMs`、`heartbeatTimeoutMs` 和 `reconnectGraceMs`。成员项包含 `playerId`、`nickname`、`ready` 和 `connected`。当前发送范围为 WAITING 大厅的状态变化和关闭通知。
-- **以下战斗/辅助下行尚未实现：**`PLAYER_JOINED` / `PLAYER_LEFT` 携带 `nickname`，信封标记成员身份。`GAME_STARTED` 携带 `matchId`、`worldWidth`、`worldHeight` 和 `tickMs`，重连时可作为当前对局的元数据再次发送。
-- `SNAPSHOT` 是完整战场状态，携带 `matchId`、`players`、`enemies`、`bullets`、`props` 和 `boss`。每个实体有稳定的 `entityId` 与中心坐标 `x`、`y`，ID 在同一对局内唯一且不复用。玩家项另含 `playerId`、`hp`、`maxHp`、`score`；同一玩家可用 `playerId` 跨连接识别。其余实体含 `kind`，敌机与 Boss 含 `hp`、`maxHp`。子弹携带创建它的 `ownerEntityId`，即使发射者已销毁也保留归属，`ownerPlayerId` 在敌弹上为 `null`。Boss 单独列出，无 Boss 时为 `null`。客户端按当前 `matchId` 及递增的 `tick` 应用快照。
-- `GAME_EVENT` 携带 `matchId`、`eventId`、`eventType`、`entityId`，用于命中、Boss 出场或击毁、道具等音画效果。客户端按 `matchId + eventId` 去重；血量、得分与 Boss 状态以快照为准。
-- `GAME_ENDED` 携带 `matchId`、`reason`、`ranked`、`results`（每项含 `playerId`、`score`）和 `endedAtMs`。客户端按 `matchId` 幂等展示。结果表示权威结算完成，榜单以数据库提交后的查询结果为准。
-- `ERROR` 携带稳定的 `code`、可读的 `message`、`requestSeq`（无关联时为 `null`）。初稿错误码包括 `UNSUPPORTED_VERSION`、`UNAUTHENTICATED`、`NOT_IN_ROOM`、`ROOM_FULL`、`INVALID_STATE`、`INVALID_INPUT`、`STALE_SEQ` 和 `RESUME_EXPIRED`。对局不匹配返回 `INVALID_STATE`，未知消息或畸形 JSON 返回 `INVALID_INPUT`，版本不兼容时终止连接。
+- ROOM_STATE：沿用 WAITING 的 state/difficulty/hostPlayerId/matchId/members/心跳提示/恢复窗口字段。开局成功以 GAME_STARTED 表示进入 RUNNING，不额外伪造大厅广播。
+- GAME_STARTED：payload 恰含 matchId、worldWidth=512、worldHeight=768、tickMs=40；信封 tick=null。
+- SNAPSHOT：信封 tick 为真实逻辑步号，从首步 1 递增，可能因反压跳步。payload 含 matchId 和两名玩家；每个玩家仅公开 playerId、整数 entityId、精确中心 x/y、逻辑 width/height、hp/maxHp、valid。entityId 仅在 matchId 内有效。当前初始 HP=900，不表示三档多人规则已装配。`enemies=[]`、`bullets=[]`、`props=[]`、`boss=null` 明确表示当前共享世界没有这些实体。**没有 score、射击、碰撞或 Boss 完整世界数据。**
+- GAME_ENDED：payload 恰含 matchId、真实内部 reason、ranked=false、results=[]；信封 tick 为最后接纳到内部结果队列的步号（可能大于该客户端最后收到的快照），没有虚构结束时间或成绩。reason 为 COMPLETED、CANCELLED、PARTICIPANT_INELIGIBLE、STEP_FAILED、RESULT_FAILED、SCHEDULER_FAILED、SHUTDOWN。COMPLETED 只指内部正常生命周期结束，不表示 Boss 击败或已结算；当前没有自然胜利触发规则。主动 LEAVE_ROOM 为 CANCELLED。
+- ERROR：code/message/requestSeq；信封 roomId=null，tick=null。既有错误码保持，新增使用 RATE_LIMITED、INPUT_QUEUE_FULL、SERVER_BUSY、INTERNAL_ERROR。错误仍受同一 outbox 和发送失败边界约束。
+- PLAYER_JOINED/PLAYER_LEFT、GAME_EVENT、可排名 GAME_ENDED 仍是后续提案；B07 扩展共享实体、分数与权威结算前重新评审字段，兼容新增字段须双方确认，不兼容更改升级协议版本，不能偷偷把当前空集合替换成假游戏数据。
 
-## 战场与结算提案
+## B07/B10 战场与结算提案（未实现）
 
 - 逻辑坐标原点在左上，x 向右、y 向下；以桌面 `512 × 768` 和 `40 ms` 固定步作为评审起点。房间每步按确定顺序消费输入、推进共享规则并生成不可变状态。双方按 `matchId + tick` 对照战场。快照频率可低于逻辑步频率，限流和广播节奏在 C04/C05 确认。
 - 服务端按造成最后一次有效伤害的玩家归属击毁分数。同一步两人命中按核心定义的稳定处理顺序结算，敌机和 Boss 的死亡仅触发一次；同一玩家的击毁分数、升级分数等按对应规则累加。拟以两人累计分数触发协作 Boss，Android 可实时展示各自的分数与最终结果。团队成败和个人贡献由同一权威对局产生。
@@ -233,107 +226,50 @@ B06-D 需在每连接 outbox 和实际发送中保证开始先于快照、同局
 
 ## JSON 示例
 
-房主创建普通难度房间，上行第一条消息。
+以下为 B06-D 可执行结构，房间码、玩家 UUID、matchId、seq 和 tick 以真实响应为准。两个账号分别登录，以各自 Bearer 建立连接，上行 seq 各自从 1 开始。
+
+A 创建、B 加入；各自发送 READY（seq=2）：
 
 ```json
 {"version":1,"type":"CREATE_ROOM","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"difficulty":"MEDIUM"}}
+{"version":1,"type":"JOIN_ROOM","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":1,"tick":null,"payload":{}}
+{"version":1,"type":"READY","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":2,"tick":null,"payload":{"ready":true}}
 ```
 
-双方准备后服务端广播房间状态，以下为 A 连接的第 4 条下行消息（无其他请求插入）。示例玩家 ID 是占位值，实际为账号 UUID；本阶段双方准备后仍保持 WAITING。
+上述每一行是独立文本消息，不能将多个 JSON 根值一次发送。双方 READY 后由 A 发起：
 
 ```json
-{
-  "version": 1,
-  "type": "ROOM_STATE",
-  "roomId": "K7P2XZ4gT9_q",
-  "playerId": null,
-  "seq": 4,
-  "tick": null,
-  "payload": {
-    "state": "WAITING",
-    "difficulty": "MEDIUM",
-    "hostPlayerId": "player-1",
-    "matchId": null,
-    "members": [
-      {"playerId":"player-1","nickname":"Pilot A","ready":true,"connected":true},
-      {"playerId":"player-2","nickname":"Pilot B","ready":true,"connected":true}
-    ],
-    "heartbeatIntervalMs": 10000,
-    "heartbeatTimeoutMs": null,
-    "reconnectGraceMs": 30000
-  }
-}
+{"version":1,"type":"START_GAME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
 ```
 
-以下均为未来战场提案样例，本阶段不会产生这些消息。房主开局后拟广播对局元数据。
+A 收到的下行示例（B 的下行 seq 独立）：
 
 ```json
-{"version":1,"type":"GAME_STARTED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":7,"tick":null,"payload":{"matchId":"match-42","worldWidth":512,"worldHeight":768,"tickMs":40}}
+{"version":1,"type":"GAME_STARTED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":5,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","worldWidth":512,"worldHeight":768,"tickMs":40}}
 ```
 
-开局后发送任意角度的摇杆方向，服务端决定实际位置。以下样例用于 B06 契约评审，当前发送仍返回 INVALID_INPUT。
+A 移动、回中和提交仅供 FIFO 消费的 DASH，每行单独发送：
 
 ```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"match-42","axisX":0.6,"axisY":-0.8}}
+{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0.6,"axisY":-0.8}}
+{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":5,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0,"axisY":0}}
+{"version":1,"type":"ACTION_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":6,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","action":"DASH"}}
 ```
 
-摇杆回中发送零向量，沿用同一连接递增的原始 seq：
+首步尚无移动输入时的真实模型投影示例：
 
 ```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":5,"tick":null,"payload":{"matchId":"match-42","axisX":0,"axisY":0}}
+{"version":1,"type":"SNAPSHOT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":6,"tick":1,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","players":[{"playerId":"705badfc-99b7-4bdb-a477-151bc1e7cb26","entityId":1,"x":170.0,"y":685.0,"width":100,"height":83,"hp":900,"maxHp":900,"valid":true},{"playerId":"8b9d705e-9211-4791-9372-df476e0a0144","entityId":2,"x":341.0,"y":685.0,"width":100,"height":83,"hp":900,"maxHp":900,"valid":true}],"enemies":[],"bullets":[],"props":[],"boss":null}}
 ```
 
-服务端广播逻辑步 184 的状态，两名玩家共享同一 Boss。
+B 使用自己下一条 seq 主动退出；双方有效连接按同局标识收尾，不显示积分或排名：
 
 ```json
-{
-  "version": 1,
-  "type": "SNAPSHOT",
-  "roomId": "K7P2XZ4gT9_q",
-  "playerId": null,
-  "seq": 99,
-  "tick": 184,
-  "payload": {
-    "matchId": "match-42",
-    "players": [
-      {"playerId":"player-1","entityId":"e-1","x":280,"y":620,"hp":920,"maxHp":1000,"score":40},
-      {"playerId":"player-2","entityId":"e-2","x":360,"y":640,"hp":850,"maxHp":1000,"score":60}
-    ],
-    "enemies": [],
-    "bullets": [
-      {"entityId":"e-22","kind":"HERO_BULLET","x":280,"y":600,"ownerEntityId":"e-1","ownerPlayerId":"player-1"}
-    ],
-    "props": [],
-    "boss": {"entityId":"e-21","kind":"BOSS","x":240,"y":125,"hp":150,"maxHp":180}
-  }
-}
+{"version":1,"type":"LEAVE_ROOM","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
+{"version":1,"type":"GAME_ENDED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":14,"tick":8,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","reason":"CANCELLED","ranked":false,"results":[]}}
 ```
 
-以下 RESUME 信封与当前 WAITING 恢复相同，但战斗中恢复当前对局和战场快照尚未实现。
-
-```json
-{"version":1,"type":"RESUME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":1,"tick":null,"payload":{}}
-```
-
-两端收到同一份结算，以下为其中一条连接的消息。
-
-```json
-{
-  "version": 1,
-  "type": "GAME_ENDED",
-  "roomId": "K7P2XZ4gT9_q",
-  "playerId": null,
-  "seq": 122,
-  "tick": 230,
-  "payload": {
-    "matchId": "match-42",
-    "reason": "BOSS_DEFEATED",
-    "ranked": true,
-    "results": [{"playerId":"player-1","score":140},{"playerId":"player-2","score":60}],
-    "endedAtMs": 1794224000000
-  }
-}
-```
+结束后双方可重新 CREATE_ROOM/JOIN_ROOM。旧 matchId 输入必须拒绝。WAITING RESUME 仍使用 roomId 和空 payload，RUNNING 无恢复保证。自动化真实网络步骤见 `BattleNetworkIntegrationTest`；慢连接门闩测试见 `BattleNetworkConcurrencyTest`，两类证据分别记录。
 
 ## 在线成绩 REST 边界（未实现）
 
@@ -373,7 +309,9 @@ B06-D 需在每连接 outbox 和实际发送中保证开始先于快照、同局
 
 ## 版本记录
 
-- `v1 / B06-C`（2026-11-15，内部实现）：补充内部授权、调度、终止的实际范围及 B06-D 顺序约束。三种战斗请求继续返回 INVALID_INPUT，战斗下行待接线。
+- `v1 / B06-D`（2026-11-16，后端最小网络契约，Android 待确认）：接入网络开局、MOVE/ACTION、显式两玩家 DTO、非排名结束与最小主动退出；统一有界异步 outbox、全连接 seq、原 Binding 投递及结束围栏。新增容量/内部异常错误语义，DASH 仅消费，不含冲刺、Boss、成绩或 RUNNING 恢复。
+
+- `v1 / B06-C`（2026-11-15，内部实现）：补充内部授权、调度、终止的实际范围及 B06-D 顺序约束。该阶段当时的三种战斗请求继续返回 INVALID_INPUT；B06-D 现已按上文接线。
 
 - `v1 / B06-B`（2026-11-14，内部实现，Draft PR）：完成双玩家权威摇杆与安全停止。v1 网络契约未变，原 MOVE JSON 仍是接线样例。
 
