@@ -1,6 +1,6 @@
 # 飞机大战 Java 后端｜工程亮点、技术难题与设计决策档案
 
-> 2026-11-16 当前状态：G03-S1/S2 和 #15～#21 已进入 main `10fafc1a225640cb13aeb2120b543ec740f7479f`（业务集成 `902403f`）。B06-B 仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23)，B06-C 分支已验证内部开局、调度和结束闭环。B06-D 分支已接入最小真实战斗网络，工程验收见 [本轮指南](B06_D_BATTLE_NETWORK_GUIDE.md)。见 [D01 对齐收据](DOCUMENTATION_ALIGNMENT_20261115.md)和 [G03 最终集成证据](#p019-g03-s2-integration)。历史状态按原时点保留；P-019/V-002 的空闲通知、心跳、外部 SQL/多实例、真实网络负载和 Android 等验收仍开放。
+> 2026-11-16 当前状态：G03-S1/S2 和 #15～#21 已进入 main `10fafc1a225640cb13aeb2120b543ec740f7479f`（业务集成 `902403f`）。B06-B 仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23)，B06-C 分支已验证内部开局、调度和结束闭环。B06-D 已交付最小真实战斗网络（Draft #27）；B07 已交付真实共享战斗、协作 Boss 和权威结果（[Draft #28](https://github.com/kun520c/aircraft-war-android/pull/28)，`DONE_DRAFT`），见 [B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md)。见 [D01 对齐收据](DOCUMENTATION_ALIGNMENT_20261115.md)和 [G03 最终集成证据](#p019-g03-s2-integration)。历史状态按原时点保留；P-019/V-002 的空闲通知、心跳、外部 SQL/多实例、真实网络负载和 Android 等验收仍开放。
 
 
 > 长期维护主档案。首次建立：2026-11-12（Asia/Shanghai）。初次归档和 B03-A 发送设计复核的代码基线为 `88267e4aa22d886753e85e1644f8a8635b7d63fc`，分支 `feature/server-room-lobby`。
@@ -1733,6 +1733,8 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 ## 第七章：长期更新日志
 
 ### 2026-11-16｜B07 共享战斗与权威结果
+
+[Draft PR #28](https://github.com/kun520c/aircraft-war-android/pull/28) 已创建，直接依赖 #27；Core 460 项、Server 491 项完整构建通过，失败/错误/跳过均为 0，阶段 `DONE_DRAFT`，未合并。
 
 扩展 H-014，新增 H-017/P-027/D-015/R-008；V-003/V-017 记录已完成的后端战斗范围，P-019/V-004 正式保留正常 Refresh 安全续战。真实网络与门闩层次、初始编译/碰撞夹具失败及修正见 [B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md)，未把测试通过等同于本人独立掌握。
 

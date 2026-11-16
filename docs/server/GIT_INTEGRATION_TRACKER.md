@@ -101,6 +101,6 @@
 
 - 开工通过 GitHub 连接器和实际 fetch 核实 #27 Open/Draft，base `feature/b06-c-match-lifecycle`，HEAD `02622ed659fda628c853c20e663bb1d02fa84107`。#23/#24/#25/#26 仍依次为 Open/Draft，HEAD `ca0db13` / `fe0907f` / `5d3c744` / `0ff91a1`，main `10fafc1`。
 - 复用干净 checkout `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android-b06-c`，创建 `feature/b07-shared-coop-battle`；原始 `aircraft-war-android` checkout 的未提交改动、课程 ZIP 和其他分支保持不变，没有 reset/clean/强推/自动合并。
-- 实现/测试提交 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`。B07 Draft PR 待完整验收后创建，直接 base 必须为 `feature/b06-d-battle-websocket`，不跨过未合并前置。
+- 实现/测试提交 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`。[B07 PR #28](https://github.com/kun520c/aircraft-war-android/pull/28) 已创建为 Open/Draft，状态 `DONE_DRAFT`；直接 base 为 `feature/b06-d-battle-websocket` / `02622ed659fda628c853c20e663bb1d02fa84107`，不跨过未合并前置。文档提交 `11423ccb07766210c787c8d876418e19f1383ac2`；回填 PR 链接后的最终 SHA 保存于证据目录 `final-git-receipt.json`，并再次核对本地、远端和 PR HEAD。
 - 在 `ccde81f` 按 Core → Server 执行 clean test build：Core 41/460，Server 39/491（套件/用例），失败/错误/跳过均 0；后续仅文档提交，最终 HEAD 以 PR 和本地 final-git-receipt.json 为准。证据目录为 `/Users/kun/Documents/University/实验课/软件构造实验/2026-11-16-B07-测试证据.qjImws/`。实际规则、失败/修复、测试层次和源码学习见 [B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md)。
 - 共享协议/规则仍待 Android 组员审核，Draft 不是双方确认或真机验收。B09 安全续接和 B10 持久化未实现；个人 `NEEDS_LEARNING` 不变。

@@ -4,7 +4,7 @@
 
 新对话接手入口：[D02 工程交接包](../handoff/2026-11-15-d02-chatgpt/HANDOFF_INDEX.md)。交接包是 2026-11-15 的基线快照；后续阶段仍以本页、协议、工程档案和实时 Git 状态持续维护。
 
-**当前状态。** B07 在独立分支 `feature/b07-shared-coop-battle` 实现真实共享敌机/子弹、协作 Boss、个人得分、完整 DASH 和一次权威结算，当前 `IN_PROGRESS`（完整验收通过，待 Draft PR）。实现/测试提交 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`，直接依赖仍为 Open/Draft 的 #27 `02622ed`。main 仍为 `10fafc1`，依赖链 main → #23 → #24 → #25 → #26 → #27 → B07；未自动合并。B09/B10、Android 双机和个人学习继续待验收。[B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md) · [Git 收据](GIT_INTEGRATION_TRACKER.md#b07-integration)
+**当前状态。** B07 在独立分支 `feature/b07-shared-coop-battle` 实现真实共享敌机/子弹、协作 Boss、个人得分、完整 DASH 和一次权威结算，当前 `DONE_DRAFT`（[PR #28](https://github.com/kun520c/aircraft-war-android/pull/28)，未合并）。实现/测试提交 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`，直接依赖仍为 Open/Draft 的 #27 `02622ed`。main 仍为 `10fafc1`，依赖链 main → #23 → #24 → #25 → #26 → #27 → #28；未自动合并。B09/B10、Android 双机和个人学习继续待验收。[B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md) · [Git 收据](GIT_INTEGRATION_TRACKER.md#b07-integration)
 
 ## 1. 状态和证据口径
 
@@ -211,7 +211,7 @@ cd game-server
 <a id="b07-shared-coop"></a>
 ### B07 · 共享战斗、协作 Boss 与权威结果（2026-11-16）
 
-- **实现** `IN_PROGRESS`（完整验收通过，待 Draft PR）。复用旧实体/工厂/射击/碰撞及难度数值，单局一个 SharedWorld；三个新增小类，不引入调度框架。代码和测试固定在 `ccde81f`。
+- **实现** `DONE_DRAFT`（[PR #28](https://github.com/kun520c/aircraft-war-android/pull/28)，未合并）。复用旧实体/工厂/射击/碰撞及难度数值，单局一个 SharedWorld；三个新增小类，不引入调度框架。代码和测试固定在 `ccde81f`。
 - **规则** 两人自动射击，普通/精英 10 分、Boss 100 分按最后有效一击归属；独立 HP/分数/Boss 贡献/方向 DASH。EASY 1500 步时限，MEDIUM/HARD 团队 100/120 分或第 500 步生成 180/250 HP Boss，击败首个胜利，双方阵亡失败。
 - **结果** 接纳世界状态与结束同锁竞争；即使快照队满也保留真实最终分数，清理前取得 MatchResult。leaderboardEligible 仅表示 B10 业务资格，ranked=false，没有成绩写库。
 - **验证** 真 HTTP + Testcontainers MySQL + 双 WS 的普通/困难 Boss 主链、双方失败和简单时限已完成专项；完整 Core 41 套件/460 项、Server 39 套件/491 项，失败/错误/跳过均为 0，XML 双重计数一致。[指南及原始证据](B07_SHARED_COOP_BATTLE_GUIDE.md#验证失败记录与原始证据)。门闩覆盖自然胜利/主动退出竞争和满队列结果。
@@ -226,7 +226,7 @@ cd game-server
 | B05 房间循环与输入队列 | `DONE_MERGED`，[内部实现范围](#b05-room-loop)已完成。B06-B 接内部共享世界，B06-C 完成内部实际调度，网络已在 B06-D 分支接入。 | 有界输入、非法或过期拒绝、同房串行、两房间隔离与结束清理由内部入口验证。 |
 | B05.1 摇杆方向输入 | `DONE_MERGED`，[方向模型与契约](#b05-1-joystick-input)完成，B06-B 已实现内部移动。 | 360° 分量、零向量、非法值与参数互斥验证，B05 原行为完整回归，协议/档案一致。 |
 | B06 双人权威状态与快照 | **B06-A 已合并，B06-B 为 `DONE_DRAFT`，B06-C 为 `DONE_DRAFT`，B06-D 为 `DONE_DRAFT`，见 #27。** 见 [B06-C 记录](#b06-c-match-lifecycle)。依赖 B05/B05.1、C02/C03 多人状态与 C05 战场契约。 | 实现上述摇杆固定基础速度、死区/归一化、持续方向、回中/连接失效/控制超时停止及同一步转向/离散动作规则。两人独立移动并看到同一 `matchId/tick` 下的状态，可真实开局、结束。开放 RUNNING 前覆盖运行中断线、主动退出和异常结束的最小清理，不能沿用 WAITING 超时删除规则。完整保留和恢复由 B09 补齐。测试慢连接和发送异常不阻塞房间步进。 |
-| B07 共享敌机、子弹、Boss 与伤害 | `IN_PROGRESS`（完整验收通过，待 Draft PR），直接依赖 #27，见 [本轮记录](#b07-shared-coop)。 | 双人真实射击与 Boss 贡献、一次击毁/结果、DASH、自然结束、竞态、重开和完整回归；Android 审核及双机另验。 |
+| B07 共享敌机、子弹、Boss 与伤害 | `DONE_DRAFT`（[PR #28](https://github.com/kun520c/aircraft-war-android/pull/28)，未合并），直接依赖 #27，见 [本轮记录](#b07-shared-coop)。 | 双人真实射击与 Boss 贡献、一次击毁/结果、DASH、自然结束、竞态、重开和完整回归；Android 审核及双机另验。 |
 | B08 协作战斗进阶 | `OPTIONAL`。基础 Boss、C07 和核心验收后再决定。 | 选定功能有明确触发规则、自动化测试和双方联调样例。 |
 | B09 心跳与运行中恢复 | `PLANNED`。依赖 B06 战场快照及 C05 恢复契约，超时结算联测需真实战斗。 | 验证静默断网、同账号保留期恢复、超时/主动退出及清理；正常 Refresh 后安全续战且旧 Token 失效，Logout/禁用/重放撤销仍阻止旧授权，覆盖换代与连接/游戏步并发。 |
 | B10 MySQL 战绩与排行榜 | `PLANNED`。可按 C05 先准备成绩模型、接口和单机补传。联机写入依赖 B07 权威结算。 | 核对榜单过滤排序、个人历史、来源区分、同键重试、同键异内容拒绝及双人成绩同事务写入；与 Android 验证离线补传和跨设备查询。 |

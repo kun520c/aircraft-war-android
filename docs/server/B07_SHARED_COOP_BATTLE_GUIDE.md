@@ -1,6 +1,8 @@
 # B07｜双人共享战斗、协作 Boss 与权威结算
 
-更新：2026-11-16（北京时间）。状态：`IN_PROGRESS`（完整验收通过，待创建 Draft PR）。分支 `feature/b07-shared-coop-battle`，直接 base 为 [B06-D Draft #27](https://github.com/kun520c/aircraft-war-android/pull/27) / `02622ed659fda628c853c20e663bb1d02fa84107`。实现与测试提交为 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`。本页是本阶段唯一源码学习与验收指南，不把 Draft 等同于 main 或 Android 已完成。
+更新：2026-11-16（北京时间）。状态：`DONE_DRAFT`（[Draft PR #28](https://github.com/kun520c/aircraft-war-android/pull/28)，完整验收通过，未合并）。分支 `feature/b07-shared-coop-battle`，直接 base 为 [B06-D Draft #27](https://github.com/kun520c/aircraft-war-android/pull/27) / `02622ed659fda628c853c20e663bb1d02fa84107`。实现与测试提交为 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`。文档提交 `11423ccb07766210c787c8d876418e19f1383ac2`；回填 PR 后最终 HEAD 以 PR 与证据目录 `final-git-receipt.json` 为准，避免提交内自引用。
+
+本页是本阶段唯一源码学习与验收指南，不把 Draft 等同于 main 或 Android 已完成。
 
 ## 交付内容与明确边界
 
