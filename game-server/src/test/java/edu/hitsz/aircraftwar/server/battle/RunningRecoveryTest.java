@@ -231,6 +231,36 @@ class RunningRecoveryTest {
         assertThat(rooms.retainedResultCount()).isZero();
     }
 
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void queuedRecoveryBaselinePrecedesNaturalEndButCannotSurviveReplacement(boolean replaceAgain) throws Exception {
+        worlds = (id, ids, difficulty) -> SharedWorld.create(id, ids, Difficulty.EASY, 2, 500, 1);
+        Battle battle = battle();
+        Peer replacement = peer(battle.a.player);
+        CountDownLatch sending = new CountDownLatch(1), release = new CountDownLatch(1);
+        doAnswer(call -> {
+            JsonNode frame = json.readTree(((TextMessage) call.getArgument(0)).getPayload());
+            if (frame.path("type").asText().equals("PONG")) { sending.countDown(); await(release); }
+            replacement.messages.add(frame); return null;
+        }).when(replacement.socket).sendMessage(any());
+        Peer finalConnection = null;
+        try {
+            send(replacement, "PING", null, "{}"); await(sending);
+            send(replacement, "RESUME", battle.room, "{}");
+            if (replaceAgain) finalConnection = peer(battle.a.player);
+            advance(battle.match); dispatch();
+        } finally { release.countDown(); }
+        idle();
+        if (replaceAgain) {
+            assertThat(types(replacement)).containsExactly("PONG"); // Only the previously admitted send can finish.
+            send(finalConnection, "RESUME", battle.room, "{}"); idle();
+            assertThat(types(finalConnection)).containsExactly("GAME_ENDED");
+        } else {
+            assertThat(types(replacement)).containsExactly("PONG", "ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "GAME_ENDED");
+            assertThat(replacement.messages.get(3).path("tick").asLong()).isZero();
+            assertThat(replacement.messages.get(4).path("tick").asLong()).isOne();
+        }
+    }
+
     @Test void originalSessionDeadlineCannotBecomeAnotherRecoverableAccessExpiry() throws Exception {
         Battle battle = battle();
         clock.set(battle.a.player.sessionExpiresAt());

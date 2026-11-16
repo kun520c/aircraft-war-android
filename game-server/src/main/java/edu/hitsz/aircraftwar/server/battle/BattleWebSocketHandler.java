@@ -361,7 +361,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             Flight flight = installFlight(state, recovery.context(), binding);
             flight.lastTick = recovery.snapshot().tick();
             // This small immutable projection/queue commit shares the room lifecycle boundary; no I/O or world read.
-            broadcast(recovery.room());
+            broadcast(recovery.room(), session, flight);
             var started = BattleNetworkDto.from(recovery.started(), json);
             offerCritical(session, state, new Outbound(started.type(), roomId, started.tick(), started.payload(), null, flight));
             var snapshot = BattleNetworkDto.from(recovery.snapshot(), json);
@@ -475,6 +475,10 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     }
 
     private void broadcast(RoomManager.Update update) {
+        broadcast(update, null, null);
+    }
+
+    private void broadcast(RoomManager.Update update, WebSocketSession recovering, Flight recoveryFlight) {
         if (update == null) {
             return;
         }
@@ -482,7 +486,12 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         for (WebSocketSession recipient : update.recipients()) {
             ConnectionState state = state(recipient);
             if (state != null && !state.closing) {
-                enqueue(recipient, state, "ROOM_STATE", update.roomId(), payload);
+                if (recipient == recovering) {
+                    offerCritical(recipient, state,
+                            new Outbound("ROOM_STATE", update.roomId(), null, payload, null, recoveryFlight));
+                } else {
+                    enqueue(recipient, state, "ROOM_STATE", update.roomId(), payload);
+                }
             }
         }
     }
@@ -631,8 +640,6 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                             continue;
                         }
                         Flight flight = outbound.flight();
-                        if (outbound.type().equals("ROOM_STATE") && connections.battleAccess(state.player.playerId(),
-                                session, clock.instant()) != state.binding) continue;
                         if (flight != null) {
                             if (state.flight != flight && !outbound.type().equals("GAME_ENDED")) continue;
                             if (!validBinding(flight.binding)) {

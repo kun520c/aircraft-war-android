@@ -333,7 +333,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
     }
 
     @Test
-    void scheduledGuestExpiryReleasesSeatWithoutAnyIncomingRequest() throws Exception {
+    void scheduledGuestExpiryReleasesSeatWithoutRequestAtDeadline() throws Exception {
         Client host = connect(account("ExpiryRoomHost"), "");
         JsonNode guestLogin = account("ExpiryRoomGuest");
         Client guest = connect(guestLogin, "");
@@ -345,7 +345,9 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         receive(guest);
         guest.socket.sendClose(WebSocket.NORMAL_CLOSURE, "gone").get(5, TimeUnit.SECONDS);
         receive(host);
-        clock.advance(Duration.ofSeconds(30));
+        clock.advance(Duration.ofSeconds(29));
+        assertThat(exchange(host, command("PING", null, 3, "{}")).path("type").asText()).isEqualTo("PONG");
+        clock.advance(Duration.ofSeconds(1));
         JsonNode expired = receive(host); // 等待真正的 @Scheduled 回调，而不是手动调用清理方法。
         assertRoom(expired, "WAITING", 1);
         assertThat(expired.path("payload").path("members").get(0).path("ready").asBoolean()).isFalse();
@@ -366,9 +368,11 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         receive(host);
         host.socket.sendClose(WebSocket.NORMAL_CLOSURE, "gone").get(5, TimeUnit.SECONDS);
         receive(guest);
-        clock.advance(Duration.ofSeconds(30));
+        clock.advance(Duration.ofSeconds(29));
+        assertThat(exchange(guest, command("PING", null, 2, "{}")).path("type").asText()).isEqualTo("PONG");
+        clock.advance(Duration.ofSeconds(1));
         assertRoom(receive(guest), "CLOSED", 0);
-        assertRoom(exchange(guest, command("CREATE_ROOM", null, 2, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
+        assertRoom(exchange(guest, command("CREATE_ROOM", null, 3, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
         Client replacement = connect(hostLogin, "");
         assertError(exchange(replacement, command("RESUME", room, 1, "{}")), "RESUME_EXPIRED", 1L, 1);
     }
