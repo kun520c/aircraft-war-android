@@ -137,24 +137,24 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-B06-D 分支已开放最小战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
+B07 分支已开放共享战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
 
 1. A CREATE_ROOM，B 以返回 roomId JOIN_ROOM；双方分别 READY。上行 seq 各自从 1 开始并严格递增。
 2. A START_GAME，roomId 为当前房间，payload={}。双方核对 GAME_STARTED 的真实 matchId、512×768、40 ms。
 3. 两端各发 MOVE_INPUT，观察同局 SNAPSHOT 中两架飞机向各自方向移动；松杆发 (0,0)，单次方向超过 250 ms 后停止。比较同 tick 的完整两玩家状态。
-4. ACTION_INPUT/DASH 当前仅 FIFO 消费，不应出现额外位移或冷却。不得用客户端假动画宣布冲刺已完成。
-5. 一人 LEAVE_ROOM，仍有效的原连接收到 ranked=false、results=[] 的 GAME_ENDED。封闭本局并停止操作，双方可重新建房；旧 matchId 拒绝。
+4. ACTION_INPUT/DASH 触发真实位移、无敌和冷却；按快照显示。移动时双方自动射击，比对同 tick 的敌机、子弹和 Boss HP，确认两名玩家贡献均增长。
+5. 协作击败首个 Boss，双方收到相同 results 和 VICTORY；ranked=false、leaderboardEligible=true。另测主动 LEAVE_ROOM 为 ABORTED、无资格。封闭本局并停止操作，双方可重新建房；旧 matchId 拒绝。
 6. 验证 RUNNING 断线、替换及认证撤销会安全终止；失效连接按关闭收尾，健康同伴接结束。当前只有 WAITING 的 30 秒 RESUME，不支持战斗恢复。
 
 自动化真实 HTTP/MySQL/双 WebSocket 的完整入口：在 `game-server/` 执行（依赖齐全可加 --offline）：
 
 ```sh
-./gradlew test --tests '*BattleNetworkIntegrationTest' --no-daemon --console=plain
+./gradlew test --tests '*BattleNetworkIntegrationTest' --tests '*CoopBattleNetworkIntegrationTest' --no-daemon --console=plain
 ```
 
 测试自动创建隔离 Testcontainers MySQL，不需要启动个人数据库或 bootRun。`BattleNetworkConcurrencyTest` 是可控 Mock Session 与门闩实验，用于发送阻塞、队列上限、终止顺序及失败，不等同于真实慢 socket 性能测试。B06-C 的 `RoomMatchIntegrationTest` 保留内部授权/调度测试，测试中独占内部事件队列；生产和 B06-D 网络套件使用真实 Spring 消费者。完整日志、XML、源码 SHA 和未测项见 [B06-D 指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)。
 
-Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 再验证共享 Boss 与权威结算，B09 再验证战斗恢复，B10 再验证榜单。
+Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 后端验证见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)，B09 再验战斗恢复/正常 Refresh 续战，B10 再验榜单。
 
 ## 阶段完成的文档与证据门禁
 

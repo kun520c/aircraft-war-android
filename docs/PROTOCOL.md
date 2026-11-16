@@ -1,10 +1,10 @@
 # 联机与排行榜协议草案
 
-协议版本为 `1`，当前作为后端暂定开发基线；截至 2026-11-16，本仓库 Android 客户端仅有初始化骨架，队友仓库外进度及双方协议确认尚未核实，不能视为已联合验收或双方已批准。客户端开发时按会话与房间、战场与恢复、成绩三批联合验收对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；B06-D 分支已接入最小战斗网络；完整战斗恢复和战绩仍未实现。
+协议版本为 `1`，当前作为后端暂定开发基线；截至 2026-11-16，本仓库 Android 客户端仅有初始化骨架，队友仓库外进度及双方协议确认尚未核实，不能视为已联合验收或双方已批准。客户端开发时按会话与房间、战场与恢复、成绩三批联合验收对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；B07 分支已扩展真实共享敌机、子弹、Boss、DASH 和权威结算；完整战斗恢复和战绩持久化仍未实现。
 
 安全状态（2026-11-14 G03-S2）：#22 安全修复已随 #15～#20 顺序合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。受保护 WAITING 命令在单 JVM 玩家协调锁下复核数据库授权，认证变更持锁至实际事务提交；数据库查询失败拒绝。具体授权准入、失效、关闭与恢复规则以下述已实现章节为准，见 [P-019 最终证据](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s2-integration)。低频房间门禁不自动证明高频游戏输入安全；B06-D 另用 Binding 内存复核及终止围栏，40ms 循环不查 MySQL。本协议仍是**后端暂定基线，Android 联调待验收**。
 
-B06-A 已进入 main；B06-B、B06-C 及 B06-D 沿 Draft 依赖交付，尚未合并。B06-D 已开放真实 `START_GAME`、`MOVE_INPUT`、`ACTION_INPUT` 和 `GAME_STARTED/SNAPSHOT/GAME_ENDED`。本页冻结后端最小可运行网络契约，**不表示 Android 组员已确认**。当前世界只有两架飞机：**DASH 仅按 FIFO 消费，无冲刺位移或冷却；结束不排名、无成绩结算**。共享敌机、Boss、伤害归属及成绩留给 B07/B10，RUNNING 恢复留给 B09。[B06-D 实现与证据](server/B06_D_BATTLE_NETWORK_GUIDE.md)
+B06-A 已进入 main；B06-B/C/D 和 B07 沿 Draft 依赖交付，尚未合并。B07 在 v1 七字段信封内兼容增加战斗与结果字段，保留现有字段名称/类型和错误处理。客户端需要支持非空实体数组、新增结束原因和结果对象，忽略未知新增字段；只接受 B06-D 精确 payload 字段数的客户端须同步升级。当前不是 Android 组员已确认，C05 审核及双机验收仍待完成。规则和复现见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。
 
 ## 正式账号 HTTP（A2/A3 已合并，待跨端审核）
 
@@ -178,10 +178,10 @@ RUNNING 的 LEAVE_ROOM 沿用同一七字段信封和空 payload，以当前 roo
 
 ## 上行消息
 
-- CREATE_ROOM、JOIN_ROOM、READY、PING、WAITING RESUME 的字段沿用上述大厅契约；difficulty 仅作为房间选择值保留，目前没有驱动多人敌机/Boss 难度规则。
+- CREATE_ROOM、JOIN_ROOM、READY、PING、WAITING RESUME 的字段沿用上述大厅契约；difficulty 驱动 B07 的 EASY/MEDIUM/HARD 生命、生成、射击和 Boss 参数。
 - START_GAME：有效当前 roomId，payload 严格为 `{}`，房主当前连接发起。
 - MOVE_INPUT：payload 严格为 `{"matchId":"当前局 UUID","axisX":0.6,"axisY":-0.8}`。分量必须为有限数值且在 [-1,1]，拒绝字符串、NaN、Infinity、未知/多余字段。playerId 仅从已认证会话取得，上行 playerId/tick 必须为 null。不接受坐标、伤害或客户端速度。
-- ACTION_INPUT：payload 严格为 `{"matchId":"当前局 UUID","action":"DASH"}`，不接受其他动作或坐标。**DASH 只入队并按 FIFO 消费，无权威冲刺位移、冷却、命中或音画事件，完整玩法待 B07。**
+- ACTION_INPUT：payload 严格为 `{"matchId":"当前局 UUID","action":"DASH"}`，不接受其他动作或坐标。B07 已实现权威冲刺、独立冷却和无敌窗口，精确顺序见下节。死亡或冷却中的动作不产生额外效果；重放 seq 仍拒绝。
 - LEAVE_ROOM：当前 roomId，payload 严格为 `{}`。WAITING 按大厅规则离开，RUNNING 的合法参与者主动结束本局。RESUME 仍只允许 WAITING。
 
 MOVE/ACTION 与 PING、房间命令共享原始连接 seq。输入队列每房 128 项、每步最多检查 32 项；每玩家每固定秒最多 100 次输入尝试。限流返回 RATE_LIMITED、队满返回 INPUT_QUEUE_FULL，已消费原始 seq 不能重放。旧 session/Binding、错误 roomId/matchId、非成员、已停止 loop 或过期资格返回 INVALID_STATE，失效后的已排队输入在步准入丢弃。
@@ -190,10 +190,10 @@ MOVE/ACTION 与 PING、房间命令共享原始连接 seq。输入队列每房 1
 ### B06 摇杆移动契约（B06-D 已接网络）
 
 1. **方向与步长。** 原始分量在 `[-1, 1]`，由 `hypot(axisX, axisY)` 求长度。长度 ≤ 0.1 清除普通移动方向，包含精确回中。死区外归一化，任意角度同速。服务端每 40 ms 逻辑步以 240 逻辑单位/秒推进，空旷处走 9.6 单位。消息携带方向，权威中心由世界积分和钳制。晚到只计算一步。
-2. **场地与精度。** 两架飞机独立移动，完整逻辑矩形留在 512 × 768 场地内。内部中心与快照保留小数。多人碰撞、冻结、减速和冲刺的整合留待后续战斗规则。
+2. **场地与精度。** 两架飞机独立移动，完整逻辑矩形留在 512 × 768 场地内。内部中心与快照保留小数。B07 碰撞沿用旧整数命中盒投影；小数中心始终是积分来源，不会因投影或冲刺回跳。多人道具、冻结/减速暂缓。
 3. **持续方向与两类时限。** 队列 TTL 是 1000 ms。MOVE 控制时限为服务端成功入队起算 250 ms，达到时在步提交前清除。达到控制时限才消费的 MOVE 直接丢弃。空队列可沿用有效方向，DASH、PING 不刷新方向。客户端持杆刷新可用 50 ms 作为联调起点，频率与抖动容差待双方测量。
 4. **资格检查。** 提交、消费及沿用方向均复核当前 RUNNING 对局、成员、连接和内存授权代际。连接替换、移除、关闭、成员控制解绑、Access 到期或应用内认证变更失效后，B06-C 在下一次步准入中止当前对局，空输入时也执行检查。已准入的计算允许完成，其结果由当前对局边界决定是否接纳。G03 的 WAITING 查库门禁独立保留。
-5. **同一步顺序。** 依 FIFO 检查最多 32 项，保留 MOVE 和 DASH 的审计顺序。对每名玩家，最后一条有效 MOVE（含回中）决定该步普通移动。中间方向没有额外路径段。DASH 在 B06-B/B06-D 只出队，不触发冲刺、位移或冷却。未来接入 DASH 时需按该动作的 FIFO 位置取前序有效方向，并以步首权威位置为起点；同一步的冲刺和普通位移组合规则另行评审。
+5. **同一步顺序。** 依 FIFO 检查最多 32 项，保留 MOVE 和 DASH 的审计顺序。对每名玩家，最后一条有效 MOVE（含回中）决定该步普通移动。中间方向没有额外路径段。B07 在 DASH 的 FIFO 位置捕获前序有效方向，以步首精确坐标为起点。每玩家本步首个有效动作决定冲刺方向，后面的 MOVE 不改变这次冲刺。冲刺覆盖该步普通位移，沿固定方向每步 25 单位、持续 6 步（240ms）；回中时向上。结束当步进入 6 步无敌计数，随后各步先递减再碰撞，减到 0 当步可受伤并置冷却 125 步（5 个逻辑秒）。冷却步首仍大于 0 的请求拒绝生效，归零后下个动作才可触发。没有旧单机的位置恢复；冷却、无敌与位移以快照为准。
 
 MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 payload 并单独映射网络 DTO；战斗恢复待 B09。
 
@@ -205,19 +205,26 @@ MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 
 
 ## 下行消息
 
-- ROOM_STATE：沿用 WAITING 的 state/difficulty/hostPlayerId/matchId/members/心跳提示/恢复窗口字段。开局成功以 GAME_STARTED 表示进入 RUNNING，不额外伪造大厅广播。
-- GAME_STARTED：payload 恰含 matchId、worldWidth=512、worldHeight=768、tickMs=40；信封 tick=null。
-- SNAPSHOT：信封 tick 为真实逻辑步号，从首步 1 递增，可能因反压跳步。payload 含 matchId 和两名玩家；每个玩家仅公开 playerId、整数 entityId、精确中心 x/y、逻辑 width/height、hp/maxHp、valid。entityId 仅在 matchId 内有效。当前初始 HP=900，不表示三档多人规则已装配。`enemies=[]`、`bullets=[]`、`props=[]`、`boss=null` 明确表示当前共享世界没有这些实体。**没有 score、射击、碰撞或 Boss 完整世界数据。**
-- GAME_ENDED：payload 恰含 matchId、真实内部 reason、ranked=false、results=[]；信封 tick 为最后接纳到内部结果队列的步号（可能大于该客户端最后收到的快照），没有虚构结束时间或成绩。reason 为 COMPLETED、CANCELLED、PARTICIPANT_INELIGIBLE、STEP_FAILED、RESULT_FAILED、SCHEDULER_FAILED、SHUTDOWN。COMPLETED 只指内部正常生命周期结束，不表示 Boss 击败或已结算；当前没有自然胜利触发规则。主动 LEAVE_ROOM 为 CANCELLED。
-- ERROR：code/message/requestSeq；信封 roomId=null，tick=null。既有错误码保持，新增使用 RATE_LIMITED、INPUT_QUEUE_FULL、SERVER_BUSY、INTERNAL_ERROR。错误仍受同一 outbox 和发送失败边界约束。
-- PLAYER_JOINED/PLAYER_LEFT、GAME_EVENT、可排名 GAME_ENDED 仍是后续提案；B07 扩展共享实体、分数与权威结算前重新评审字段，兼容新增字段须双方确认，不兼容更改升级协议版本，不能偷偷把当前空集合替换成假游戏数据。
+- ROOM_STATE、ERROR：原契约不变。START_GAME 成功以 GAME_STARTED 表示进入 RUNNING。
+- GAME_STARTED：payload 仍为 matchId、worldWidth=512、worldHeight=768、tickMs=40；信封 tick=null。
+- SNAPSHOT：tick 为真实逻辑步，从 1 递增，允许反压跳步。players 保留 playerId/entityId/x/y/width/height/hp/maxHp/valid，新增 score、bossDamage、dashTicks、invincibleTicks、cooldownTicks、invincible。valid=false 表示死亡；出生位置仍为 (170,685)、(341,685)，EASY/MEDIUM/HARD 初始 HP 分别 1200/1000/800。
+- enemies：普通和精英敌机，不重复包含 Boss。bullets：玩家弹与敌弹共用数组，以 kind 区分 HERO_BULLET / ENEMY_BULLET。boss：没有则 null，存在则为单个 Boss 对象。
+- enemies/bullets/boss 的实体字段统一为 entityId、ownerPlayerId、kind、x/y、width/height、hp/maxHp、power、valid。玩家弹 ownerPlayerId 为账号 UUID，敌机/敌弹/Boss 为 null。飞机 power=null，子弹 hp/maxHp=null。kind 使用 Core 的稳定枚举名。用 matchId+entityId 识别实体；实体编号从玩家 1/2 开始，之后单调递增且局内不复用。
+- props 仍为 []；B07 没有道具、升级和 GAME_EVENT 音画系统，不把空数组描述成已经完成的功能。
+- GAME_ENDED：保留 matchId、reason、ranked、results；results 现在含双方各一项 `{playerId,score,bossDamage}`。新增 difficulty、outcome、leaderboardEligible、finalTick、endedAtMs、bossKillerPlayerId。信封 tick=finalTick，表示最后被生命周期接纳的逻辑步，可大于最后排队/接收的快照步。endedAtMs 是服务端结束时间。双方结果内容完全相同，各自的连接 seq 可以不同。
+
+`ranked=false` 在 B07 始终成立，表示未确认持久化为在线榜成绩。`leaderboardEligible=true` 仅表示未来 B10 的业务资格，绝不表示已经写入 MySQL。B10 接管同一不可变 MatchResult 后还须验证事务、幂等和发布状态，不得把资格直接当成写库成功。
 
 <a id="战场与结算提案"></a>
-## B07/B10 战场与结算提案（未实现）
+## B07 已实现的共享战斗与结算规则
 
-- 逻辑坐标原点在左上，x 向右、y 向下；以桌面 `512 × 768` 和 `40 ms` 固定步作为评审起点。房间每步按确定顺序消费输入、推进共享规则并生成不可变状态。双方按 `matchId + tick` 对照战场。快照频率可低于逻辑步频率，限流和广播节奏在 C04/C05 确认。
-- 服务端按造成最后一次有效伤害的玩家归属击毁分数。同一步两人命中按核心定义的稳定处理顺序结算，敌机和 Boss 的死亡仅触发一次；同一玩家的击毁分数、升级分数等按对应规则累加。拟以两人累计分数触发协作 Boss，Android 可实时展示各自的分数与最终结果。团队成败和个人贡献由同一权威对局产生。
-- 联机结束条件拟为普通/困难击毁首个 Boss（`BOSS_DEFEATED`）、两人均失去战斗能力（`ALL_PLAYERS_DOWN`）、简单模式达到约定时限（`TIME_LIMIT`）、主动离开（`PLAYER_LEFT`）或掉线超期（`RECONNECT_TIMEOUT`）。前两类与正常时限结束可进入榜单，退出/超期保留历史但不计排名。条件、分数归属、时限及异常场次资格须在 B07 前评审，单机沿用原结算规则。
+1. 一个 matchId 一个 SharedWorld，两架 HeroAircraft 和一批敌机/子弹。玩家不互相伤害，死者停止移动和新射击，既已发出的子弹继续飞行并保留归属。双方全部死亡才失败。
+2. 每步：授权/运行资格 → FIFO 输入与 DASH 方向捕获 → 玩家移动/冲刺 → 生成并推进敌机/Boss → 按周期射击 → 子弹移动 → 玩家弹、敌弹、机身碰撞 → 清理 → 终局 → 不可变快照。玩家弹按生成 ID 顺序，目标按敌机生成顺序后 Boss；玩家顺序为开局成员顺序。无效目标立即跳过，因此一次击毁只得分一次。
+3. 最后一次有效伤害使目标 HP=0 的玩家获得奖励：普通/精英 10、Boss 100，无升级奖励。bossDamage 只累计实际扣除的 HP，不含过量伤害；最终击毁者另在 bossKillerPlayerId 中给出。冲刺期间及冲刺后无敌计数 >4 的窗口可撞毁普通敌机并得 10 分；普通机身撞击致死但不给分。Boss 机身碰撞沿用致死规则，且保留 Boss 让队友继续战斗。
+4. EASY 无 Boss，在 1500 步（60 个逻辑秒）存活结束。MEDIUM/HARD 团队分数达到 100/120，或到第 500 步（20 个逻辑秒），生成唯一 Boss；HP 分别 180/250，横移与环射复用旧实体。首个 Boss 被击败即结束，不循环生成下一只。HARD 保留更高敌机 HP、数量、速度递进及更快敌方射击；不宣称完整复刻单机种类、道具与成长。
+5. 自然终局：BOSS_DEFEATED → VICTORY，ALL_PLAYERS_DOWN → DEFEAT，TIME_LIMIT → COMPLETED；这三种 leaderboardEligible=true。同一步 Boss 击败与全部阵亡时，以已完成 Boss 目标的 VICTORY 优先。
+6. 主动退出继续用 CANCELLED → ABORTED；PARTICIPANT_INELIGIBLE、STEP_FAILED、RESULT_FAILED、SCHEDULER_FAILED、SHUTDOWN 也为 ABORTED、资格 false。旧内部 COMPLETED 是手动生命周期结束，仍归 ABORTED，不能伪装为自然胜利。正常 Refresh/Access 到期仍使原 Binding 失效并中止，B09 才处理安全续接。
+7. 步结果与结束在同一个 RoomManager Monitor 内竞争。退出先取得结束权，则在途步全部丢弃，结果使用此前已接纳状态；自然步先接纳并结束，则之后退出不能改变结果。内部快照队列满可以丢帧，但仍接纳最新权威状态，结束使用预留槽位，不丢最终分数。世界计算继续只受原 CAS 保护，不在共享锁内碰撞、查库或发网络。
 
 ## 战斗重连和去重提案（未实现）
 
@@ -227,7 +234,7 @@ MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 
 
 ## JSON 示例
 
-以下为 B06-D 可执行结构，房间码、玩家 UUID、matchId、seq 和 tick 以真实响应为准。两个账号分别登录，以各自 Bearer 建立连接，上行 seq 各自从 1 开始。
+以下为 B07 可执行结构，房间码、玩家 UUID、matchId、seq 和 tick 以真实响应为准。两个账号分别登录，以各自 Bearer 建立连接，上行 seq 各自从 1 开始。
 
 A 创建、B 加入；各自发送 READY（seq=2）：
 
@@ -249,7 +256,7 @@ A 收到的下行示例（B 的下行 seq 独立）：
 {"version":1,"type":"GAME_STARTED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":5,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","worldWidth":512,"worldHeight":768,"tickMs":40}}
 ```
 
-A 移动、回中和提交仅供 FIFO 消费的 DASH，每行单独发送：
+A 移动、回中和提交权威 DASH，每行单独发送：
 
 ```json
 {"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0.6,"axisY":-0.8}}
@@ -260,17 +267,129 @@ A 移动、回中和提交仅供 FIFO 消费的 DASH，每行单独发送：
 首步尚无移动输入时的真实模型投影示例：
 
 ```json
-{"version":1,"type":"SNAPSHOT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":6,"tick":1,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","players":[{"playerId":"705badfc-99b7-4bdb-a477-151bc1e7cb26","entityId":1,"x":170.0,"y":685.0,"width":100,"height":83,"hp":900,"maxHp":900,"valid":true},{"playerId":"8b9d705e-9211-4791-9372-df476e0a0144","entityId":2,"x":341.0,"y":685.0,"width":100,"height":83,"hp":900,"maxHp":900,"valid":true}],"enemies":[],"bullets":[],"props":[],"boss":null}}
+{"version":1,"type":"SNAPSHOT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":6,"tick":1,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","players":[{"playerId":"705badfc-99b7-4bdb-a477-151bc1e7cb26","entityId":1,"x":170.0,"y":685.0,"width":100,"height":83,"hp":1000,"maxHp":1000,"valid":true,"score":0,"bossDamage":0,"dashTicks":0,"invincibleTicks":0,"cooldownTicks":0,"invincible":false},{"playerId":"8b9d705e-9211-4791-9372-df476e0a0144","entityId":2,"x":341.0,"y":685.0,"width":100,"height":83,"hp":1000,"maxHp":1000,"valid":true,"score":0,"bossDamage":0,"dashTicks":0,"invincibleTicks":0,"cooldownTicks":0,"invincible":false}],"enemies":[],"bullets":[],"props":[],"boss":null}}
 ```
 
-B 使用自己下一条 seq 主动退出；双方有效连接按同局标识收尾，不显示积分或排名：
+B 使用自己下一条 seq 主动退出；双方显示真实分数并标识中止，不显示已上榜：
 
 ```json
 {"version":1,"type":"LEAVE_ROOM","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
-{"version":1,"type":"GAME_ENDED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":14,"tick":8,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","reason":"CANCELLED","ranked":false,"results":[]}}
+{"version":1,"type":"GAME_ENDED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":14,"tick":8,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","reason":"CANCELLED","ranked":false,"results":[{"playerId":"705badfc-99b7-4bdb-a477-151bc1e7cb26","score":0,"bossDamage":0},{"playerId":"8b9d705e-9211-4791-9372-df476e0a0144","score":0,"bossDamage":0}],"difficulty":"MEDIUM","outcome":"ABORTED","leaderboardEligible":false,"finalTick":8,"endedAtMs":1794800000000,"bossKillerPlayerId":null}}
 ```
 
-结束后双方可重新 CREATE_ROOM/JOIN_ROOM。旧 matchId 输入必须拒绝。WAITING RESUME 仍使用 roomId 和空 payload，RUNNING 无恢复保证。自动化真实网络步骤见 `BattleNetworkIntegrationTest`；慢连接门闩测试见 `BattleNetworkConcurrencyTest`，两类证据分别记录。
+结束后双方可重新 CREATE_ROOM/JOIN_ROOM。旧 matchId 输入必须拒绝。WAITING RESUME 仍使用 roomId 和空 payload，RUNNING 无恢复保证。自动化真实 Boss、失败和时限路径见 `CoopBattleNetworkIntegrationTest`，原网络回归见 `BattleNetworkIntegrationTest`；慢连接门闩测试见 `BattleNetworkConcurrencyTest`，两类证据分别记录。
+
+
+### B07 非空战场字段示例
+
+以下是 MEDIUM、seed=2、默认生产规则第 280 步，由真实 Core 经过生产 `BattleNetworkDto` 导出的字段摘录。玩家、敌机和 Boss 值完整；`bullets` 只展示一发英雄弹和一发敌弹，完整 DTO 有 26 发弹，正式 SNAPSHOT 包含全部当前子弹。`seq` 在此只演示信封格式；这不是网络抓包。双方已各对同一 Boss 造成 60 点伤害，Boss 剩余 HP=60。导出脚本及完整 JSON 保存在 B07 本地证据目录，真实双 WebSocket 验证见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md#验证失败记录与原始证据)。
+
+```json
+{
+  "version": 1,
+  "type": "SNAPSHOT",
+  "roomId": "K7P2XZ4gT9_q",
+  "playerId": null,
+  "seq": 285,
+  "tick": 280,
+  "payload": {
+    "matchId": "0b44a8df-b723-4802-8724-ef23b6517bde",
+    "players": [
+      {
+        "playerId": "705badfc-99b7-4bdb-a477-151bc1e7cb26",
+        "entityId": 1,
+        "x": 320.0,
+        "y": 444.99999999999943,
+        "width": 100,
+        "height": 83,
+        "hp": 970,
+        "maxHp": 1000,
+        "valid": true,
+        "score": 40,
+        "bossDamage": 60,
+        "dashTicks": 0,
+        "invincibleTicks": 0,
+        "cooldownTicks": 0,
+        "invincible": false
+      },
+      {
+        "playerId": "8b9d705e-9211-4791-9372-df476e0a0144",
+        "entityId": 2,
+        "x": 191.0,
+        "y": 444.99999999999943,
+        "width": 100,
+        "height": 83,
+        "hp": 980,
+        "maxHp": 1000,
+        "valid": true,
+        "score": 60,
+        "bossDamage": 60,
+        "dashTicks": 0,
+        "invincibleTicks": 0,
+        "cooldownTicks": 0,
+        "invincible": false
+      }
+    ],
+    "enemies": [
+      {
+        "entityId": 51,
+        "ownerPlayerId": null,
+        "kind": "MOB_ENEMY",
+        "x": 391,
+        "y": 47,
+        "width": 75,
+        "height": 50,
+        "hp": 30,
+        "maxHp": 30,
+        "power": null,
+        "valid": true
+      }
+    ],
+    "bullets": [
+      {
+        "entityId": 44,
+        "ownerPlayerId": "705badfc-99b7-4bdb-a477-151bc1e7cb26",
+        "kind": "HERO_BULLET",
+        "x": 320,
+        "y": 238,
+        "width": 10,
+        "height": 25,
+        "hp": null,
+        "maxHp": null,
+        "power": 30,
+        "valid": true
+      },
+      {
+        "entityId": 54,
+        "ownerPlayerId": null,
+        "kind": "ENEMY_BULLET",
+        "x": 300,
+        "y": 103,
+        "width": 10,
+        "height": 18,
+        "hp": null,
+        "maxHp": null,
+        "power": 4,
+        "valid": true
+      }
+    ],
+    "props": [],
+    "boss": {
+      "entityId": 50,
+      "ownerPlayerId": null,
+      "kind": "BOSS_ENEMY",
+      "x": 296,
+      "y": 100,
+      "width": 300,
+      "height": 200,
+      "hp": 60,
+      "maxHp": 180,
+      "power": null,
+      "valid": true
+    }
+  }
+}
+```
 
 ## 在线成绩 REST 边界（未实现）
 
@@ -309,6 +428,8 @@ B 使用自己下一条 seq 主动退出；双方有效连接按同局标识收�
 ```
 
 ## 版本记录
+
+- `v1 / B07`（2026-11-16，后端增量，Android 待确认）：真实共享战斗、FIFO 方向 DASH、三档难度及一次权威结算。玩家新增分数/贡献/技能状态，enemies/bullets/boss 填入真实实体，results 填入双方成绩；新增自然结束原因、outcome/资格/finalTick/endedAtMs。保留七字段和既有字段类型，ranked 仍 false。Android 必须适配新增字段、非空数组和枚举；若组员已有严格旧解析器，双方先完成兼容审核再集成。
 
 - `v1 / B06-D`（2026-11-16，后端最小网络契约，Android 待确认）：接入网络开局、MOVE/ACTION、显式两玩家 DTO、非排名结束与最小主动退出；统一有界异步 outbox、全连接 seq、原 Binding 投递及结束围栏。新增容量/内部异常错误语义，DASH 仅消费，不含冲刺、Boss、成绩或 RUNNING 恢复。
 

@@ -94,3 +94,13 @@
 - **验证。** Core/server 顺序完整构建、实际 XML 数量、失败与复测、退化补丁以及真实双客户端步骤见 [B06-D 指南](B06_D_BATTLE_NETWORK_GUIDE.md#验证与原始证据)。测试用隔离 Testcontainers MySQL，不操作个人数据库。
 - **边界。** 后端 Java 客户端自测不等于 Android 协议确认或双机验收；真实慢 socket/WSS/部署/持续 TPS 未验收。用户个人学习状态不自动变为通过。专用 Security Review 子代理在本环境不可用，本轮为 Codex 直接源码复核、测试与故障注入，未声称独立代理审计。
 - **额度。** 本轮授权仅在可确认剩余 ≤1% 时最多使用一张重置卡；实际消耗 0 张，没有在额度/卡状态不明时调用重置。
+
+
+<a id="b07-integration"></a>
+## 2026-11-16 B07 共享战斗交付
+
+- 开工通过 GitHub 连接器和实际 fetch 核实 #27 Open/Draft，base `feature/b06-c-match-lifecycle`，HEAD `02622ed659fda628c853c20e663bb1d02fa84107`。#23/#24/#25/#26 仍依次为 Open/Draft，HEAD `ca0db13` / `fe0907f` / `5d3c744` / `0ff91a1`，main `10fafc1`。
+- 复用干净 checkout `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android-b06-c`，创建 `feature/b07-shared-coop-battle`；原始 `aircraft-war-android` checkout 的未提交改动、课程 ZIP 和其他分支保持不变，没有 reset/clean/强推/自动合并。
+- 实现/测试提交 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`。B07 Draft PR 待完整验收后创建，直接 base 必须为 `feature/b06-d-battle-websocket`，不跨过未合并前置。
+- 在 `ccde81f` 按 Core → Server 执行 clean test build：Core 41/460，Server 39/491（套件/用例），失败/错误/跳过均 0；后续仅文档提交，最终 HEAD 以 PR 和本地 final-git-receipt.json 为准。证据目录为 `/Users/kun/Documents/University/实验课/软件构造实验/2026-11-16-B07-测试证据.qjImws/`。实际规则、失败/修复、测试层次和源码学习见 [B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md)。
+- 共享协议/规则仍待 Android 组员审核，Draft 不是双方确认或真机验收。B09 安全续接和 B10 持久化未实现；个人 `NEEDS_LEARNING` 不变。

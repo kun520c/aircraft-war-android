@@ -41,11 +41,15 @@ RoomManager 在原子开局时同时保存最小 MatchDelivery，固定原 match
 
 GAME_STARTED 必须先于本局快照；快照 tick 严格递增，关键结束入队时清掉本局积压快照。在途发送可完成，串行发送器保证它不能越过 GAME_ENDED。每次入队和发送准入都复核原 Binding；撤销/到期连接关闭，新连接不接收旧事件。转换或投递异常关闭受影响连接、结束对应局并继续消费；消费者不可恢复故障停止战斗传输并记录日志。停机先停止开局和调度、排入保留结束事件，再排空消费者，限时等待发送，最后关闭连接与执行器。
 
-当前 DTO 仅投影两架飞机，实体空集合/null 有明确语义，没有虚构积分。GAME_ENDED 是无排名生命周期通知，DASH 只有 FIFO 消费。真实 socket 主链与受控 Mock 反压测试分别验证。
+B06-D 交付时的 DTO 只有两架飞机和最小生命周期通知。B07 现已扩展为真实实体、个人分数、DASH 和统一结果，仍使用原消费者/outbox，真实 socket 主链与受控 Mock 反压分别验证。
 
-### B07、B09、B10 后续设计
+### B07 共享规则与结算边界
 
-B07 在同房世界执行权内扩展敌机、子弹、碰撞、共享 Boss、伤害归属、完整冲刺和权威结算。B09 设计静默黑洞探测、RUNNING 保留/恢复及恢复快照。B10 在循环外将正式成绩按 matchId/playerId 幂等持久化；两人成绩同事务写入。当前没有上述玩法、战斗恢复、外部 MQ 或成绩数据库路径，协议扩展须双方审核。
+一个 SharedWorld 管理两架 HeroAircraft、一批普通/精英、唯一 Boss 和带 ownerPlayerId 的子弹。SharedBattleRules 只读取旧难度数值钩子，不构造 CoreWorld。玩家小数中心与独立 DASH 计数保存在世界，射击/实体/碰撞复用旧实现。稳定的实体生成顺序决定同一步最后一击，10/100 分奖励仅执行一次。EASY 时限、MEDIUM/HARD 首个 Boss、全部阵亡形成自然终局。
+
+RoomGameLoop 原 CAS 覆盖输入应用、全部世界计算和不可变快照。RoomMatch.settledWorld 记录已被生命周期接纳的最新状态，独立于快照 FIFO 是否能排队；RoomManager.completeStep 同锁接纳与条件结束，endMatch 在资源清理前复制 MatchResult。退出先结束则丢弃整个迟到步，正常终局先结束则之后退出不能覆盖。结果只含值，不把实体、连接或凭据带入 DTO。更多顺序、范围与学习入口见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。
+
+B09 继续设计静默黑洞探测、RUNNING 恢复和正常 Refresh 的安全授权续接。B10 在循环外消费 MatchResult，按 matchId/playerId 幂等持久化，双人成绩同事务写入。leaderboardEligible 仅为业务资格，B07 ranked 始终 false。当前没有战斗恢复、成绩数据库、外部 MQ 或新生命周期框架；公共协议和多人规则仍待组员审核。
 
 ## 构建取舍
 
