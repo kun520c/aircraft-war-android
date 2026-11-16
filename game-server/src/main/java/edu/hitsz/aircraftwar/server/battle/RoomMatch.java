@@ -15,6 +15,9 @@ final class RoomMatch {
     volatile State state = State.PREPARED;
     Instant deadline;
     long lastPublishedTick;
+    // Accepted world state, even when the bounded event queue drops a snapshot. Never a mutable world.
+    edu.hitsz.aircraftwar.core.world.SharedWorldView settledWorld;
+    MatchResult result;
 
     enum State { PREPARED, ACTIVE, ENDED }
 

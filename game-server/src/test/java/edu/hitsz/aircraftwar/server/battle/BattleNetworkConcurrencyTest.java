@@ -73,6 +73,8 @@ class BattleNetworkConcurrencyTest {
 
     @Test
     void blockedSnapshotDoesNotBlockTicksHealthyPeerOrAnotherRoomAndEndPurgesBacklog() throws Exception {
+        // Fixed EASY trajectory survives the 301-step backpressure probe; no combat stubs.
+        worlds = (id, ids) -> SharedWorld.create(id, ids, edu.hitsz.aircraftwar.core.Difficulty.EASY, 2);
         Lobby first = lobby();
         RoomMatch match = start(first);
         Gate gate = block(first.guest, "SNAPSHOT");

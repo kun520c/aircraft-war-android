@@ -17,9 +17,11 @@ sealed interface MatchEvent {
 
     record Snapshot(String roomId, String matchId, long tick, SharedWorldView world) implements MatchEvent { }
 
-    record Ended(String roomId, String matchId, long lastPublishedTick, EndReason reason) implements MatchEvent { }
+    record Ended(String roomId, String matchId, long finalTick, EndReason reason,
+            MatchResult result) implements MatchEvent { }
 
     enum EndReason {
+        BOSS_DEFEATED, ALL_PLAYERS_DOWN, TIME_LIMIT,
         COMPLETED, CANCELLED, PARTICIPANT_INELIGIBLE, STEP_FAILED, RESULT_FAILED, SCHEDULER_FAILED, SHUTDOWN
     }
 }

@@ -9,13 +9,24 @@ public final class PlayerAircraftView {
     private final EntityView aircraft;
     private final double x;
     private final double y;
+    private final int score;
+    private final int bossDamage;
+    private final int dashTicks;
+    private final int invincibleTicks;
+    private final int cooldownTicks;
 
-    PlayerAircraftView(UUID playerId, long entityId, EntityView aircraft, double x, double y) {
+    PlayerAircraftView(UUID playerId, long entityId, EntityView aircraft, double x, double y,
+            int score, int bossDamage, int dashTicks, int invincibleTicks, int cooldownTicks) {
         this.playerId = playerId;
         this.entityId = entityId;
         this.aircraft = aircraft;
         this.x = x;
         this.y = y;
+        this.score = score;
+        this.bossDamage = bossDamage;
+        this.dashTicks = dashTicks;
+        this.invincibleTicks = invincibleTicks;
+        this.cooldownTicks = cooldownTicks;
     }
 
     public UUID getPlayerId() {
@@ -39,4 +50,11 @@ public final class PlayerAircraftView {
     public double getY() {
         return y;
     }
+
+    public int getScore() { return score; }
+    public int getBossDamage() { return bossDamage; }
+    public int getDashTicks() { return dashTicks; }
+    public int getInvincibleTicks() { return invincibleTicks; }
+    public int getCooldownTicks() { return cooldownTicks; }
+    public boolean isInvincible() { return dashTicks > 0 || invincibleTicks > 0; }
 }

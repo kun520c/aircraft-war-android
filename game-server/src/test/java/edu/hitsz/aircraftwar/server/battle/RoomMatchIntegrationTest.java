@@ -381,7 +381,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
             var event = nextEvent();
             assertThat(event.matchId()).isEqualTo(match.loop.matchId);
             if (event instanceof MatchEvent.Ended ended) {
-                assertThat(ended.lastPublishedTick()).isGreaterThanOrEqualTo(latest);
+                assertThat(ended.finalTick()).isGreaterThanOrEqualTo(latest);
                 return ended;
             }
             assertThat(event).isInstanceOf(MatchEvent.Snapshot.class);

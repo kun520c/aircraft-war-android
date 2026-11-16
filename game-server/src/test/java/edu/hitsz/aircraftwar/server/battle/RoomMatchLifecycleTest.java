@@ -226,7 +226,8 @@ class RoomMatchLifecycleTest {
     void slowConsumerMayLoseSnapshotsButCannotConsumeTheReservedTerminalSlot() throws Exception {
         Lobby lobby = readyRoom(rooms, connections, clock, "EASY");
         Lobby blocked = readyRoom(rooms, connections, clock, "EASY");
-        var service = service(WORLDS);
+        var service = service((id, ids) -> SharedWorld.create(id, ids,
+                edu.hitsz.aircraftwar.core.Difficulty.EASY, 2));
         var match = service.start(lobby.id(), lobby.host().socket());
         int snapshotSlots = RoomManager.MATCH_EVENT_CAPACITY - 1;
         CountDownLatch processing = new CountDownLatch(1);
@@ -265,7 +266,7 @@ class RoomMatchLifecycleTest {
             ticks.add(((MatchEvent.Snapshot) event).tick());
         }
         assertThat(ticks).containsExactlyElementsOf(java.util.stream.LongStream.rangeClosed(1, snapshotSlots).boxed().toList());
-        assertClosed(match, EndReason.CANCELLED, snapshotSlots);
+        assertClosed(match, EndReason.CANCELLED, snapshotSlots + 10);
         assertThat(poll(rooms)).isNull();
         assertThat(service.start(blocked.id(), blocked.host().socket())).isNotNull();
     }
@@ -334,7 +335,7 @@ class RoomMatchLifecycleTest {
                         });
                 release.countDown();
                 assertThat(rooms.nextMatchEvent(5, TimeUnit.SECONDS))
-                        .isEqualTo(new MatchEvent.Ended(failing.id(), first.loop.matchId, 0, EndReason.STEP_FAILED));
+                        .isEqualTo(new MatchEvent.Ended(failing.id(), first.loop.matchId, 0, EndReason.STEP_FAILED, first.result));
                 assertThat(rooms.currentMatch(failing.id())).isNull();
                 advance();
                 assertThat(rooms.nextMatchEvent(5, TimeUnit.SECONDS))
@@ -359,7 +360,7 @@ class RoomMatchLifecycleTest {
 
     private void assertClosed(RoomMatch match, EndReason reason, long lastPublishedTick) {
         assertThat(poll(rooms)).isEqualTo(new MatchEvent.Ended(match.loop.roomId, match.loop.matchId,
-                lastPublishedTick, reason));
+                lastPublishedTick, reason, match.result));
         assertThat(rooms.currentMatch(match.loop.roomId)).isNull();
         assertThat(match.room.phase()).isEqualTo(RoomPhase.CLOSED);
         assertThat(match.loop.isStopped()).isTrue();

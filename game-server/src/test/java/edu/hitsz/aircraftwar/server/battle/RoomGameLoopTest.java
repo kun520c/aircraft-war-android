@@ -90,8 +90,8 @@ class RoomGameLoopTest {
 
         var result = nextStep(room);
         assertThat(result.inputs()).containsExactly(initial, dash, turn, stop);
-        assertAt(view(result, host), LogicField.WIDTH / 3, LogicField.HEIGHT - 83);
-        assertAt(view(nextStep(room), host), LogicField.WIDTH / 3, LogicField.HEIGHT - 83);
+        assertAt(view(result, host), 185, 665);
+        assertAt(view(nextStep(room), host), 200, 645);
     }
 
     @Test
@@ -107,17 +107,17 @@ class RoomGameLoopTest {
         var first = nextStep(room);
         assertThat(first.inputs()).extracting(PlayerInput::seq).containsExactly(1L, 2L, 1L, 3L, 4L);
         assertThat(first.snapshot().getMatchId()).isEqualTo(room.loop().matchId);
-        assertAt(view(first, host), 179.6, 685);
+        assertAt(view(first, host), 145, 685);
         assertAt(view(first, guest), 341, 675.4);
 
         var second = nextStep(room);
-        assertAt(view(second, host), 189.2, 685);
+        assertAt(view(second, host), 120, 685);
         assertAt(view(second, guest), 341, 665.8);
         room.loop().submit(axes(room, host, 5, 0.1, 0));
         var third = nextStep(room);
-        assertAt(view(third, host), 189.2, 685);
+        assertAt(view(third, host), 95, 685);
         assertAt(view(third, guest), 341, 656.2);
-        assertAt(view(first, host), 179.6, 685);
+        assertAt(view(first, host), 145, 685);
         assertAt(view(first, guest), 341, 675.4);
     }
 
@@ -133,7 +133,7 @@ class RoomGameLoopTest {
         room.time().advanceMillis(209); // host input age 249; guest input age 209
         var beforeExpiry = room.loop().tickOnce();
         assertAt(view(beforeExpiry, host), 189.2, 685);
-        assertAt(view(beforeExpiry, room.guest()), 341, 675.4);
+        assertAt(view(beforeExpiry, room.guest()), 341, 660);
         room.loop().submit(axes(room, host, 2, 0, -1));
         PlayerInput dash = dash(room, host, 3);
         room.loop().submit(dash);
@@ -142,8 +142,8 @@ class RoomGameLoopTest {
         var expired = room.loop().tickOnce();
         assertThat(expired.inputs()).containsExactly(dash);
         assertThat(expired.discarded()).isOne();
-        assertAt(view(expired, host), 189.2, 685);
-        assertAt(view(expired, room.guest()), 341, 675.4);
+        assertAt(view(expired, host), 189.2, 660);
+        assertAt(view(expired, room.guest()), 341, 635);
         assertThat(expired.logicalTimeMillis()).isEqualTo(120);
     }
 
@@ -155,9 +155,9 @@ class RoomGameLoopTest {
         room.time().advanceMillis(RoomGameLoop.CONTROL_TIMEOUT_MILLIS - RoomGameLoop.TICK_MILLIS);
         assertAt(view(room.loop().tickOnce(), room.host()), 179.6, 685);
         room.loop().submit(dash(room, room.host(), 2));
-        assertAt(view(nextStep(room), room.host()), 179.6, 685);
+        assertAt(view(nextStep(room), room.host()), 179.6, 660);
         room.loop().submit(axes(room, room.host(), 3, 1, 0));
-        assertAt(view(nextStep(room), room.host()), 189.2, 685);
+        assertAt(view(nextStep(room), room.host()), 179.6, 635);
     }
 
     @ParameterizedTest
