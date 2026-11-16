@@ -23,6 +23,60 @@ class SharedBattleTest {
     private void step(SharedWorld world) { world.step(Map.of(), Map.of()); }
     private void steps(SharedWorld world, int count) { for (int i = 0; i < count; i++) step(world); }
 
+    @Test void offlinePlayerStopsNewInputsAndShotsButExistingBulletsKeepMoving() {
+        SharedWorld world = world(Difficulty.MEDIUM);
+        steps(world, 20);
+        SharedEntityView original = playerShots(world).stream().filter(b -> A.equals(b.getOwnerPlayerId())).findFirst().orElseThrow();
+        for (int i = 0; i < 20; i++) world.step(Map.of(A, RIGHT), Map.of(A, UP), Set.of(B));
+        assertEquals(170, world.playerView(A).getX());
+        assertEquals(685, world.playerView(A).getY());
+        assertEquals(0, world.playerView(A).getDashTicks());
+        List<SharedEntityView> aShots = playerShots(world).stream().filter(b -> A.equals(b.getOwnerPlayerId()))
+                .collect(java.util.stream.Collectors.toList());
+        assertEquals(1, aShots.size());
+        assertEquals(original.getEntityId(), aShots.get(0).getEntityId());
+        assertEquals(original.getEntity().getLocationY() - 100, aShots.get(0).getEntity().getLocationY());
+        assertTrue(playerShots(world).stream().filter(b -> B.equals(b.getOwnerPlayerId())).count() >= 2);
+        world.step(Map.of(A, RIGHT), Map.of(), Set.of(A, B));
+        assertEquals(179.6, world.playerView(A).getX(), 1e-9);
+    }
+
+    @Test void offlineInFlightBulletKeepsItsKillCredit() throws Exception {
+        SharedWorld world = world(Difficulty.MEDIUM);
+        place(world, new MobEnemy(170, 635, 0, 0, 30), false);
+        for (int i = 0; i < 20; i++) world.step(Map.of(), Map.of(), Set.of(A));
+        assertEquals(0, world.playerView(A).getScore());
+        for (int i = 0; i < 10; i++) world.step(Map.of(), Map.of(), Set.of());
+        assertEquals(10, world.playerView(A).getScore());
+        assertEquals(0, world.playerView(B).getScore());
+    }
+
+    @Test void offlinePlanesStillTakeRealEnemyDamageAndCanNaturallyLose() throws Exception {
+        SharedWorld world = world(Difficulty.MEDIUM);
+        shots(world, new EliteEnemy(170, 674, 0, 10, 30).shoot());
+        world.step(Map.of(), Map.of(), Set.of(B));
+        assertEquals(990, world.playerView(A).getAircraft().getHp());
+        assertFalse(world.playerView(A).isInvincible());
+        place(world, new MobEnemy(170, 685, 0, 0, 30), false);
+        place(world, new MobEnemy(341, 685, 0, 0, 30), false);
+        world.step(Map.of(), Map.of(), Set.of());
+        assertEquals(SharedWorldView.EndReason.ALL_PLAYERS_DOWN, world.snapshot().getEndReason());
+    }
+
+    @Test void reconnectDoesNotResetExistingDashCooldownOrShootCounter() {
+        SharedWorld world = world(Difficulty.MEDIUM);
+        world.step(Map.of(), Map.of(A, UP));
+        for (int i = 0; i < 12; i++) world.step(Map.of(), Map.of(), Set.of(B));
+        int cooldown = world.playerView(A).getCooldownTicks();
+        assertTrue(cooldown > 0);
+        world.step(Map.of(), Map.of(A, RIGHT), Set.of(A, B));
+        assertEquals(0, world.playerView(A).getDashTicks());
+        assertEquals(cooldown - 1, world.playerView(A).getCooldownTicks());
+        assertFalse(world.playerView(A).isInvincible());
+        for (int i = 0; i < 18; i++) world.step(Map.of(), Map.of(), Set.of(A, B));
+        assertTrue(playerShots(world).stream().anyMatch(b -> A.equals(b.getOwnerPlayerId())));
+    }
+
     @Test void independentAutomaticShotsHaveRealPowerOwnershipAndMovement() {
         SharedWorld world = world(Difficulty.MEDIUM);
         steps(world, 19);

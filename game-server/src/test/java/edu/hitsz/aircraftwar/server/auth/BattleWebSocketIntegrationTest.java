@@ -400,7 +400,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         assertThat(message.path("payload").path("state").asText()).isEqualTo(state);
         assertThat(message.path("payload").path("members").size()).isEqualTo(members);
         assertThat(message.path("payload").path("matchId").isNull()).isTrue();
-        assertThat(message.path("payload").path("heartbeatTimeoutMs").isNull()).isTrue();
+        assertThat(message.path("payload").path("heartbeatTimeoutMs").asInt()).isEqualTo(30_000);
         assertThat(message.path("payload").path("reconnectGraceMs").asLong()).isEqualTo(30_000);
     }
 

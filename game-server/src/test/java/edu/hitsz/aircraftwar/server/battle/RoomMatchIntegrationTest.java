@@ -115,7 +115,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void realSocketLossAbortsAnIdleMatchAndLateOldCallbackCannotTouchNewConnection(boolean closeFirst)
+    void realSocketLossKeepsMatchUntilGraceExpiresAndOldCallbackCannotTouchNewConnection(boolean closeFirst)
             throws Exception {
         var lobby = readyLobby(account("match_host"), account("match_guest"));
         var match = matches.start(lobby.id(), lobby.host().socket());
@@ -123,19 +123,25 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         Client replacement;
         if (closeFirst) {
             lobby.guest().client().socket().sendClose(1000, "test disconnect").get(5, TimeUnit.SECONDS);
-            assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+            await().atMost(Duration.ofSeconds(5)).until(() -> {
+                synchronized (rooms) { return match.room.members.get(lobby.guest().id()).session == null; }
+            });
             replacement = connect(lobby.guest().tokens(), "");
         } else {
             replacement = connect(lobby.guest().tokens(), "");
-            assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
         }
+        assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
+        clock.advance(Duration.ofSeconds(29));
+        assertThat(exchange(replacement, ping(1)).path("type").asText()).isEqualTo("PONG");
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.RECONNECT_TIMEOUT);
         assertThat(rooms.currentMatch(lobby.id())).isNull();
-        assertRoom(exchange(replacement, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")),
+        assertRoom(exchange(replacement, command("CREATE_ROOM", null, 2, "{\"difficulty\":\"EASY\"}")),
                 "WAITING", 1);
         var current = registry.find(lobby.guest().id());
         handler.afterConnectionClosed(lobby.guest().socket(), CloseStatus.NORMAL);
         assertThat(registry.find(lobby.guest().id())).isSameAs(current);
-        assertThat(exchange(replacement, ping(2)).path("type").asText()).isEqualTo("PONG");
+        assertThat(exchange(replacement, ping(3)).path("type").asText()).isEqualTo("PONG");
     }
 
     @ParameterizedTest
@@ -236,10 +242,14 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         }
         var match = start.result();
         change.result();
-        assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
+        // Publication wins first; committed logout then ends that exact match without waiting for a tick.
+        assertThat(rooms.currentMatch(lobby.id())).isNull();
         assertThat(nextEvent()).isInstanceOf(MatchEvent.Started.class);
-        assertThat(matches.cancel(match)).isTrue();
-        assertThat(nextEvent()).isInstanceOf(MatchEvent.Ended.class);
+        assertThat(matches.cancel(match)).isFalse();
+        assertThat(nextEvent()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
+            assertThat(ended.matchId()).isEqualTo(match.loop.matchId);
+            assertThat(ended.reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+        });
     }
 
     @Test

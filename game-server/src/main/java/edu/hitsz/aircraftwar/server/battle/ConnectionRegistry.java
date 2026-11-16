@@ -46,6 +46,8 @@ public class ConnectionRegistry {
         return binding == null ? null : binding.session();
     }
 
+    Binding binding(UUID playerId) { return connections.get(playerId); }
+
     public boolean isCurrent(UUID playerId, WebSocketSession session) {
         return find(playerId) == session;
     }

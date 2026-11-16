@@ -25,6 +25,7 @@ import org.springframework.dao.DataAccessException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -45,6 +46,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     static final int SEND_WORKERS = 8;
     private static final Logger log = LoggerFactory.getLogger(BattleWebSocketHandler.class);
     private static final CloseStatus SEND_QUEUE_FULL = new CloseStatus(1013, "Send queue full");
+    private static final CloseStatus HEARTBEAT_TIMEOUT = new CloseStatus(1008, "Heartbeat timeout");
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
     private static final String STATE_KEY = BattleWebSocketHandler.class.getName() + ".state";
     private final ConnectionRegistry connections;
@@ -93,7 +95,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         }
 
         session.setTextMessageSizeLimit(MAX_TEXT_BYTES);
-        // Tomcat's blocking writer has a finite timeout; no heartbeat or RUNNING recovery is implied.
+        // Bound transport writes independently of the application heartbeat/recovery deadlines.
         if (session instanceof org.springframework.web.socket.adapter.standard.StandardWebSocketSession standard) {
             standard.getNativeSession().getUserProperties()
                     .put("org.apache.tomcat.websocket.BLOCKING_SEND_TIMEOUT", 2_000L);
@@ -123,6 +125,8 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                     expireRooms();
                     requireUnexpired(deadline);
                     previous[0] = connections.replace(player, session, deadline);
+                    state.binding = connections.battleAccess(player.playerId(), session, clock.instant());
+                    state.lastActivity = clock.instant();
                     if (previous[0] != null && previous[0] != session) {
                         broadcast(rooms.disconnected(player.playerId(), previous[0]));
                     }
@@ -242,7 +246,12 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         // 合法信封占用序号，即使业务类型尚未支持，也不能反复重放同一请求。
         state.lastClientSeq = requestSeq;
         try {
-            return processBusiness(session, state, request, requestSeq, deadline);
+            Deferred deferred = processBusiness(session, state, request, requestSeq, deadline);
+            // Only a valid, accepted application message with current memory authorization renews activity.
+            // A PONG never substitutes for the DB proof used by handshake/RESUME.
+            if (connections.battleAccess(state.player.playerId(), session, clock.instant()) == state.binding
+                    && state.binding != null && !state.closing) state.lastActivity = clock.instant();
+            return deferred;
         } catch (RoomManager.RoomException invalid) {
             sendError(session, state, invalid.code, invalid.getMessage(), requestSeq);
         }
@@ -318,7 +327,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                             }
                             broadcast(rooms.leave(playerId, session, roomId));
                         }
-                        case "RESUME" -> broadcast(rooms.resume(playerId, session, roomId));
+                        case "RESUME" -> resume(session, state, roomId);
                         default -> throw new IllegalStateException("Unexpected room command");
                     }
                 }
@@ -326,6 +335,49 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             default -> throw RoomManager.error("INVALID_INPUT", "消息类型未知或尚未实现");
         }
         return null;
+    }
+
+    private void resume(WebSocketSession session, ConnectionState state, String roomId) {
+        synchronized (rooms) {
+            if (rooms.isWaiting(roomId)) {
+                broadcast(rooms.resume(state.player.playerId(), session, roomId));
+                return;
+            }
+            var binding = connections.battleAccess(state.player.playerId(), session, clock.instant());
+            if (binding == null || binding != state.binding) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            if (rooms.currentMatch(roomId) == null) {
+                MatchEvent.Ended ended = rooms.resumeResult(state.player, roomId);
+                Flight flight = installFlight(state,
+                        new RoomManager.MatchDelivery(roomId, ended.matchId(), List.of(binding)), binding);
+                flight.ended = true;
+                var frame = BattleNetworkDto.from(ended, json);
+                offerCritical(session, state, new Outbound(frame.type(), roomId, frame.tick(), frame.payload(), null, flight));
+                return;
+            }
+            if (state.outbox.remainingCapacity() < 3) {
+                throw RoomManager.error("SERVER_BUSY", "发送队列暂满，请用下一序号重试恢复");
+            }
+            var recovery = rooms.resumeBattle(binding, roomId, connections);
+            Flight flight = installFlight(state, recovery.context(), binding);
+            flight.lastTick = recovery.snapshot().tick();
+            // This small immutable projection/queue commit shares the room lifecycle boundary; no I/O or world read.
+            broadcast(recovery.room());
+            var started = BattleNetworkDto.from(recovery.started(), json);
+            offerCritical(session, state, new Outbound(started.type(), roomId, started.tick(), started.payload(), null, flight));
+            var snapshot = BattleNetworkDto.from(recovery.snapshot(), json);
+            offerCritical(session, state, new Outbound(snapshot.type(), roomId, snapshot.tick(), snapshot.payload(), null, flight, true));
+        }
+    }
+
+    private Flight installFlight(ConnectionState state, RoomManager.MatchDelivery context, ConnectionRegistry.Binding binding) {
+        if (state.flight != null) {
+            state.flight.ended = true;
+            Flight previous = state.flight;
+            state.outbox.removeIf(item -> item.flight() == previous);
+        }
+        Flight flight = new Flight(context, binding);
+        state.flight = flight;
+        return flight;
     }
 
     private void requireRoomId(String roomId) {
@@ -462,7 +514,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                     }
                     flight = new Flight(context, binding);
                     state.flight = flight;
-                } else if (flight == null || flight.context != context || flight.ended) {
+                } else if (flight == null || flight.context != context || flight.binding != binding || flight.ended) {
                     continue;
                 }
                 if (event instanceof MatchEvent.Snapshot snapshot) {
@@ -476,7 +528,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                     if (event instanceof MatchEvent.Ended) {
                         flight.ended = true;
                         Flight ended = flight;
-                        state.outbox.removeIf(item -> item.flight() == ended && item.type().equals("SNAPSHOT"));
+                        state.outbox.removeIf(item -> item.flight() == ended && item.type().equals("SNAPSHOT") && !item.baseline());
                     }
                     offerCritical(session, state,
                             new Outbound(frame.type(), event.roomId(), frame.tick(), frame.payload(), null, flight));
@@ -579,12 +631,16 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                             continue;
                         }
                         Flight flight = outbound.flight();
+                        if (outbound.type().equals("ROOM_STATE") && connections.battleAccess(state.player.playerId(),
+                                session, clock.instant()) != state.binding) continue;
                         if (flight != null) {
+                            if (state.flight != flight && !outbound.type().equals("GAME_ENDED")) continue;
                             if (!validBinding(flight.binding)) {
                                 closeInvalidBinding(session, state);
                                 continue;
                             }
-                            if ((flight.ended || flight.context.ended) && outbound.type().equals("SNAPSHOT")) continue;
+                            if ((flight.ended || flight.context.ended) && outbound.type().equals("SNAPSHOT")
+                                    && !outbound.baseline()) continue;
                         }
                     }
                     // Send admission cutoff. Revocation after here cannot retract an in-flight frame.
@@ -667,6 +723,17 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     @Scheduled(fixedDelay = 1000)
     public void cleanExpiredRooms() {
         synchronized (connections) {
+            Instant now = clock.instant();
+            for (var entry : List.copyOf(sendingConnections.entrySet())) {
+                var session = entry.getKey();
+                var state = entry.getValue();
+                if (state.closing || state.binding == null || !connections.isCurrent(state.player.playerId(), session)) continue;
+                if (connections.battleAccess(state.player.playerId(), session, now) != state.binding) {
+                    enqueueClose(session, state, CloseStatus.POLICY_VIOLATION);
+                } else if (!now.isBefore(state.lastActivity.plusMillis(RoomManager.HEARTBEAT_TIMEOUT_MS))) {
+                    enqueueClose(session, state, HEARTBEAT_TIMEOUT);
+                }
+            }
             expireRooms();
         }
     }
@@ -716,6 +783,8 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         private boolean closing;
         private boolean transportClosed;
         private Flight flight;
+        private ConnectionRegistry.Binding binding;
+        private Instant lastActivity;
         private long lastClientSeq;
         private long serverSeq;
 
@@ -738,5 +807,9 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
 
     private record Deferred(String type, String roomId, long seq, ConnectionRegistry.Binding binding, RoomMatch match) { }
     private record Outbound(String type, String roomId, Long tick, ObjectNode payload,
-            CloseStatus closeStatus, Flight flight) { }
+            CloseStatus closeStatus, Flight flight, boolean baseline) {
+        Outbound(String type, String roomId, Long tick, ObjectNode payload, CloseStatus closeStatus, Flight flight) {
+            this(type, roomId, tick, payload, closeStatus, flight, false);
+        }
+    }
 }

@@ -149,11 +149,14 @@ class BattleNetworkConcurrencyTest {
         Peer replacement = peer(lobby.guest.player);
         handler.afterConnectionClosed(lobby.guest.session, CloseStatus.NORMAL);
         assertThat(registry.find(lobby.guest.player.playerId())).isSameAs(replacement.session);
-        step(match); // Replacement invalidates the whole old match.
+        step(match); // Replacement detaches control but preserves the same world.
         dispatcher.dispatch(delayed); dispatchNext();
         send(replacement, "PING", null, "{}"); idle(replacement); idle(lobby.host);
         assertThat(types(replacement)).containsExactly("PONG");
         assertThat(replacement.messages.getFirst().path("seq").asLong()).isOne();
+        assertThat(types(lobby.host)).endsWith("SNAPSHOT");
+        assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
+        clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
         assertThat(types(lobby.host)).endsWith("GAME_ENDED");
         assertThat(rooms.currentMatch(lobby.id)).isNull();
     }
@@ -285,12 +288,15 @@ class BattleNetworkConcurrencyTest {
     }
 
     @Test
-    void sendFailureReclaimsMatchAndLateCallbackLeavesOtherConnectionsUntouched() throws Exception {
+    void sendFailureDetachesOnlyItsPlayerAndLateCallbackLeavesOtherConnectionsUntouched() throws Exception {
         Lobby lobby = lobby(); RoomMatch match = start(lobby);
         doAnswer(call -> { noLocks(); throw new IOException("controlled write failure"); }).when(lobby.guest.session).sendMessage(any());
         step(match); dispatchNext(); idle(lobby.guest);
         assertThat(registry.find(lobby.guest.player.playerId())).isNull();
         step(match); dispatchNext(); idle(lobby.host);
+        assertThat(types(lobby.host)).endsWith("SNAPSHOT");
+        assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
+        clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
         assertThat(types(lobby.host)).endsWith("GAME_ENDED");
         assertThat(registry.find(lobby.host.player.playerId())).isSameAs(lobby.host.session);
         assertThat(lobby.guest.closed).containsExactly(CloseStatus.SERVER_ERROR);
@@ -316,7 +322,7 @@ class BattleNetworkConcurrencyTest {
         AtomicBoolean first = new AtomicBoolean(true);
         worlds = (id, ids) -> {
             SharedWorld world = spy(SharedWorld.create(id, ids, 900));
-            if (first.compareAndSet(true, false)) org.mockito.Mockito.doThrow(new IllegalStateException("controlled world failure"))
+            if (first.compareAndSet(true, false)) org.mockito.Mockito.doCallRealMethod().doThrow(new IllegalStateException("controlled world failure"))
                     .when(world).snapshot();
             return world;
         };
@@ -347,7 +353,10 @@ class BattleNetworkConcurrencyTest {
         idle(lobby.guest);
         assertThat(lobby.guest.messages.getLast().path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
         step(match); dispatchNext(); idle(lobby.host);
-        assertThat(lobby.host.messages.getLast().path("payload").path("reason").asText()).isEqualTo("PARTICIPANT_INELIGIBLE");
+        assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
+        assertThat(types(lobby.host)).endsWith("SNAPSHOT");
+        clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
+        assertThat(lobby.host.messages.getLast().path("payload").path("reason").asText()).isEqualTo("RECONNECT_TIMEOUT");
         assertThat(types(lobby.guest)).doesNotContain("GAME_ENDED");
         if (rebindSameSession) assertThat(lobby.guest.closed).isEmpty();
     }
@@ -396,7 +405,7 @@ class BattleNetworkConcurrencyTest {
     }
     private Peer peer(AuthenticatedPlayer existing) throws Exception {
         var player = existing != null ? existing : new AuthenticatedPlayer(UUID.randomUUID(), "pilot", "玩家", UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant(), new byte[32]);
+                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
         WebSocketSession session = mock(WebSocketSession.class);
         Peer peer = new Peer(player, session);
         when(session.isOpen()).thenAnswer(call -> peer.open.get());

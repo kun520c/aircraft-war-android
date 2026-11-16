@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -102,21 +103,28 @@ public final class SharedWorld {
      * DASH 覆盖本步普通位移，6 步内方向固定；后续 MOVE 留待冲刺结束后生效。
      */
     public void step(Map<UUID, JoystickDirection> moves, Map<UUID, JoystickDirection> dashes) {
+        step(moves, dashes, players.keySet());
+    }
+
+    /** 本步已获服务端控制资格的玩家；离线不改变伤害、在途子弹或已有冷却。 */
+    public void step(Map<UUID, JoystickDirection> moves, Map<UUID, JoystickDirection> dashes,
+            Set<UUID> connectedPlayers) {
         Objects.requireNonNull(moves, "moves");
         Objects.requireNonNull(dashes, "dashes");
+        Objects.requireNonNull(connectedPlayers, "connected players");
         if (endReason != null) return;
         tick++;
         for (Map.Entry<UUID, PlayerAircraft> entry : players.entrySet()) {
             UUID id = entry.getKey();
             PlayerAircraft player = entry.getValue();
             if (player.hero.notValid()) continue;
-            if (dashes.containsKey(id)) startDash(player, dashes.get(id));
-            advancePlayer(id, player, moves.getOrDefault(id, CENTER));
+            if (connectedPlayers.contains(id) && dashes.containsKey(id)) startDash(player, dashes.get(id));
+            advancePlayer(id, player, connectedPlayers.contains(id) ? moves.getOrDefault(id, CENTER) : CENTER);
         }
         spawnEnemiesAndBoss();
         for (TrackedEntity<AbstractAircraft> enemy : enemies) enemy.entity.forward();
         if (boss != null) boss.entity.forward();
-        shoot();
+        shoot(connectedPlayers);
         for (TrackedEntity<Bullet> bullet : bullets) {
             bullet.entity.forward();
             if (tick - bullet.bornAt >= BULLET_LIFETIME) bullet.entity.vanish();
@@ -190,10 +198,11 @@ public final class SharedWorld {
         enemies.add(track(enemy, null));
     }
 
-    private void shoot() {
+    private void shoot(Set<UUID> connectedPlayers) {
         for (Map.Entry<UUID, PlayerAircraft> entry : players.entrySet()) {
             PlayerAircraft player = entry.getValue();
-            if (!player.hero.notValid() && ++player.shootCounter >= rules.heroShootCycle(tick)) {
+            if (connectedPlayers.contains(entry.getKey()) && !player.hero.notValid()
+                    && ++player.shootCounter >= rules.heroShootCycle(tick)) {
                 player.shootCounter = 0;
                 addBullets(player.hero.shoot(), entry.getKey());
             }

@@ -239,7 +239,7 @@ class RoomBroadcastTest {
         when(session.isOpen()).thenReturn(true);
         when(session.getAttributes()).thenReturn(new HashMap<>());
         var player = new AuthenticatedPlayer(id, "pilot", "玩家", UUID.randomUUID(), 1,
-                Instant.now().plusSeconds(900), Instant.now(), new byte[32]);
+                Instant.now().plusSeconds(900), Instant.now().plusSeconds(604800), Instant.now(), new byte[32]);
         when(session.getPrincipal()).thenReturn(UsernamePasswordAuthenticationToken.authenticated(player, null, List.of()));
         Client client = new Client(id, session, new CopyOnWriteArrayList<>());
         AtomicBoolean sending = new AtomicBoolean();

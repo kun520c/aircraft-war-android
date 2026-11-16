@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,6 +37,7 @@ final class RoomGameLoop {
     private final ConnectionRegistry connections;
     private final LongSupplier nanoTime;
     private final SharedWorld world;
+    private final SharedWorldView initialWorld;
     private final List<UUID> playerIds;
     private final ArrayBlockingQueue<QueuedInput> inputs = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
     // Matches have two members. Admission and adopted controls are protected by the RoomManager monitor.
@@ -55,6 +57,7 @@ final class RoomGameLoop {
         this.matchId = matchId;
         this.nanoTime = nanoTime;
         this.world = world;
+        this.initialWorld = world.snapshot();
         this.playerIds = world.getPlayerIds();
         if (!matchId.equals(world.getMatchId())) {
             throw new IllegalArgumentException("World belongs to a different match");
@@ -63,6 +66,27 @@ final class RoomGameLoop {
 
     boolean matches(String expectedRoomId, List<UUID> expectedPlayers) {
         return roomId.equals(expectedRoomId) && playerIds.equals(expectedPlayers);
+    }
+
+    SharedWorldView initialWorld() { return initialWorld; }
+
+    // Non-blocking under business monitors: no lock inversion with a tick waiting for those monitors.
+    boolean beginRecovery(long settledTick) {
+        if (!ticking.compareAndSet(false, true)) return false;
+        if (tick != settledTick) {
+            ticking.set(false);
+            return false;
+        }
+        return true;
+    }
+
+    void endRecovery() { ticking.set(false); }
+
+    void detach(UUID playerId) {
+        if (!Thread.holdsLock(rooms)) throw new IllegalStateException("RoomManager monitor required");
+        inputs.removeIf(queued -> queued.input().playerId().equals(playerId));
+        admissions.remove(playerId);
+        controls.remove(playerId);
     }
 
     void startAt(long now) {
@@ -135,6 +159,7 @@ final class RoomGameLoop {
             int discarded = 0;
             long delay;
             Map<UUID, Control> stepControls;
+            Set<UUID> connectedPlayers;
             Map<UUID, JoystickDirection> stepDashes = new HashMap<>();
             synchronized (connections) {
                 synchronized (rooms) {
@@ -187,6 +212,7 @@ final class RoomGameLoop {
                     // Step cutoff. A later invalidation takes effect at the next cutoff. Finish prevents
                     // later cutoffs, and a scheduler must fence publication of any in-flight result.
                     stepControls = Map.copyOf(controls);
+                    connectedPlayers = rooms.connectedPlayers(this);
                     lastTickNanos = now;
                 }
             }
@@ -197,7 +223,7 @@ final class RoomGameLoop {
                     moves.put(playerId, control.direction());
                 }
             }
-            world.step(moves, stepDashes);
+            world.step(moves, stepDashes, connectedPlayers);
             SharedWorldView snapshot = world.snapshot();
             tick++;
             return new TickResult(Status.ADVANCED, tick, List.copyOf(consumed), discarded, delay, snapshot);

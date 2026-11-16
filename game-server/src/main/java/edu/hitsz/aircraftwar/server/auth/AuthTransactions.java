@@ -5,6 +5,7 @@ import edu.hitsz.aircraftwar.server.auth.AuthModels.PlayerView;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.RefreshResult;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.Tokens;
 import edu.hitsz.aircraftwar.server.battle.ConnectionRegistry;
+import edu.hitsz.aircraftwar.server.battle.RoomManager;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.function.Consumer;
@@ -30,12 +31,13 @@ public class AuthTransactions {
     private final AuthRateLimiter limits;
     private final PlayerAuthorizationCoordinator coordinator;
     private final ConnectionRegistry connections;
+    private final RoomManager rooms;
     private final TransactionTemplate transaction;
 
     public AuthTransactions(AuthMapper mapper, Clock clock, TokenCodec codec,
             AuthProperties properties, AuthRateLimiter limits,
             PlayerAuthorizationCoordinator coordinator, PlatformTransactionManager transactionManager,
-            ConnectionRegistry connections) {
+            ConnectionRegistry connections, RoomManager rooms) {
         this.mapper = mapper;
         this.clock = clock;
         this.codec = codec;
@@ -43,6 +45,7 @@ public class AuthTransactions {
         this.limits = limits;
         this.coordinator = coordinator;
         this.connections = connections;
+        this.rooms = rooms;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
@@ -139,7 +142,7 @@ public class AuthTransactions {
             mapper.insertRefresh(codec.hash(newRefresh), session.sessionId(), now);
             mapper.rotateAccess(session.sessionId(), codec.hash(newAccess), accessExpiresAt);
 
-            invalidateBattleAccessBeforeCommit(playerId);
+            changeBattleAccessBeforeCommit(playerId, true);
             Tokens result = tokens(player, newAccess, accessExpiresAt, newRefresh, session.expiresAt());
             return new RefreshResult(result);
         } finally {
@@ -193,7 +196,8 @@ public class AuthTransactions {
 
         return new AuthenticatedPlayer(UUID.fromString(access.playerId()), access.username(), access.nickname(),
                 UUID.fromString(access.sessionId()), access.authVersion(),
-                access.accessExpiresAt().toInstant(ZoneOffset.UTC), access.createdAt().toInstant(ZoneOffset.UTC), hash);
+                access.accessExpiresAt().toInstant(ZoneOffset.UTC), access.expiresAt().toInstant(ZoneOffset.UTC),
+                access.createdAt().toInstant(ZoneOffset.UTC), hash);
     }
 
     /** Low-frequency lobby/connection boundary, never a game-loop or input-tick callback.
@@ -272,13 +276,33 @@ public class AuthTransactions {
     }
 
     private void invalidateBattleAccessBeforeCommit(String playerId) {
+        changeBattleAccessBeforeCommit(playerId, false);
+    }
+
+    private void changeBattleAccessBeforeCommit(String playerId, boolean rotation) {
         UUID id = UUID.fromString(playerId);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            private boolean fenced;
+
             @Override
             public void beforeCommit(boolean readOnly) {
-                // Fence game input before DB commit, with the same player stripe still held.
-                // If commit later fails or is ambiguous, a new verified handshake is required for battle.
-                connections.invalidateBattleAccess(id);
+                synchronized (connections) {
+                    fenced = true;
+                    rooms.authorizationChanging(id);
+                    connections.invalidateBattleAccess(id);
+                }
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                if (!fenced) return;
+                Runnable cancel;
+                synchronized (connections) {
+                    // Rollback keeps the original match recoverable, but never resurrects a fenced Binding.
+                    // UNKNOWN rotation can recover only through a fresh DB check under this same stripe.
+                    cancel = rooms.authorizationCompleted(id, !rotation && status != STATUS_ROLLED_BACK);
+                }
+                cancel.run(); // Executor cancellation outside business monitors.
             }
         });
     }

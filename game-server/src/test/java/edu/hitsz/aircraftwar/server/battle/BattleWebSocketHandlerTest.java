@@ -125,6 +125,6 @@ class BattleWebSocketHandlerTest {
 
     private AuthenticatedPlayer player() {
         return new AuthenticatedPlayer(playerId, "pilot", "玩家", UUID.randomUUID(), 1,
-                Instant.now().plusSeconds(900), Instant.now(), new byte[32]);
+                Instant.now().plusSeconds(900), Instant.now().plusSeconds(604800), Instant.now(), new byte[32]);
     }
 }

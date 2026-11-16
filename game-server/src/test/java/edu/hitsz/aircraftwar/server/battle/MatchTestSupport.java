@@ -56,7 +56,7 @@ final class MatchTestSupport {
     private static Pilot newPilot(ConnectionRegistry connections, Clock clock) {
         Instant now = clock.instant();
         var player = new AuthenticatedPlayer(UUID.randomUUID(), "pilot", "飞行员", UUID.randomUUID(), 1,
-                now.plusSeconds(900), now, new byte[32]);
+                now.plusSeconds(900), now.plusSeconds(604800), now, new byte[32]);
         var session = openSocket();
         register(connections, player, session);
         return new Pilot(player, session);
