@@ -101,13 +101,15 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
             }).when(observedRooms).create(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.anyString());
         }
-        handler.handleMessage(registry.find(players.getFirst()),
+        var session = registry.find(players.getFirst());
+        handler.handleMessage(session,
                 new TextMessage(command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")));
         assertThat(advanced).isTrue();
         var created = receive(client);
         assertRoom(created, "WAITING", 1);
-        denied(client, command("READY", created.path("roomId").asText(), 2, "{\"ready\":true}"),
-                "UNAUTHENTICATED", 1008);
+        handler.handleMessage(session, new TextMessage(command("READY", created.path("roomId").asText(), 2, "{\"ready\":true}")));
+        assertThat(client.listener().closed.get(5, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1008);
+        verify(observedRooms, never()).ready(any(), any(), anyString(), anyBoolean());
     }
 
     private AtomicBoolean expireInsideCleanup(Instant expiry) {
