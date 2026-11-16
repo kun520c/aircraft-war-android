@@ -1,5 +1,8 @@
 # B06-A｜双玩家共享世界与只读快照
 
+> **历史阶段记录：** 本文反映 B06-A 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+> B06-A 当时只交付双玩家模型、真实 HP 与不可变快照；当时没有权威移动、网络 Boss 战或恢复。今天这些后续能力已在 B06-B/C/D、B07、B09 Draft 链实现，不能倒写为 B06-A 原验收成果。
+
 [PR #20](https://github.com/kun520c/aircraft-war-android/pull/20)（B06-A 阶段 base 为 `refactor/server-joystick-input`，后随 G03-S2 合入 main）。实现固定在 [f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[实际构建、用例数量与环境限制](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)集中维护于进度文档。B05 档案补录是独立提交 `964f9e9`。
 
 以下为 B06-A 阶段记录，文中“本阶段/当前/尚未完成”限定于当时。2026-11-15 复核：B06-A 已合入 main；B06-B 已在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 完成内部移动与快照执行权，但尚未合并；B06-C/D 未实现。后续精确坐标和内部 loop 见 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)及[D01 状态入口](DOCUMENTATION_ALIGNMENT_20261115.md)。

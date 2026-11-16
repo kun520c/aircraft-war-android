@@ -1,5 +1,7 @@
 # B04 房间状态机｜生产源码学习指南
 
+> **历史阶段记录：** 本文反映 B04 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+
 日期：2026-11-12。初始规则提交 `31993ba`，[PR #16](https://github.com/kun520c/aircraft-war-android/pull/16)。基于 B03-A 业务提交 `88267e4` 和文档提交 `1f33205`。本次在 `be7cab1` 基线上统一锁边界，修复提交 [5d56c79](https://github.com/kun520c/aircraft-war-android/commit/5d56c792cc7902290c3b2acd88a089ec39016450) / [PR #17](https://github.com/kun520c/aircraft-war-android/pull/17)。#16/#17 已随 G03-S2 合入 main。当前网络仍只提供 WAITING 大厅及关闭通知。完成状态与实际测试见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，线上消息见[协议](../PROTOCOL.md)。
 
 > 本文保留 B04/B04 修复时点的调用建议。B06-B Draft 已有内部共享世界与 loop；B06-C 必须原子发布 RUNNING 和候选 loop，不能把下文历史 `commitStart()` 接 `openLoop()` 两段调用当作可用的生产开局方案。见 [B06-B 交接](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md#b06-c-执行权交接)。

@@ -1,5 +1,7 @@
 # B06-B｜双玩家权威摇杆移动与安全停止
 
+> **历史阶段记录：** 本文反映 B06-B 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+
 截至 2026-11-15，状态为 `DONE_DRAFT`：[PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，base main，尚未合并。下述历史测试证据与本轮核查见 [D01 收据](DOCUMENTATION_ALIGNMENT_20261115.md)。
 
 2026-11-14。基线是远端 main `10fafc1a225640cb13aeb2120b543ec740f7479f`，已包含 G03-S1/S2 及 #15～#20。生产及测试提交为 [25e7a6e](https://github.com/kun520c/aircraft-war-android/commit/25e7a6e9888020610b0d166fa07c35c33a17bb4c)，分支 `feature/b06-b-authoritative-movement`。范围是内部世界、输入步进与安全停止，网络入口继续按[现行协议](../PROTOCOL.md)处理。

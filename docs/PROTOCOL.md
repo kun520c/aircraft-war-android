@@ -1,10 +1,10 @@
 # 联机与排行榜协议草案
 
-协议版本为 `1`，当前作为后端暂定开发基线；截至 2026-11-16，本仓库 Android 客户端仅有初始化骨架，队友仓库外进度及双方协议确认尚未核实，不能视为已联合验收或双方已批准。客户端开发时按会话与房间、战场与恢复、成绩三批联合验收对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；B07 分支已扩展真实共享敌机、子弹、Boss、DASH 和权威结算；完整战斗恢复和战绩持久化仍未实现。
+协议版本为 `1`，当前作为后端暂定开发基线；截至 2026-11-16，本仓库 Android 客户端仅有初始化骨架，队友仓库外进度及双方协议确认尚未核实，不能视为已联合验收或双方已批准。客户端开发时按会话与房间、战场与恢复、成绩三批联合验收对应部分。A2/A3 已实现下述正式账号 HTTP 与健康检查；B02.2-A 已实现原生 WebSocket 握手、单玩家连接替换及 PING/PONG。B03-A 已实现双人 WAITING 大厅与 30 秒断线恢复；B07 分支已扩展真实共享敌机、子弹、Boss、DASH 和权威结算；B09 已交付 RUNNING 恢复、心跳检测和正常 Refresh 续战（[Draft #29](https://github.com/kun520c/aircraft-war-android/pull/29)）；战绩持久化仍待 B10。当前入口见[中文文档导航](文档导航.md)。
 
 安全状态（2026-11-14 G03-S2）：#22 安全修复已随 #15～#20 顺序合入 main，业务基线 `902403ffec472833810899072dc30dae9f237f29`。受保护 WAITING 命令在单 JVM 玩家协调锁下复核数据库授权，认证变更持锁至实际事务提交；数据库查询失败拒绝。具体授权准入、失效、关闭与恢复规则以下述已实现章节为准，见 [P-019 最终证据](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s2-integration)。低频房间门禁不自动证明高频游戏输入安全；B06-D 另用 Binding 内存复核及终止围栏，40ms 循环不查 MySQL。本协议仍是**后端暂定基线，Android 联调待验收**。
 
-B06-A 已进入 main；B06-B/C/D 和 B07 沿 Draft 依赖交付，尚未合并。B07 在 v1 七字段信封内兼容增加战斗与结果字段，保留现有字段名称/类型和错误处理。客户端需要支持非空实体数组、新增结束原因和结果对象，忽略未知新增字段；只接受 B06-D 精确 payload 字段数的客户端须同步升级。当前不是 Android 组员已确认，C05 审核及双机验收仍待完成。规则和复现见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。
+B06-A 已进入 main；B06-B/C/D、B07 和 B09 沿 Draft 依赖交付，尚未合并。B07 在 v1 七字段信封内兼容增加战斗与结果字段，保留现有字段名称/类型和错误处理。客户端需要支持非空实体数组、新增结束原因和结果对象，忽略未知新增字段；只接受 B06-D 精确 payload 字段数的客户端须同步升级。当前不是 Android 组员已确认，C05 审核及双机验收仍待完成。规则见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)，恢复/事务及实际测试见 [B09 指南](server/B09_运行中断线恢复与安全续战.md)。B09 保留 v1 七字段，heartbeatTimeoutMs 从 null 变为 30000，增加 RECONNECT_TIMEOUT 结束原因和 RUNNING/结果 RESUME 语义；Android 解析与生命周期须联合审核。
 
 ## 正式账号 HTTP（A2/A3 已合并，待跨端审核）
 
@@ -46,18 +46,18 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 不接受 Query、Cookie、Basic 或 Refresh Token 作为认证来源。客户端不得把 Token 放入 URL；Query 中的 playerId 也不影响身份。握手路径要求 authenticated，保留默认同源检查，未开放跨域浏览器客户端。
 - Spring 默认握手把 HTTP `Authentication` 作为 WebSocket principal；Handler 从其内部 `AuthenticatedPlayer` 取得真实 playerId。每个玩家只登记当前连接，新连接替换后关闭旧连接（1008）。旧关闭/错误回调只能条件删除自己的映射，不影响新连接。
 - G03-S1 在连接登记前再次复核认证，并在 CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME/START_GAME 前校验数据库中的当前 Access 哈希、账号状态、会话、版本及有效期。同玩家认证变更与这些操作在单 JVM 内串行化，认证事务提交完成后才释放协调锁。
-- Access 到期、Refresh 轮换、退出、新登录、重放撤销及账号禁用均使旧授权失效。旧连接下一条房间命令返回 `ERROR / UNAUTHENTICATED` 并关闭 1008；认证查询失败返回 `ERROR / AUTH_SERVICE_UNAVAILABLE` 并关闭 1011。ERROR 的 requestSeq 对应来包合法数值序号。认证拒绝优先于该房间命令的业务/序号错误；失效授权绝不以业务校验失败为理由继续存活。
+- Access 到期、Refresh 轮换、退出、新登录、重放撤销及账号禁用均使旧授权失效。旧连接下一条房间命令返回 `ERROR / UNAUTHENTICATED` 并关闭 1008；认证查询失败返回 `ERROR / AUTH_SERVICE_UNAVAILABLE` 并关闭 1011。扫描可能先关闭连接，因此不保证出现 ERROR；未收到错误不能证明命令已接受。ERROR 的 requestSeq 对应来包合法数值序号。认证拒绝优先于该房间命令的业务/序号错误；失效授权绝不以业务校验失败为理由继续存活。
 - 拒绝时立即阻止该连接后续命令、标记成员离线并清除 ready；网络发送/关闭在业务锁外。消息因网络故障或队列满可能无法送达，物理关闭没有时限保证，成员离线不等待关闭回调。保持原 WAITING 30 秒保留期、条件删除和 RESUME 规则。
-- 空闲连接和 PING 不执行数据库复核，不新增后台认证扫描或撤销推送；已提交的准备状态不会在 HTTP 退出时立即重置，要等房间命令检测失效、连接替换或断线。B06-D 网络开局在认领请求后退出上述单人边界，再由 B06-C 双人边界共同复核双方并原子发布。静默断网心跳检测仍未实现。直接 SQL 禁用只保证下一次查询看到提交后拒绝，不参与应用锁的线性化。
+- PING 不执行数据库复核。B09 复用每秒扫描，检查当前 Binding 有效期/失效状态及最近合法活动；应用内认证变更在提交边界失效旧 Binding，扫描尝试关闭空闲旧连接。WAITING 的 ready 在离线清理时重置，RUNNING 按下节区分可恢复轮换与真正撤销。B06-D 网络开局仍退出单人边界后执行双人最终复核。直接 SQL 禁用只保证下次数据库查询看到提交后拒绝，不参与应用锁的线性化。
 - B02.2-A 基线只实现 `PING`；B03-A 在此基础上增加下节房间消息。`PING` 的 payload 仍必须为 `{}`，roomId/playerId/tick 仍必须为 null（即使玩家已在房间内）；PONG 的这三个字段也为 null，只带 requestSeq/serverTimeMs。
 
 ### G03 在线授权与重连约束（WAITING 已实现）
 
 - Token 失效后停止使用旧凭据。Access 到期按 single-flight 刷新；refresh 失效、重放或刷新响应丢失则密码登录，不重复旧 refresh。新 WS 携带有效 Access，登记时再次查库并在 cleanup 后检查到期。
 - Refresh 轮换、退出、新登录、重放撤销和禁用后的旧 WS，下一条房间命令以 `UNAUTHENTICATED` / 1008 拒绝；查询故障为 `AUTH_SERVICE_UNAVAILABLE` / 1011。拒绝同时清 ready 并按 WAITING 离线保留，不依赖物理关闭回调。ERROR 可能因传输失败而未送达，1008 也可能是连接替换，不能只凭关闭码区分原因。
-- 客户端退出或刷新时主动停用/关闭旧 WS，原子保存新凭据。离线退出提示服务器撤销尚未确认；客户端配合不能代替服务端授权。服务端没有空闲扫描/HTTP 撤销主动通知，PING 不查库，不能用仍收到 PONG 推断授权有效。
+- 客户端退出或刷新时主动停用/关闭旧 WS，原子保存新凭据。离线退出提示服务器撤销尚未确认；客户端配合不能代替服务端授权。B09 已有内存失效/心跳扫描，但没有新增 HTTP 撤销消息类型；PING 不查库，不能用仍收到 PONG 推断授权有效。
 - 新连接不自动恢复房间。有效身份重新握手后，新连接 seq 从 1 开始，在原 WAITING 剩余 30 秒窗口发送 RESUME，应用 ROOM_STATE 后重新准备；窗口从服务端识别断线开始，不因刷新重新获得完整窗口。
-- 受协调认证变更与整次房间操作排序；到期按最终准入时钟判断，详见文末 G03-S2 规则。外部直接 SQL 只在下一次查询看到提交后拒绝，不享有同等线性化；多实例、未来排队输入/方向停止另行验收。
+- 受协调认证变更与整次房间操作排序；到期按最终准入时钟判断，详见文末 G03-S2 规则。外部直接 SQL 只在下一次查询看到提交后拒绝，不享有同等线性化；多实例仍待验收；当前 JVM 的排队输入与方向停止已由 B06-B/C/D、B07、B09 验证。
 
 真实后端专项已覆盖 logout → 旧 READY 拒绝及 WAITING 恢复、refresh → 旧 JOIN 拒绝、延迟登记与旧回调、数据库故障与受控并发，见 [红绿矩阵](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s1)。Android 联调仍未执行；客户端应按上述实际行为验证错误展示与恢复流程。
 
@@ -102,7 +102,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 - 房主主动离开或恢复超时：删除房间和全部玩家索引，原在线成员收到 `state=CLOSED`、`members=[]` 的最终 ROOM_STATE。CLOSED 只是销毁通知，服务器不保留关闭房间对象；双方 WebSocket 继续可用，可创建/加入其他房间。
 - `RESUME`：信封填原 roomId，payload 为 `{}`。必须是已保留的成员且未超时；恢复绑定当前连接并广播完整 ROOM_STATE。同一当前连接重复 RESUME 可幂等同步状态。
 - 所有房间操作成功都使用 ROOM_STATE 同步，信封 roomId 为对应房间码，playerId/tick 为 null，payload 使用下文列出的字段。无需 PLAYER_JOINED/PLAYER_LEFT。离线成员不接收广播；已断开或被替换的连接不继续发送队列中的消息。
-- 每条连接最多排队 256 条消息，全部消息由异步发送器处理。快照容量不足允许丢弃新快照；关键消息无法入队则立即撤销资格，清积压并关闭 1013，不保证 ERROR/结束必达。单进程最多保留 128 条连接发送状态（含等待在途发送退出的旧连接），8 个工作线程、最多 128 个待执行任务、每连接最多一个 drain；无重复 pendingSends 队列。Tomcat 阻塞写超时为 2000 ms。WAITING 可按原窗口恢复；RUNNING 本局安全终止，不能 RESUME 战斗。这些限制不是静默网络黑洞心跳检测。
+- 每条连接最多排队 256 条消息，全部消息由异步发送器处理。快照容量不足允许丢弃新快照；关键消息无法入队则立即撤销资格，清积压并关闭 1013，不保证 ERROR/结束必达。单进程最多保留 128 条连接发送状态（含等待在途发送退出的旧连接），8 个工作线程、最多 128 个待执行任务、每连接最多一个 drain；无重复 pendingSends 队列。Tomcat 阻塞写超时为 2000 ms。WAITING 按原窗口恢复；B09 RUNNING 可恢复传输故障进入 30 秒离线窗口。容量限制与下述心跳检测各自生效。
 - 房间消息的 ERROR 信封 roomId 统一为 null，不回显未验证的房间；payload.requestSeq 仍关联原请求。广播 ROOM_STATE 不带 requestSeq，客户端依据本连接递增 seq 应用完整状态。
 
 ### 断线、替换与到期
@@ -113,7 +113,7 @@ Token 为 aw_at_/aw_rt_ 加 43 位规范 Base64URL，数据库只留安全哈希
 
 `now >= reconnectDeadline` 就不可恢复；处理新请求和建立新连接前会先清理到期成员。另有 Spring 每轮完成后间隔 1 秒的定时扫描，无请求时也清理，通知时间可能受调度和网络发送延迟影响。房主到期关闭房间，普通成员到期释放名额并重置房主准备。
 
-ROOM_STATE 中 `heartbeatIntervalMs=10000` 只是建议客户端发送 JSON PING 的间隔；`heartbeatTimeoutMs=null` 明确表示**未实现心跳超时检测**，`reconnectGraceMs=30000` 是已实现的恢复窗口。无关闭/传输错误回调的静默网络黑洞不会因未收到 PING 自动离线，30 秒也不会从客户端实际掉网时间开始计算。不能把心跳建议值当作故障检测能力。
+ROOM_STATE 中 `heartbeatIntervalMs=10000` 是建议 JSON PING 间隔，B09 的 `heartbeatTimeoutMs=30000` 是真实合法活动超时，`reconnectGraceMs=30000` 是识别离线后另起的恢复窗口。连接认证登记时初始化活动时间，只有当前有效内存授权下被接纳的合法应用消息更新；无效 JSON、旧 seq、错误 payload、未知类型和无效授权不能续命。每秒扫描在 `now >= lastActivity + 30000ms` 时立即移除输入资格并尝试关闭物理连接，不依赖 TCP 回调。实际通知会受扫描/网络延迟影响；窗口从服务端首次确认离线起算，不从客户端实际掉网时刻起算。PING/PONG 不是数据库认证或 Token 续期。
 
 ### 业务错误码
 
@@ -123,7 +123,7 @@ ROOM_STATE 中 `heartbeatIntervalMs=10000` 只是建议客户端发送 JSON PING
 - `RESUME_EXPIRED`：指定房间没有该账号可恢复的成员身份，或窗口已到期；不泄露其他玩家的归属。
 - `INVALID_INPUT`：未知或尚未实现消息、无效房间码、错误的 payload 字段/类型。非法身份字段、版本及序号继续遵守前节校验顺序。
 
-B06-D 已接入下节战斗消息。PLAYER_JOINED/PLAYER_LEFT、GAME_EVENT、战斗重连、排行榜、持久化房间及多实例共享仍未实现。重启丢失房间，旧 RESUME 返回 RESUME_EXPIRED。仅低频命令、连接登记与最终双人开局复核 MySQL；高频输入和 40 ms 循环使用当前 Binding、原会话、成员、matchId 和期限进行内存资格复核。
+B06-D 已接入下节战斗消息。PLAYER_JOINED/PLAYER_LEFT、GAME_EVENT、排行榜、持久化房间及多实例共享仍未实现；战斗恢复见 B09 章节。重启丢失房间，旧 RESUME 返回 RESUME_EXPIRED。仅低频命令、连接登记与最终双人开局复核 MySQL；高频输入和 40 ms 循环使用当前 Binding、原会话、成员、matchId 和期限进行内存资格复核。
 
 ### 可执行的双客户端顺序
 
@@ -157,13 +157,13 @@ B 主动离开使用 seq=3、type=LEAVE_ROOM、payload={}；A/B 都收到只剩 
 
 ## B06-D 网络开局和最小终止（后端实现，跨端待审核）
 
-四态为 `WAITING → RUNNING → FINISHED → CLOSED`。FINISHED 后立即 CLOSED，释放房间和两个玩家索引；不保留可恢复的战斗结果。READY 不自动开局。房主使用当前可信连接发送有效房间码、`payload={}` 的 START_GAME，只有双方在线、READY 且双人最终授权有效时才能发布唯一对局。非房主、单人、未准备、并发重复请求返回 INVALID_STATE；候选或授权失败不发布世界，也不修改 WAITING 成员准备状态（认证拒绝后的断线清理仍按安全规则发生）。
+四态为 `WAITING → RUNNING → FINISHED → CLOSED`。FINISHED 后立即 CLOSED，释放房间和两个玩家索引；B09 只另存短时有界的自然 MatchResult，不保留关闭的房间/loop。READY 不自动开局。房主使用当前可信连接发送有效房间码、`payload={}` 的 START_GAME，只有双方在线、READY 且双人最终授权有效时才能发布唯一对局。非房主、单人、未准备、并发重复请求返回 INVALID_STATE；候选或授权失败不发布世界，也不修改 WAITING 成员准备状态（认证拒绝后的断线清理仍按安全规则发生）。
 
 START_GAME 先维持认证拒绝优先级，在短临界区认领原始连接 seq；退出连接/房间锁和单玩家授权边界后，执行双人认证及原子发布。认证失败返回 UNAUTHENTICATED 并关闭 1008；查询失败返回 AUTH_SERVICE_UNAVAILABLE 并关闭 1011。任一参与者授权失败都可拒绝开局；错误不透露另一人的凭据。容量不足为 SERVER_BUSY，候选资源回收；构造等内部异常为 INTERNAL_ERROR 并关闭 1011。
 
 RUNNING 的 LEAVE_ROOM 沿用同一七字段信封和空 payload，以当前 roomId 表达主动退出。服务内重新核验认领时的原 Binding、原 roomId/matchId/loop 与成员身份后结束；旧请求不能作用于下一局。WAITING 的离开和 30 秒 RESUME 语义保持。
 
-断线、替换、应用内认证撤销或期限到达会在下一次步准入安全中止整局。仍有效的原参与连接收到 GAME_ENDED；已经撤销/过期的原连接关闭 1008，被替换的旧连接没有补发特权，新连接没有旧局发送资格。可能已经准入的在途帧允许完成；网络故障时不承诺终止消息必达。客户端收到 GAME_ENDED 或连接关闭即停发本局操作、清方向及渲染缓存，按 matchId 幂等封闭本局，之后拒绝旧快照；重新建房，不尝试 RUNNING 恢复。PING/PONG 不证明授权仍有效。
+断线、发送失败、连接替换、Access 到期及正常 Refresh 在 B09 中进入可恢复离线；Logout、新登录、重放撤销、禁用和绝对会话到期仍安全中止原局。有效参与者接收 GAME_ENDED；无效原连接没有绕过授权补发的特权，新连接须显式 RESUME 才取得投递资格。已准入的单次发送/游戏步允许完成，恢复提交之后旧输入/Flight 不能重新接管。网络故障不承诺终止消息必达。连接关闭时先停止本地输入并尝试合法恢复；收到 GAME_ENDED 才幂等封闭本局、清缓存并忽略旧快照。具体截止、结果和撤销见 B09 章节。
 
 ## WebSocket 消息信封
 
@@ -178,11 +178,11 @@ RUNNING 的 LEAVE_ROOM 沿用同一七字段信封和空 payload，以当前 roo
 
 ## 上行消息
 
-- CREATE_ROOM、JOIN_ROOM、READY、PING、WAITING RESUME 的字段沿用上述大厅契约；difficulty 驱动 B07 的 EASY/MEDIUM/HARD 生命、生成、射击和 Boss 参数。
+- CREATE_ROOM、JOIN_ROOM、READY、PING、RESUME 的字段沿用上述大厅契约；difficulty 驱动 B07 的 EASY/MEDIUM/HARD 生命、生成、射击和 Boss 参数。
 - START_GAME：有效当前 roomId，payload 严格为 `{}`，房主当前连接发起。
 - MOVE_INPUT：payload 严格为 `{"matchId":"当前局 UUID","axisX":0.6,"axisY":-0.8}`。分量必须为有限数值且在 [-1,1]，拒绝字符串、NaN、Infinity、未知/多余字段。playerId 仅从已认证会话取得，上行 playerId/tick 必须为 null。不接受坐标、伤害或客户端速度。
 - ACTION_INPUT：payload 严格为 `{"matchId":"当前局 UUID","action":"DASH"}`，不接受其他动作或坐标。B07 已实现权威冲刺、独立冷却和无敌窗口，精确顺序见下节。死亡或冷却中的动作不产生额外效果；重放 seq 仍拒绝。
-- LEAVE_ROOM：当前 roomId，payload 严格为 `{}`。WAITING 按大厅规则离开，RUNNING 的合法参与者主动结束本局。RESUME 仍只允许 WAITING。
+- LEAVE_ROOM：当前 roomId，payload 严格为 `{}`。WAITING 按大厅规则离开，RUNNING 的合法参与者主动结束本局。RESUME 支持 WAITING、原会话 RUNNING 恢复和短时自然结果领取，payload 均为 `{}`，客户端不能指定 playerId、Binding 或 matchId。
 
 MOVE/ACTION 与 PING、房间命令共享原始连接 seq。输入队列每房 128 项、每步最多检查 32 项；每玩家每固定秒最多 100 次输入尝试。限流返回 RATE_LIMITED、队满返回 INPUT_QUEUE_FULL，已消费原始 seq 不能重放。旧 session/Binding、错误 roomId/matchId、非成员、已停止 loop 或过期资格返回 INVALID_STATE，失效后的已排队输入在步准入丢弃。
 
@@ -192,28 +192,28 @@ MOVE/ACTION 与 PING、房间命令共享原始连接 seq。输入队列每房 1
 1. **方向与步长。** 原始分量在 `[-1, 1]`，由 `hypot(axisX, axisY)` 求长度。长度 ≤ 0.1 清除普通移动方向，包含精确回中。死区外归一化，任意角度同速。服务端每 40 ms 逻辑步以 240 逻辑单位/秒推进，空旷处走 9.6 单位。消息携带方向，权威中心由世界积分和钳制。晚到只计算一步。
 2. **场地与精度。** 两架飞机独立移动，完整逻辑矩形留在 512 × 768 场地内。内部中心与快照保留小数。B07 碰撞沿用旧整数命中盒投影；小数中心始终是积分来源，不会因投影或冲刺回跳。多人道具、冻结/减速暂缓。
 3. **持续方向与两类时限。** 队列 TTL 是 1000 ms。MOVE 控制时限为服务端成功入队起算 250 ms，达到时在步提交前清除。达到控制时限才消费的 MOVE 直接丢弃。空队列可沿用有效方向，DASH、PING 不刷新方向。客户端持杆刷新可用 50 ms 作为联调起点，频率与抖动容差待双方测量。
-4. **资格检查。** 提交、消费及沿用方向均复核当前 RUNNING 对局、成员、连接和内存授权代际。连接替换、移除、关闭、成员控制解绑、Access 到期或应用内认证变更失效后，B06-C 在下一次步准入中止当前对局，空输入时也执行检查。已准入的计算允许完成，其结果由当前对局边界决定是否接纳。G03 的 WAITING 查库门禁独立保留。
+4. **资格检查。** 提交、消费及沿用方向均复核当前 RUNNING 对局、成员、连接和内存授权代际。连接替换、移除、关闭、成员控制解绑、Access 到期或应用内认证变更失效后，B09 在下一次步准入清除控制并进入离线窗口；真正撤销/绝对会话到期仍中止，空输入时也执行检查。已准入的计算允许完成，其结果由当前对局边界决定是否接纳。G03 的 WAITING 查库门禁独立保留。
 5. **同一步顺序。** 依 FIFO 检查最多 32 项，保留 MOVE 和 DASH 的审计顺序。对每名玩家，最后一条有效 MOVE（含回中）决定该步普通移动。中间方向没有额外路径段。B07 在 DASH 的 FIFO 位置捕获前序有效方向，以步首精确坐标为起点。每玩家本步首个有效动作决定冲刺方向，后面的 MOVE 不改变这次冲刺。冲刺覆盖该步普通位移，沿固定方向每步 25 单位、持续 6 步（240ms）；回中时向上。结束当步进入 6 步无敌计数，随后各步先递减再碰撞，减到 0 当步可受伤并置冷却 125 步（5 个逻辑秒）。冷却步首仍大于 0 的请求拒绝生效，归零后下个动作才可触发。没有旧单机的位置恢复；冷却、无敌与位移以快照为准。
 
-MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 payload 并单独映射网络 DTO；战斗恢复待 B09。
+MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 payload 并单独映射网络 DTO；战斗恢复已由下节 B09 接入。
 
 ### 内部 FIFO、outbox 与终止顺序
 
-单一 Spring 事件消费者读取容量 256 的内部 FIFO，锁外转换 DTO，再进入每连接统一 outbox；游戏线程不发送网络。开局保存原双方 Binding 的投递上下文（最多 256 份），结束事件处理后回收。原房间索引删除后仍可向有效原参与者投递，不能转投新房间或新连接。
+单一 Spring 事件消费者读取容量 256 的内部 FIFO，锁外转换 DTO，再进入每连接统一 outbox；游戏线程不发送网络。开局保存原双方 Binding 的投递上下文（最多 256 份），结束事件处理后回收。原房间索引删除后仍可向有效参与者投递，不能转投新房间；B09 只在显式恢复提交中更新本局收件人。
 
-每连接先发送 GAME_STARTED，再发送同局严格递增 tick 的 SNAPSHOT。内部结束立即封闭已出队/已排队快照的后续准入；结束事件进入 outbox 时清除尚未发送的本局快照。已经准入的单次发送返回后，才能发送 GAME_ENDED。所有消息在同一个串行发送路径生成全连接 seq，快照可能跳 tick，但已发送的 seq 连续递增。关键消息不能安全排队或发送时关闭连接，不无限重试。投递转换异常关闭受影响连接、终止相应局并继续消费其他事件；不可恢复的消费者故障停止战斗服务并清理投递上下文，记录有限日志。
+每连接先发送 GAME_STARTED，再发送同局严格递增 tick 的 SNAPSHOT。内部结束立即封闭已出队/已排队快照的后续准入；结束事件进入 outbox 时清除尚未发送的本局普通快照；B09 恢复三帧中的全量基线保留在紧随其后的自然结束之前。已经准入的单次发送返回后，才能发送 GAME_ENDED。所有消息在同一个串行发送路径生成全连接 seq，快照可能跳 tick，但已发送的 seq 连续递增。关键消息不能安全排队或发送时关闭连接，不无限重试。投递转换异常关闭受影响连接、终止相应局并继续消费其他事件；不可恢复的消费者故障停止战斗服务并清理投递上下文，记录有限日志。
 
 ## 下行消息
 
 - ROOM_STATE、ERROR：原契约不变。START_GAME 成功以 GAME_STARTED 表示进入 RUNNING。
 - GAME_STARTED：payload 仍为 matchId、worldWidth=512、worldHeight=768、tickMs=40；信封 tick=null。
-- SNAPSHOT：tick 为真实逻辑步，从 1 递增，允许反压跳步。players 保留 playerId/entityId/x/y/width/height/hp/maxHp/valid，新增 score、bossDamage、dashTicks、invincibleTicks、cooldownTicks、invincible。valid=false 表示死亡；出生位置仍为 (170,685)、(341,685)，EASY/MEDIUM/HARD 初始 HP 分别 1200/1000/800。
+- SNAPSHOT：tick 为真实逻辑步，普通实时广播从 1 递增；B09 恢复可返回初始 tick=0 或当前已接纳 tick，之后实时快照严格增加，允许反压跳步。players 保留 playerId/entityId/x/y/width/height/hp/maxHp/valid，新增 score、bossDamage、dashTicks、invincibleTicks、cooldownTicks、invincible。valid=false 表示死亡；出生位置仍为 (170,685)、(341,685)，EASY/MEDIUM/HARD 初始 HP 分别 1200/1000/800。
 - enemies：普通和精英敌机，不重复包含 Boss。bullets：玩家弹与敌弹共用数组，以 kind 区分 HERO_BULLET / ENEMY_BULLET。boss：没有则 null，存在则为单个 Boss 对象。
 - enemies/bullets/boss 的实体字段统一为 entityId、ownerPlayerId、kind、x/y、width/height、hp/maxHp、power、valid。玩家弹 ownerPlayerId 为账号 UUID，敌机/敌弹/Boss 为 null。飞机 power=null，子弹 hp/maxHp=null。kind 使用 Core 的稳定枚举名。用 matchId+entityId 识别实体；实体编号从玩家 1/2 开始，之后单调递增且局内不复用。
 - props 仍为 []；B07 没有道具、升级和 GAME_EVENT 音画系统，不把空数组描述成已经完成的功能。
 - GAME_ENDED：保留 matchId、reason、ranked、results；results 现在含双方各一项 `{playerId,score,bossDamage}`。新增 difficulty、outcome、leaderboardEligible、finalTick、endedAtMs、bossKillerPlayerId。信封 tick=finalTick，表示最后被生命周期接纳的逻辑步，可大于最后排队/接收的快照步。endedAtMs 是服务端结束时间。双方结果内容完全相同，各自的连接 seq 可以不同。
 
-`ranked=false` 在 B07 始终成立，表示未确认持久化为在线榜成绩。`leaderboardEligible=true` 仅表示未来 B10 的业务资格，绝不表示已经写入 MySQL。B10 接管同一不可变 MatchResult 后还须验证事务、幂等和发布状态，不得把资格直接当成写库成功。
+`ranked=false` 在当前 B07/B09 实现始终成立，表示未确认持久化为在线榜成绩。`leaderboardEligible=true` 仅表示未来 B10 的业务资格，绝不表示已经写入 MySQL。B10 接管同一不可变 MatchResult 后还须验证事务、幂等和发布状态，不得把资格直接当成写库成功。
 
 <a id="战场与结算提案"></a>
 ## B07 已实现的共享战斗与结算规则
@@ -223,18 +223,25 @@ MOVE 不含 `action`，ACTION/DASH 不含 `axisX/axisY`。B06-D 已严格解析 
 3. 最后一次有效伤害使目标 HP=0 的玩家获得奖励：普通/精英 10、Boss 100，无升级奖励。bossDamage 只累计实际扣除的 HP，不含过量伤害；最终击毁者另在 bossKillerPlayerId 中给出。冲刺期间及冲刺后无敌计数 >4 的窗口可撞毁普通敌机并得 10 分；普通机身撞击致死但不给分。Boss 机身碰撞沿用致死规则，且保留 Boss 让队友继续战斗。
 4. EASY 无 Boss，在 1500 步（60 个逻辑秒）存活结束。MEDIUM/HARD 团队分数达到 100/120，或到第 500 步（20 个逻辑秒），生成唯一 Boss；HP 分别 180/250，横移与环射复用旧实体。首个 Boss 被击败即结束，不循环生成下一只。HARD 保留更高敌机 HP、数量、速度递进及更快敌方射击；不宣称完整复刻单机种类、道具与成长。
 5. 自然终局：BOSS_DEFEATED → VICTORY，ALL_PLAYERS_DOWN → DEFEAT，TIME_LIMIT → COMPLETED；这三种 leaderboardEligible=true。同一步 Boss 击败与全部阵亡时，以已完成 Boss 目标的 VICTORY 优先。
-6. 主动退出继续用 CANCELLED → ABORTED；PARTICIPANT_INELIGIBLE、STEP_FAILED、RESULT_FAILED、SCHEDULER_FAILED、SHUTDOWN 也为 ABORTED、资格 false。旧内部 COMPLETED 是手动生命周期结束，仍归 ABORTED，不能伪装为自然胜利。正常 Refresh/Access 到期仍使原 Binding 失效并中止，B09 才处理安全续接。
+6. 主动退出继续用 CANCELLED → ABORTED；PARTICIPANT_INELIGIBLE、RECONNECT_TIMEOUT、STEP_FAILED、RESULT_FAILED、SCHEDULER_FAILED、SHUTDOWN 也为 ABORTED、资格 false。旧内部 COMPLETED 是手动生命周期结束，仍归 ABORTED，不能伪装为自然胜利。正常 Refresh/Access 到期使原 Binding 失效，但 B09 保留原局用于合法续接；绝对会话期限不延长。
 7. 步结果与结束在同一个 RoomManager Monitor 内竞争。退出先取得结束权，则在途步全部丢弃，结果使用此前已接纳状态；自然步先接纳并结束，则之后退出不能改变结果。内部快照队列满可以丢帧，但仍接纳最新权威状态，结束使用预留槽位，不丢最终分数。世界计算继续只受原 CAS 保护，不在共享锁内碰撞、查库或发网络。
 
-## 战斗重连和去重提案（未实现）
+<a id="战斗重连和去重提案未实现"></a>
+<a id="b09-running-recovery"></a>
+## B09 已实现的心跳、运行中恢复与安全续战
 
-- 保留期内使用同一玩家身份建立新连接并发送 `RESUME`。Access 过期先刷新，refresh 失效则密码登录原账号；WAITING 恢复已由 B03-A 实现，下述战场恢复待 B09 实现。服务端在房间循环中核验身份、接管成员连接并使旧连接及其待处理输入失效。掉线期间战场继续推进，离线玩家保留飞机与分数，停止采纳其输入及自动射击。
-- 恢复方依次收到 `ROOM_STATE`，若在 `RUNNING` 再收到该局的 `GAME_STARTED` 和当前全量 `SNAPSHOT`，若已 `FINISHED` 则收到保留的 `GAME_ENDED`。过期或房间回收返回 `RESUME_EXPIRED`。客户端接管新连接后清除旧快照及插值缓存，以全量快照重建渲染，随后发送新的操作意图；旧连接的输入和音画事件无需重放。
-- 房间执行者在应用输入时复核连接归属、当前 `matchId` 和可操作状态。连接 `seq` 只用于同一连接的去重，比分和成绩由对局标识关联。
+1. **两个独立时间段。** 最近合法活动满 30 秒由原每秒扫描认定超时；从首次确认可恢复离线起另保留 30 秒。传输关闭、发送失败、同账号有效连接替换及正常轮换也可直接触发离线。`now >= reconnectDeadline` 拒绝恢复；反复新建 WS 不延期。PING 建议每 10 秒，非法消息不能更新活动时间；物理 TCP 仍开着也会被检测。
+2. **离线仍是原比赛。** 保留 roomId/matchId/playerId、飞机、HP、得分、Boss 贡献和原 loop/world。清队列输入、准入记录和持续方向；不接受新 MOVE/DASH、不产生新自动射击。原在途子弹仍飞行，原 DASH/冷却继续，飞机仍会受伤，队友和世界继续推进。不补算掉线操作，不凭空无敌。
+3. **新连接显式恢复。** 有效 Access 握手并重新数据库复核，新连接 seq 从 1 开始；向原 roomId 发 RESUME、payload={}、playerId/tick=null。RUNNING 必须是原 sessionId/authVersion，且当前 Binding 未替换、原局/成员及期限仍有效；不能仅凭 playerId 恢复。成功原子更新控制、participants、MatchDelivery 和 Flight。正在计算或尚未接纳的游戏步返回 SERVER_BUSY，使用下一 seq 退避重试；不得重发旧 seq 或先发战斗输入。
+4. **接收顺序。** 恢复者依次取得完整 ROOM_STATE → 同 matchId 的 GAME_STARTED → 最新已接纳不可变 settledWorld 对应的全量 SNAPSHOT；未产生第一步时 tick=0。之后只接纳更大的实时 tick。清旧插值/实体缓存，以全量状态重建，再发新操作。重复同一有效连接 RESUME 是幂等状态同步，可能再次收到相同 tick 的基线，不重置世界/控制/期限；旧 Flight 的迟到快照不能覆盖新基线。恢复基线不会被紧随其后的 GAME_ENDED 清掉；替换/撤销仍能阻止尚未发送的恢复帧。
+5. **正常 HTTP Refresh。** `/api/v1/auth/refresh` 仍 single-flight 轮换 Access/Refresh，sessionId/authVersion 不变；旧 Access 新鉴权和新操作拒绝。提交前先失效旧 Binding、标 pending 并停止旧控制；提交完成后只有数据库重新确认有效的凭据可建 WS/RESUME。新 WS 仍需显式恢复，不新增 REAUTH。轮换前失败不触碰游戏；围栏后回滚不复活旧 Binding，原凭据须重新查库建连接；提交结果不明也不能凭缓存推断成功。响应丢失不得重放旧 Refresh；密码重登产生新会话，不能继承原 RUNNING。
+6. **真正撤销与截止。** Logout、新登录替换、禁用、Refresh 重放在协调事务边界拒绝旧操作，成功撤销后结束原局；绝对会话到期亦不准恢复。恢复窗口到期：RECONNECT_TIMEOUT → ABORTED，leaderboardEligible=false、ranked=false，资源只回收一次。主动退出、自然结束和超时在同一生命周期锁竞争；已准入的步/发送边界不能解释为恢复后允许旧授权操作。
+7. **离线期间自然结果。** 队友击败 Boss或双方阵亡等自然结束不等重连；房间与运行时正常回收。服务器最多保留 512 个按账号/原 sessionId/authVersion 隔离的不可变结果条目，期限取结束后 30 秒与该成员原离线截止的较早者，容量满淘汰最早条目。合法 RESUME 直接返回对应 GAME_ENDED，不伪造 RUNNING 三帧。到期/淘汰/不匹配/已进入新房返回 RESUME_EXPIRED；创建/加入新房、撤销及扫描清理旧结果。主动退出、安全中止和恢复超时不生成可领取结果。
+8. **边界。** 单 JVM 内存能力，重启丢失；数据库查询在玩家协调锁内、共享 Monitor 外，40 ms 循环不查库。原有有界队列、8 个发送线程、单 drain 和结束预留容量不变。这里只保证后端已测路径，Android UI/双真机、WSS、跨 JVM 和持续压测待验收。源码、事务异常和真实网络证据见 [B09 中文指南](server/B09_运行中断线恢复与安全续战.md)。
 
 ## JSON 示例
 
-以下为 B07 可执行结构，房间码、玩家 UUID、matchId、seq 和 tick 以真实响应为准。两个账号分别登录，以各自 Bearer 建立连接，上行 seq 各自从 1 开始。
+以下为 B07/B09 可执行结构，房间码、玩家 UUID、matchId、seq 和 tick 以真实响应为准。两个账号分别登录，以各自 Bearer 建立连接，上行 seq 各自从 1 开始。
 
 A 创建、B 加入；各自发送 READY（seq=2）：
 
@@ -277,7 +284,7 @@ B 使用自己下一条 seq 主动退出；双方显示真实分数并标识中�
 {"version":1,"type":"GAME_ENDED","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":14,"tick":8,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","reason":"CANCELLED","ranked":false,"results":[{"playerId":"705badfc-99b7-4bdb-a477-151bc1e7cb26","score":0,"bossDamage":0},{"playerId":"8b9d705e-9211-4791-9372-df476e0a0144","score":0,"bossDamage":0}],"difficulty":"MEDIUM","outcome":"ABORTED","leaderboardEligible":false,"finalTick":8,"endedAtMs":1794800000000,"bossKillerPlayerId":null}}
 ```
 
-结束后双方可重新 CREATE_ROOM/JOIN_ROOM。旧 matchId 输入必须拒绝。WAITING RESUME 仍使用 roomId 和空 payload，RUNNING 无恢复保证。自动化真实 Boss、失败和时限路径见 `CoopBattleNetworkIntegrationTest`，原网络回归见 `BattleNetworkIntegrationTest`；慢连接门闩测试见 `BattleNetworkConcurrencyTest`，两类证据分别记录。
+结束后双方可重新 CREATE_ROOM/JOIN_ROOM。旧 matchId 输入必须拒绝。WAITING 与 RUNNING RESUME 均使用 roomId 和空 payload，RUNNING 的同会话规则及自然结果见 B09 章节。自动化真实 Boss、失败和时限路径见 `CoopBattleNetworkIntegrationTest`，原网络回归见 `BattleNetworkIntegrationTest`；慢连接门闩测试见 `BattleNetworkConcurrencyTest`，两类证据分别记录。
 
 
 ### B07 非空战场字段示例
@@ -391,6 +398,7 @@ B 使用自己下一条 seq 主动退出；双方显示真实分数并标识中�
 }
 ```
 
+<a id="b10-scores"></a>
 ## 在线成绩 REST 边界（未实现）
 
 - `GET /api/v1/leaderboards?mode=COOP&difficulty=MEDIUM&page=0&size=20` 查询榜单。模式取 `SOLO` 或 `COOP`，按得分降序、完成时间升序和记录 ID 稳定排序，仅包含可排名记录。
@@ -413,9 +421,9 @@ B 使用自己下一条 seq 主动退出；双方显示真实分数并标识中�
 1. 收到 UNAUTHENTICATED / 1008 时停止发送旧连接房间命令；1008 也可能表示同玩家连接替换，结合 ERROR/关闭原因处理，不能反复用旧 Access 重连。
 2. Access 到期且仍持有当前 Refresh 时，客户端以 single-flight 串行刷新，原子替换 Access/Refresh。普通 Refresh 不改变 sessionId，但旧 Access 对应 WS 已失去房间权限，必须用新 Access 建立新连接。
 3. HTTP logout、重新登录、Refresh 重放返回 INVALID_REFRESH_TOKEN 后按各自状态处理：主动退出清除凭据；被撤销或 Refresh 无效时重新登录。网络结果不明时不得并发重放已可能消费的 Refresh；严格重放会撤销赢家会话。
-4. 新连接序号从 1 开始，在剩余 30 秒窗口内用原 roomId 发送 RESUME；建立连接不会自动恢复，也不会延长窗口。成功后 ready=false，重新准备。RESUME_EXPIRED 后回大厅重新创建/加入，不能静默重放旧 READY/LEAVE_ROOM。
+4. 新连接序号从 1 开始，在剩余 30 秒窗口内用原 roomId 发送 RESUME；建立连接不会自动恢复，也不会延长窗口。WAITING 恢复后 ready=false，重新准备；RUNNING 按 B09 接收三帧基线后继续原局。RESUME_EXPIRED 后回大厅重新创建/加入，不能静默重放旧 READY/LEAVE_ROOM。
 5. AUTH_SERVICE_UNAVAILABLE / 1011 时展示服务暂不可用，退避后重新认证/建立连接；不要绕过错误沿用缓存身份提交操作。认证拒绝和网络关闭帧都可能丢失，客户端应容忍任一信号先到。
-6. 未在 Android 真机验收；协议仍待双方审核。当前服务器不对空闲连接主动推送 HTTP 撤销事件，Android 主动退出应自行关闭 WS。
+6. 未在 Android 真机验收；协议仍待双方审核。B09 扫描会清理失效空闲连接，但没有单独 HTTP 撤销消息类型；Android 主动退出仍应自行关闭 WS。
 
 在线失效 ERROR 示例（七字段 v1）：
 
@@ -428,6 +436,8 @@ B 使用自己下一条 seq 主动退出；双方显示真实分数并标识中�
 ```
 
 ## 版本记录
+
+- `v1 / B09`（2026-11-16，Draft #29，后端完成、Android 待确认）：新增真实 30 秒合法活动超时，heartbeatTimeoutMs 从 null 改为 30000；RESUME 增加原会话 RUNNING 的三帧全量基线与自然结果领取，允许初始 tick=0；增加 RECONNECT_TIMEOUT → ABORTED。正常 HTTP Refresh 轮换后新 WS 显式恢复，撤销不允许继承原局。七字段信封、REST 路径和既有字段名称保持，Android 须适配数值超时、tick=0/重复基线、新结束枚举和恢复状态机。下述旧版本记录按当时范围保留。
 
 - `v1 / B07`（2026-11-16，后端增量，Android 待确认）：真实共享战斗、FIFO 方向 DASH、三档难度及一次权威结算。玩家新增分数/贡献/技能状态，enemies/bullets/boss 填入真实实体，results 填入双方成绩；新增自然结束原因、outcome/资格/finalTick/endedAtMs。保留七字段和既有字段类型，ranked 仍 false。Android 必须适配新增字段、非空数组和枚举；若组员已有严格旧解析器，双方先完成兼容审核再集成。
 

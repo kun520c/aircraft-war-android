@@ -1,5 +1,7 @@
 # 架构与工程案例交接
 
+> **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [工程档案 H/P/D/R/V](../../server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md) · [开发进度](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。以下引用固定源码提交；涉及 B06-B 的 `25e7a6e...` 是 #23 Draft，不属于当前 main。P 条目是开发/审查发现及构造测试，**没有证据表明发生过线上事故**。
 
 ## G03｜认证状态与 JVM 房间状态协调

@@ -1,5 +1,7 @@
 # B02-A2/A3：正式玩家认证实现、测试与源码学习导航
 
+> **历史阶段记录：** 本文反映 B02-A2/A3 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+
 日期：2026-11-11（Asia/Shanghai）。开发目录：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android`。分支：`feature/server-account-auth`。本轮停在 HTTP 账号认证，不进入 B02.2、B03，不改 Android/Core 源码。
 
 ## 1. 交付与基线

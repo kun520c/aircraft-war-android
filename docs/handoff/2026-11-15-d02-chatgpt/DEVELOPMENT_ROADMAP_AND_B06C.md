@@ -1,5 +1,7 @@
 # 后续路线与 B06-C 实施交接
 
+> **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [长期路线图](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md) · [B06-B 指南](../../server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md) · [工程档案](../../server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)。本页是阶段任务和验收建议，动手前须重新核实远端及已有评审；不代替双方公共接口审核。
 
 ## 前置：选对基线

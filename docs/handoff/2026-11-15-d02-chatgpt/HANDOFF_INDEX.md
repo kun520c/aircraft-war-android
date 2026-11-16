@@ -1,5 +1,7 @@
 # D02｜Aircraft War Android 新对话工程交接入口
 
+> **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+
 更新时间：2026-11-15（Asia/Shanghai）。本包为有时点的证据快照，不取代实时 Git、生产源码及现行协议。仓库为私有仓库；新对话若没有访问权限，可复制 [CHAT_CONTEXT_SUMMARY.md](CHAT_CONTEXT_SUMMARY.md)，并提供本包或授权后的固定链接。
 
 课程项目将桌面飞机大战迁移至 Android，目标包括双人共享战场、实时协作 Boss 战和在线排行榜。用户负责 Java 后端，队友负责 Android，双方共同维护 `game-core` 和协议。**目前不是已完成的双人联网游戏**：main 具备账号与等待大厅及内部基础，B06-B 的内部移动仍在 Draft；生产开局、战斗网络与跨端验收均待完成。

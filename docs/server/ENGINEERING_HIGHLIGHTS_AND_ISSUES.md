@@ -1,6 +1,6 @@
 # 飞机大战 Java 后端｜工程亮点、技术难题与设计决策档案
 
-> 2026-11-16 当前状态：G03-S1/S2 和 #15～#21 已进入 main `10fafc1a225640cb13aeb2120b543ec740f7479f`（业务集成 `902403f`）。B06-B 仅在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23)，B06-C 分支已验证内部开局、调度和结束闭环。B06-D 已交付最小真实战斗网络（Draft #27）；B07 已交付真实共享战斗、协作 Boss 和权威结果（[Draft #28](https://github.com/kun520c/aircraft-war-android/pull/28)，`DONE_DRAFT`），见 [B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md)。见 [D01 对齐收据](DOCUMENTATION_ALIGNMENT_20261115.md)和 [G03 最终集成证据](#p019-g03-s2-integration)。历史状态按原时点保留；P-019/V-002 的空闲通知、心跳、外部 SQL/多实例、真实网络负载和 Android 等验收仍开放。
+> **2026-11-16 当前状态：** main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，包含 B01～B06-A 与 G03。B06-B/C/D、B07 和 B09 在未合并 Draft 链；B09 `DONE_DRAFT`，[PR #29](https://github.com/kun520c/aircraft-war-android/pull/29)，已验证心跳、RUNNING 恢复、正常 Refresh 安全续战及撤销，Core 464 / Server 527 项全绿。当前入口见[中文导航](../文档导航.md)、[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)与 [Git 收据](GIT_INTEGRATION_TRACKER.md#b09-integration)。B08 OPTIONAL 用户暂缓，B10 PLANNED，个人能力 NEEDS_LEARNING；外部 SQL/多 JVM、Android 双真机、WSS、生产负载仍未验收。历史记录按原时点保留，下方当前 V 清单记录后续进展。
 
 
 > 长期维护主档案。首次建立：2026-11-12（Asia/Shanghai）。初次归档和 B03-A 发送设计复核的代码基线为 `88267e4aa22d886753e85e1644f8a8635b7d63fc`，分支 `feature/server-room-lobby`。
@@ -198,7 +198,7 @@ B06-A 双玩家世界已合入 main。B06-B 分支完成内部权威移动、授
 - **实际源码位置**：[WebSocketConfig][ws-config]、[BattleWebSocketHandler.afterConnectionEstablished/processMessage][handler]、[ConnectionRegistry.replace/remove][registry]。
 - **PR / Commit 证据**：[PR #14][pr14] / [7f92120][c-7f92120]；[PR #15][pr15]增加注册表临界区。
 - **已验证的测试或行为**：[BattleWebSocketIntegrationTest][ws-test]双账号真实登录、PING/PONG、握手拒绝、重复seq、4096字节/分片/多字节；[ConnectionRegistryTest][registry-test]迟到回调与close失败。
-- **边界及后续修复**：B02.2-A 当时仅握手认证；后续 G03 已对连接登记与 WAITING 受保护命令重新授权，见 [P-019](#p019-g03-s1)。自然到期、退出或禁用仍不会主动通知空闲连接；PING/PONG 是应用 JSON，不是 WebSocket 控制帧或心跳超时检测。
+- **边界及后续修复**：B02.2-A 当时仅握手认证；后续 G03 已对连接登记与 WAITING 受保护命令重新授权，见 [P-019](#p019-g03-s1)。G03 当时自然到期、退出或禁用不会主动通知空闲连接；B09 后续已补内存失效扫描与心跳。PING/PONG 是应用 JSON，不是 WebSocket 控制帧，也不构成新的数据库认证。
 - **是否适合 Java 后端实习简历**：NEEDS_LEARNING；适合通信基础和生命周期防范素材。
 - **是否需要本人进一步学习或独立复现**：需要：独立解释put新连接→close旧连接→旧回调的交错，以及入站seq和下行seq为什么不能复用。
 
@@ -360,6 +360,14 @@ B06-A 双玩家世界已合入 main。B06-B 分支完成内部权威移动、授
 - **实现**：`RoomManager.completeStep` 在原 Monitor 内接纳不可变状态和条件结束；`endMatch` 清理前生成 `MatchResult`。快照是否排队与权威状态是否接纳分开，保留原 CAS、预留结束槽和 outbox 围栏，不增加生命周期管理器。
 - **证据**：`CoopMatchLifecycleTest` 用真实 Boss 击败步和门闩验证退出/胜利各自先行、一次 Ended/取消/回收；有界队列饱和时仍获得实际得分。真双客户端共同攻击和一致结果见 `CoopBattleNetworkIntegrationTest`，完整结果见 [B07](B07_SHARED_COOP_BATTLE_GUIDE.md)。
 - **边界与归属**：leaderboardEligible 仅为业务资格，ranked=false；没有 MySQL 成绩、断线续战或吞吐承诺。实现与测试主要由 Codex 完成，个人 `NEEDS_LEARNING`。
+
+<a id="h018-recovery"></a>
+### H-018｜同一世界的原会话恢复与真实心跳
+
+- **成果与范围**：B09 DONE_DRAFT，在既有单 JVM 房间/认证/发送模型上补 30 秒合法活动超时、30 秒 RUNNING 恢复、正常 HTTP Refresh 续战与自然结果领取；未增加顶层生产类、数据库表或线程池。
+- **关键不变量**：原 roomId/matchId/world 不变；原会话与当前 Access 同时复核；旧 Binding、旧输入和旧 Flight 不能恢复资格；快照来自已接纳不可变视图。
+- **证据**：真实 HTTP/MySQL/双 WS 的静默、Refresh、Access 到期和双方轮换均最终共同击败 Boss；撤销/事务/游戏步/发送竞争与 Core 464 / Server 527 完整回归通过，见 [B09 指南](B09_运行中断线恢复与安全续战.md#validation)。
+- **限制**：逻辑截止不等于网络必达，无生产性能、Android 双机、WSS、跨 JVM 或真实分区证据。个人仍 NEEDS_LEARNING，不冒充独立完成。
 
 <a id="chapter-3"></a>
 ## 第三章：开发难题与问题解决日志
@@ -1465,6 +1473,15 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 - **修复**：保留 `settledWorld` 不可变值，先校验并接纳当前步，再决定能否排队；`completeStep` 与 `endMatch` 同锁竞争，结束前只复制已接纳值。终局步先行就一次胜利；退出先行就中止且丢弃整个迟到步。
 - **验证**：`saturatedSnapshotQueueRetainsActualBossScoresBeforeRoomCleanup` 在生产伤害规则下击败 Boss，finalTick 大于 lastPublishedTick，Boss 贡献总和等于 180 且结算含 100 分奖励；`naturalBossVictoryAndParticipantLeaveHaveOnlyOneWinner` 控制相反交错。证据见 B07 指南，未虚构旧版红灯或线上事故。
 
+<a id="p028-recovery"></a>
+### P-028｜正常轮换不应销毁原局，也不能复活旧授权
+
+- **来源**：B09 开工源码审计发现旧 participants/delivery/Flight 持有 Binding，固定开局 Access deadline 会误伤合法续接；这是工程缺陷与并发风险，不是线上攻击事故。沿用 P-019 的撤销安全基础和 V-004 的恢复验收。
+- **处理**：在认证提交前区分轮换与撤销的 pending/offline 围栏，afterCompletion 不恢复旧 Binding；原会话凭据必须重新查库。非阻塞 CAS 确认世界步已接纳后，一次提交成员、输入资格、收件人和三帧基线。
+- **实际失败**：恢复围栏误扩展到普通大厅 ROOM_STATE 会丢掉 G03 到期前已准入的响应；每秒扫描也使旧测试“必先收到 ERROR”及“读取状态时调用 resume”假设失效。修复将 Flight 限定恢复者，并以只读房间归属/ready、关闭码及数据库权限继续验证安全，不删除撤销断言。
+- **证据**：三次完整 Server 红灯 525/6、527/1、527/1 保留，最终 527 项全绿；真实提交连接异常、pending 时 RESUME 等待与世界推进、自然结果/退出/撤销竞争均有专项。详见 [失败记录](B09_运行中断线恢复与安全续战.md#validation)。
+- **未证明**：KILL 提交连接异常不等于完整真实网络分区测试，单 JVM 段锁不覆盖外部 SQL 或其他实例。
+
 <a id="chapter-4"></a>
 ## 第四章：重要架构决策
 
@@ -1611,6 +1628,13 @@ Android 需遵守 [协议中的重新认证与恢复规则](../PROTOCOL.md#g03-s
 
 DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却，取消旧整数原点回跳；这是明确的多人规则适配，不改动单机。得分按最后有效伤害，Boss 贡献按实际 HP。排名资格和数据库成功分开。代价是暂缓多人道具/成长/全敌机种类，需 C05 和真机规则评审。源码及验证见 [B07](B07_SHARED_COOP_BATTLE_GUIDE.md)，个人 NEEDS_LEARNING。
 
+<a id="d016-recovery"></a>
+### D-016｜HTTP 轮换后新连接显式恢复，复用原队列和生命周期
+
+选择既有 HTTP Refresh + 新 WS + RESUME，不新增 WS REAUTH 或凭据热替换。代价是多一次握手与短暂不可控窗口；收益是继续复用严格数据库认证与原会话边界，旧授权能够立即失效。Member 加最少状态，原 CAS 非阻塞取得恢复边界，忙则 SERVER_BUSY；避免持共享锁等待游戏步。
+
+恢复快照使用 settledWorld，普通快照仍可丢帧；恢复基线在紧随的自然结果前保留。结果用既有 MatchResult 的 512 条短时缓存，按原会话隔离，不新建持久化表。B10 在循环外设计可靠幂等落库，不能依赖此缓存。完整取舍和六个入口见 [B09 指南](B09_运行中断线恢复与安全续战.md#source-entry)。
+
 <a id="chapter-5"></a>
 ## 第五章：简历素材草稿
 
@@ -1646,7 +1670,7 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 2. **详细项目介绍表述**：握手从Access Token建立身份，消息中的playerId不作为身份输入。新连接替换映射后再关闭旧连接，旧回调只能清自己的session；应用JSON PING/PONG、ERROR与ROOM_STATE有独立下行序号，不能直接复用请求seq。
 3. **面试官可能追问**：ConcurrentHashMap的线程安全能保证哪些操作？remove(key,value)为何比get后remove安全？从Map删除是否等于断开网络？Token过期/退出对已连WS有什么影响？
 4. **我需要真正掌握的源码和原理**：[ConnectionRegistry][registry]、[Handler][handler]、[Security配置][security]及[真实WS测试][ws-test]；P-013。
-5. **还缺少哪些证据才能正式写入简历**：本人独立解释并复现旧回调；当前“两个客户端”是 JDK 测试客户端，不是 Android 双真机。G03 已覆盖限定范围的 WAITING 在线授权复核；空闲撤销通知、心跳超时、WSS 和容量验收仍未完成。
+5. **还缺少哪些证据才能正式写入简历**：本人独立解释并复现旧回调；“两个客户端”是 JDK 测试客户端，不是 Android 双真机。G03 的 WAITING 授权和 B09 的心跳/失效扫描已具后端证据，Android、WSS、生产容量仍未验收。
 
 ### R-005｜双人大厅并发不变量与成员恢复（H-008，辅以H-009/H-010）
 
@@ -1666,7 +1690,7 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 
 ### R-007｜战斗网络与有界发送（H-016，待个人验收）
 
-候选表述：在 Codex 辅助下完成项目的真实双客户端战斗网络接入，按原 Binding 隔离旧对局投递，使用有界串行 outbox 处理慢连接和最小终止；生产代码及测试主要由 Codex 实施。可演示 Java 客户端主链，不能宣称 Android 双机、协作 Boss、完整冲刺或生产高并发已经交付。正式使用前，需独立解释请求认领/双人授权、出队后结束、发送权释放和停止顺序，并复现指南四个学习入口。
+候选表述：在 Codex 辅助下完成项目的真实双客户端战斗网络接入，按原 Binding 隔离旧对局投递，使用有界串行 outbox 处理慢连接和最小终止；生产代码及测试主要由 Codex 实施。此素材限定 B06-D 原交付范围；协作 Boss 与完整冲刺后来由 B07 实现，Android 双机和生产高并发仍不能宣称已验收。正式使用前，需独立解释请求认领/双人授权、出队后结束、发送权释放和停止顺序，并复现指南四个学习入口。
 
 ### R-008｜真实协作战斗与一次权威结算（H-014/H-017）
 
@@ -1677,17 +1701,17 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 <a id="chapter-6"></a>
 ## 第六章：待补充与待验证事项
 
-### 6.1 尚未实现，不得移入已完成亮点
+### 6.1 功能验收与后续范围（按最新证据维护）
 
-- [ ] **V-001 心跳超时**：目前heartbeatTimeoutMs=null。补真实静默断网、客户端休眠、超时窗口与重连提示测试；定时清理离线房间不等于心跳检测（P-019）。
-- [ ] **V-002 在线授权撤销与房间提交一致性（部分完成）**：G03-S1 的单实例五类 WAITING 命令已通过 21 项专项及 293 项回归，详见 [P-019 红绿矩阵](#p019-g03-s1)。G03-S2 又完成 7 项准入补测及 #16～#20 分层集成回归。整项继续开放：B06-B 已验证内部输入与方向安全停止。B06-D 已验证当前网络输入与运行中撤销收尾；空闲撤销通知、外部 SQL/多实例与 Android 真机仍待验收。不能把本轮通过扩展成全生命周期完成。
-- [ ] **V-003 双人权威战场与 Boss 战**：B06-A 的双玩家世界已合并，B06-B 的内部双人移动仍在 Draft；B06-C 已完成实际内部开局、共享调度、取消与最小清理，B06-D 分支已接真实网络输入、快照和非排名终止下发。B07 分支已接真实共享敌机/子弹/Boss、伤害归属和单次结果，真实 Java 双客户端通过；Android/C07 双机、恢复和协议/规则评审仍未完成。单机 CoreWorld 仍保留单英雄语义，不混同 SharedWorld。
-- [ ] **V-004 RUNNING恢复**：实现战斗断线时输入/射击处理、全量SNAPSHOT与结束结果恢复；当前RESUME仅WAITING成员，无matchId/战场快照恢复。
+- [x] **V-001 心跳超时（B09 后端完成）**：heartbeatTimeoutMs=30000；真实 WS 保持 TCP 打开、停止合法上行后，由真实定时扫描检测并进入离线窗口。确定性时钟验证精确截止及非法 JSON/seq/payload 不续命；Android 休眠/切网和提示仍归 V-007，真实网络分区见 V-009。
+- [ ] **V-002 在线授权撤销与房间提交一致性（部分完成）**：G03-S1/S2 的原 WAITING 门禁和阶段结果保留；B06-B/C/D、B07、B09 已验收当前 JVM 高频输入、方向停止、轮换续战、提交失败及空闲失效扫描。B09 beforeCommit 围住旧 Binding，RESUME 等真实事务结束后重新查库；Logout/新登录/重放/禁用不能恢复原局。外部 SQL、多 JVM、真实提交确认分区及 Android 仍待验收，整项不关闭。
+- [ ] **V-003 双人权威战场与 Boss 战**：B06-A 的双玩家世界已合并，B06-B 的内部双人移动仍在 Draft；B06-C 已完成实际内部开局、共享调度、取消与最小清理，B06-D 分支已接真实网络输入、快照和非排名终止下发。B07 分支已接真实共享敌机/子弹/Boss、伤害归属和单次结果，真实 Java 双客户端通过；B09 后端恢复已完成；Android/C07 双机和协议/规则评审仍未完成。单机 CoreWorld 仍保留单英雄语义，不混同 SharedWorld。
+- [x] **V-004 RUNNING 恢复（B09 后端完成）**：离线清旧输入/方向、停止新射击且保留原子弹与伤害，原会话恢复 ROOM_STATE → GAME_STARTED → settledWorld 全量基线；自然结果短时有界领取，超期 RECONNECT_TIMEOUT。真实 HTTP Refresh/心跳 Boss 胜利、旧 Token 拒绝、事务和发送竞态通过；Android 维度仍在 V-007。
 - [ ] **V-005 成绩与排行榜**：建表、事务写入、幂等键冲突、SOLO/COOP来源与排名资格、个人历史/离线补传全部单独验收；稳定账号只是前置。
 - [ ] **V-006 账号维护功能**：过期会话/refresh历史清理、密码修改/找回等尚无完整实现；清理须兼顾在线生命周期。
 
 <a id="v002-g03"></a>
-#### V-002｜G03 专项验收矩阵（G03-S2 当前范围）
+#### V-002｜G03 专项验收矩阵（保留原证据，补充 B09 边界）
 
 原 G03 的 14 项“全部未验证”矩阵保留在 [修复前文档提交](https://github.com/kun520c/aircraft-war-android/blob/8db6ac038b67b2643735129c50e5b166fe509317/docs/server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#v002-g03)。当前逐方法红绿对应见 [P-019 S1 矩阵](#p019-g03-s1) 和 [S2 到期证据](#p019-g03-s2)，不把原基线通过当成专项证明。以下勾选仅限所述范围，整项 V-002 不关闭。
 
@@ -1698,7 +1722,7 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 - [x] **新登录**：`newLoginRejectsOldCreateWithoutNewWebSocket` 在尚未建立新 WS 时已经拒绝旧 CREATE。
 - [x] **Refresh 重放**：`refreshReplayRevokesConnectionUsingWinningAccess` 拒绝使用刷新赢家 Access 的连接。
 - [x] **账号禁用（限定入口）**：协调的 `disablePlayer` 提交并发通过；直接 SQL 已提交状态由下一次查询识别，不保证与应用命令线性化。
-- [ ] **数据库故障完整边界**：自有测试 MySQL 停止后查询失败拒绝、确定提交失败回滚已验证；查询成功后的外部故障与提交确认不明仍无全局原子性保证。
+- [ ] **数据库故障完整边界**：自有测试 MySQL 停止后查询失败拒绝、确定提交失败回滚已验证；B09 另测 fence 前/后回滚及 KILL 提交连接异常后重新查库恢复；查询成功后的外部故障、真实提交确认分区仍无全局原子性保证。
 - [x] **新旧登记竞争**：延迟旧握手不能覆盖有效新连接，cleanup 跨期登记亦拒绝。
 - [x] **授权通过后交错 Logout**：`logoutCannotCommitBetweenAcceptedAuthorizationAndRoomMutation` 证明同玩家操作先完成，随后才提交撤销事务。
 - [x] **认证事务实际提交**：`roomCommandWaitsForActualLogoutCommitThenRejects` 和 `roomCommandWaitsForEveryAuthMutationCommit` 在提交门禁处受控阻塞；原有真实 SQL 行锁/事务测试保留。
@@ -1710,27 +1734,34 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 
 - [ ] **V-007 Android双设备联调与协议评审**：后端JDK双客户端通过不等于Android成功；核实组员协议审核、single-flight、凭据存储、主线程/后台切换和房间状态应用顺序。
 - [ ] **V-008 WSS/部署环境**：证书、反向代理、真实远端IP、校园NAT/网络切换、生产数据库TLS与最小权限；未部署，不声称公网可用。
-- [ ] **V-009 容量与慢连接（部分完成）**：B06-D 已去除无界 pendingSends，配置并测试 8 个发送线程、128 个待执行任务和128条发送状态上限，Mock 阻塞验证健康连接隔离、关键消息队满关闭和停机。Tomcat 阻塞写超时 2000 ms。真实慢 socket、网络黑洞、部署负载、内存与吞吐仍需实测，配置上限不能冒充性能收益（H-010/H-016）。
+- [ ] **V-009 容量与慢连接（部分完成）**：B06-D 已去除无界 pendingSends，配置并测试 8 个发送线程、128 个待执行任务和128条发送状态上限，Mock 阻塞验证健康连接隔离、关键消息队满关闭和停机。Tomcat 阻塞写超时 2000 ms。B09 已测真实 TCP 连接的应用层静默检测，真实慢 socket/丢包分区、部署负载、内存与吞吐仍需实测，配置上限不能冒充性能收益（H-010/H-016）。
 - [ ] **V-010 精确并发场景**：同playerId并发join两个不同房间、并发新登录与旧logout要补专项。当前已有同玩家并发create、延迟旧logout、新登录/旧refresh。B06-D 已用同锁空检查/释放消除正常补提交窗口，门闩测试覆盖在途发送期间入队、结束/替换；长期持续竞争和真实网络负载仍需验证。
 - [ ] **V-011 Core平台与容量**：API26真机、D8/R8、JVM/ART轨迹、极端位移/tick/event容量和实机平衡；Java11运行时本身亦未实跑。参照P-020。
 - [ ] **V-012 数据库故障边界**：同库重建Spring上下文已测，不是数据库进程重启/崩溃恢复；提交确认不明、网络分区及生产权限还需针对性验证。
-- [ ] **V-017 权威摇杆、战斗调度与输入容量（部分完成）**：B06-B 内部通过两人独立移动、径向死区与对角等速、完整矩形钳制、小数/历史快照、截止/回中、FIFO 末条 MOVE、旧连接/授权失效、同一 CAS 下快照和停止前后的并发用例。B06-C 已验证原子开局、调度停止与内部发布顺序。B06-D 真实战斗网络和受控反压已验证，战斗重连和真实压力待 B09/B11；B07 已完成多人碰撞、完整 DASH 和 Boss；多人道具/冻结/减速仍暂缓。Android 真机待 C06/C07。[B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+- [ ] **V-017 权威摇杆、战斗调度与输入容量（部分完成）**：B06-B 内部通过两人独立移动、径向死区与对角等速、完整矩形钳制、小数/历史快照、截止/回中、FIFO 末条 MOVE、旧连接/授权失效、同一 CAS 下快照和停止前后的并发用例。B06-C 已验证原子开局、调度停止与内部发布顺序。B06-D 真实战斗网络和受控反压已验证，B09 已通过战斗重连，真实压力待 B11；B07 已完成多人碰撞、完整 DASH 和 Boss；多人道具/冻结/减速仍暂缓。Android 真机待 C06/C07。[B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 ### 6.3 证据与学习待补
 
 - [ ] **V-013 历史服务端红灯制品**：P-007（SQL正则）、P-008（chunk阻塞）、P-009（访客Instant）和P-018（构建/故障测试）有明确历史报告及最终代码，但修复前独立日志/版本未全部找到。若补到，更新原ID；找不到则保持“报告记载”，不编造独立fix SHA。
 - [ ] **V-014 原始证据可长期访问**：D01 已将 G03、B06-B 的历史测试日志/XML 和本轮回归证据复制到本机课程目录并生成 SHA-256 清单，详见 [D01 收据](DOCUMENTATION_ALIGNMENT_20261115.md#测试与证据)。原 Core 归档仍在仓库外；这些本地文件不等于可供协作者访问的长期 CI 制品。未来按授权保存去敏、可关联提交的证据，不上传凭据。
 - [ ] **V-015 规则与旧文档状态**：普通英雄固定20与Lab1部分表述仍需课程人工确认；M10火力先到期、M11正式射击公式已批准，不能沿用Astra早期未批准结论。Astra的完整模板/HUD缺口已由M09的55c43f3/4e20381处理，不再列为未完成。README/ARCHITECTURE/WORK_SPLIT 的过时阶段文字已在本日路线图建设时同步；课程规则确认仍待完成。
-- [ ] **V-016 本人掌握程度（2026-11-16）**：B05 主要生产方法第一轮讲解和部分场景口头复核完成。G03 已通过分项问答，综合口述曾获反馈并修正；B06-B 已通过向量、固定步、FIFO/持续方向、CAS/finally、快照、double/Clamp、超时和 Binding 等分项问答，完整口述待记录。B06-C 已提供[四步源码学习导航](B06_C_MATCH_LIFECYCLE_GUIDE.md#源码学习顺序)，尚待按顺序逐项学习和复现。B06-D 新增[四个学习入口](B06_D_BATTLE_NETWORK_GUIDE.md#四个源码学习入口)，同样未验收。B07 新增[四个主要方法](B07_SHARED_COOP_BATTLE_GUIDE.md#idea-中优先读的四个方法)，生产代码和测试主要由 Codex 完成，独立阅读、编码、调试与修改仍待验收。对 H-004/H-005/H-007/H-008/H-011/H-012/H-013/H-014 完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录。未核实前保留 NEEDS_LEARNING。READY 也不是独立贡献证明。
+- [ ] **V-016 本人掌握程度（2026-11-16）**：B05 主要生产方法第一轮讲解和部分场景口头复核完成。G03 已通过分项问答，综合口述曾获反馈并修正；B06-B 已通过向量、固定步、FIFO/持续方向、CAS/finally、快照、double/Clamp、超时和 Binding 等分项问答，完整口述待记录。B06-C 已提供[四步源码学习导航](B06_C_MATCH_LIFECYCLE_GUIDE.md#源码学习顺序)，尚待按顺序逐项学习和复现。B06-D 新增[四个学习入口](B06_D_BATTLE_NETWORK_GUIDE.md#四个源码学习入口)，同样未验收。B07 新增[四个主要方法](B07_SHARED_COOP_BATTLE_GUIDE.md#idea-中优先读的四个方法)，B09 新增[六个源码入口](B09_运行中断线恢复与安全续战.md#source-entry)，生产代码和测试主要由 Codex 完成，独立阅读、编码、调试与修改仍待验收。对 H-004/H-005/H-007/H-008/H-011/H-012/H-013/H-014 完成“读源码→不用生成代码重写最小例子→解释反例→保留验证”的学习记录。未核实前保留 NEEDS_LEARNING。READY 也不是独立贡献证明。
 
-### B09 正式待办：正常 Refresh 安全续战（沿用 P-019 / V-004）
+<a id="b09-security-recovery"></a>
+### B09 当前验收：正常 Refresh 安全续战（沿用 P-019 / V-004）
 
-当前 Refresh 成功轮换 Access 会失效原 Binding，运行中对局按原策略中止；Access 自然到期同样处理。安全检查正确，但正常刷新不能续战的体验问题留给 B09，B07 不绕过授权。
+原 B07 的“Refresh 使旧 Binding 失效并中止整局”已由 B09 修复。旧授权仍失效，但正常轮换可由原会话的新 Access、新 WS 和显式 RESUME 接管同一世界；绝对会话期限、真正撤销和恢复截止仍硬拒绝。H-018/P-028/D-016 记录本轮成果、实际失败和取舍。
 
-验收必须同时证明：正常轮换后 playerId、matchId、世界和归属不丢失；旧 Token 失效；新授权安全接管当前连接/对局；Logout、禁用与 Refresh 重放撤销仍拒绝旧授权；换代与连接替换、游戏步及结束的并发没有越权或重复结果。不得通过删 Binding 检查、保留旧 Access 或忽略撤销满足体验要求。
+[Draft #29](https://github.com/kun520c/aircraft-war-android/pull/29)，代码验收 `966e9669636a4a9310af16bc1751aa27482dda62`，Core 464 / Server 527、失败/错误/跳过全 0。真实 HTTP/MySQL/双 WS 恢复后双方击败 Boss；真实撤销、新登录、重放赢家和禁用均不可绕过。完整证据、原始失败日志位置和个人学习入口见 [B09 单一正式指南](B09_运行中断线恢复与安全续战.md)。Android/生产/跨 JVM 的未验收项不随本轮关闭；B08 OPTIONAL 暂缓，B10 PLANNED。
 
 <a id="chapter-7"></a>
 ## 第七章：长期更新日志
+
+> 以下按阶段时点保留；早期“下一步 B05/B06/B09”和原测试数字不覆盖页首与第六章的当前结论。
+
+### 2026-11-16｜B09 安全恢复与中文导航
+
+B09 后端完成并创建 Draft #29，直接 base B07 #28；新增 H-018/P-028/D-016，更新 V-001/V-004 后端验收及 V-002/003/009/016/017 的剩余边界。最终 Core 464 / Server 527 全绿；原 B07 的 460/491 及全部历史记录保留。新增中文导航，README 显著入口；修正 Git 跟踪表停留 B06-D 的摘要，早期指南加历史提示，无大规模重命名。B08 用户暂缓，B10 待开发，个人 NEEDS_LEARNING 不变。
 
 ### 2026-11-16｜B07 共享战斗与权威结果
 
