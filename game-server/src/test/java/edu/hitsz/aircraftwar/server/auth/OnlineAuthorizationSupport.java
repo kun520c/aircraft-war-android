@@ -61,6 +61,11 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
             assertThat(code).isEqualTo("UNAUTHENTICATED");
             assertThat(closedFirst.getCause()).isInstanceOf(java.io.IOException.class);
         }
+        assertDenialAndClose(client, code, closeCode);
+        assertThat(roomOwnership()).as("rejected room commands cannot change either player's ownership").isEqualTo(ownership);
+    }
+
+    protected void assertDenialAndClose(Client client, String code, int closeCode) throws Exception {
         assertThat(client.listener().closed.get(5, TimeUnit.SECONDS)).isEqualTo(closeCode);
         int errors = 0;
         String text;
@@ -71,7 +76,6 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
             errors++;
         }
         if (!code.equals("UNAUTHENTICATED")) assertThat(errors).isOne();
-        assertThat(roomOwnership()).as("rejected room commands cannot change either player's ownership").isEqualTo(ownership);
     }
 
     @SuppressWarnings("unchecked")

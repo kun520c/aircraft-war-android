@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.hitsz.aircraftwar.server.auth.AuthFailure;
 import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
 import edu.hitsz.aircraftwar.server.auth.OnlineAuthorizationSupport;
 import java.time.Duration;
@@ -8,6 +9,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -292,12 +294,18 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         Lobby lobby = lobby(true);
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
+        var rejected = new CompletableFuture<AuthFailure.Code>();
         doAnswer(call -> {
             assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
             auth.requireOutsideAuthorizationBoundary();
             entered.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
-            return call.callRealMethod();
+            try {
+                return call.callRealMethod();
+            } catch (AuthFailure failure) {
+                rejected.complete(failure.code());
+                throw failure;
+            }
         }).when(matches).start(anyString(), any(WebSocketSession.class), any(ConnectionRegistry.Binding.class));
         send(lobby.host, "START_GAME", testRoom, "{}");
         try {
@@ -310,7 +318,13 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
                 default -> throw new AssertionError(mutation);
             }
         } finally { release.countDown(); }
-        assertCode(next(lobby.host, "ERROR"), "UNAUTHENTICATED");
+        assertThat(rejected.get(5, TimeUnit.SECONDS)).isEqualTo(AuthFailure.Code.UNAUTHENTICATED);
+        if (mutation.equals("login") || mutation.equals("logout")) {
+            // The B09 scanner can close the revoked requester before the refusal frame is sent.
+            assertDenialAndClose(lobby.host, "UNAUTHENTICATED", 1008);
+        } else {
+            assertCode(next(lobby.host, "ERROR"), "UNAUTHENTICATED");
+        }
         assertThat(rooms.currentMatch(testRoom)).isNull();
         assertThat(rooms.pendingDeliveries()).isZero();
     }
