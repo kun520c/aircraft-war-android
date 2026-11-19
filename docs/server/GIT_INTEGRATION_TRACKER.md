@@ -1,8 +1,6 @@
 # Git 集成跟踪与历史收据
 
-**当前交付（2026-11-19）**　[R4-A Draft #33](https://github.com/kun520c/aircraft-war-android/pull/33) 以 [R3 Draft #32](https://github.com/kun520c/aircraft-war-android/pull/32) 的分支为 base，只交付设计和测试。生产投递链与 WebSocket v1 未改变。
-
-最新收据见 [R4-A 投递安全基线](#r4-a-integration)；[R3 握手自动恢复](#r3-integration)及更早历史仍按各自提交解读。
+**当前交付（2026-11-20）**　R4-B 已保存可回退的 v1 提交。R4-C 和最终文档继续使用同一个 Draft，base 为 R3。[R4 提交与验证记录](#r4-integration) · [Draft PR #33](https://github.com/kun520c/aircraft-war-android/pull/33)
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -142,7 +140,7 @@ B10 成绩与排行榜尚未开发，Android 双真机尚未验收。
 <a id="r3-integration"></a>
 ## 2026-11-19 R3 连接归属与自动恢复
 
-原 Token 握手后按首帧恢复，沿用 WebSocket v1 和单 JVM 会话。[源码学习指南](R3_握手自动恢复.md) · [可执行的协议示例](../PROTOCOL.md#r3-auto-recovery)
+原 Token 握手后按首帧恢复，沿用 WebSocket v1 和单 JVM 会话。[源码学习指南](R3_握手自动恢复.md) · [可执行的协议示例](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/docs/PROTOCOL.md#r3-auto-recovery)
 
 直接基线为 R2 的 `0e33918e6562df4554fcd1d64dc990904dd03743`。R3 实现与回归提交为 `1bfcbdce597b923e5341ac99ab5863cf83c47312`。R3 以 `refactor/r2-single-token-auth` 为目标分支。[R3 Draft PR #32](https://github.com/kun520c/aircraft-war-android/pull/32) · [R2 Draft PR #31](https://github.com/kun520c/aircraft-war-android/pull/31)
 
@@ -172,3 +170,17 @@ B10 成绩与排行榜尚未开发，Android 双真机尚未验收。
 文档验证：6 份变更 Markdown 的本地链接与锚点已核对；9 个 JSON 样例均可解析且无重复键。用本轮编译的 Java 类生成完整实体投影，比对 RUNNING tick 21 的全部玩家、敌机、子弹和 Boss，以及同轨迹 tick 223 的结束原因、比分和 Boss 伤害。另穷举五个生命周期动作的局部顺序，明确区分「R3 允许」与「B 要排除」的交错；不把该有限模型当成目标系统的压力测试。
 
 [架构、锁图与保护矩阵](R4-A_消息投递安全基线.md) · [v2 草案和真实实体样例](R4-A_STATE_v2草案.md)。R4-B/C 均未开始：上述数字只证明 R3 现行语义可重跑；没有测试尚不存在的直接 outbox、v2 服务端、Android 双真机、多慢端压力或生产性能。B 准入 `CONDITIONAL_GO`，不是合并或提前切协议的授权。
+
+<a id="r4-integration"></a>
+
+## 2026-11-20 R4-B 与 R4-C 交付
+
+R4 沿用 Draft #33，head 分支为 refactor/r4-delivery-simplification，base 为 refactor/r3-auto-resume。以下固定点按祖先顺序排列。
+
+- R3 基线为 [632bc39](https://github.com/kun520c/aircraft-war-android/commit/632bc39ec5138b0b0f968511686abe29f03d4a45)。
+- R4-A 的设计与保护测试为 [b0d957d](https://github.com/kun520c/aircraft-war-android/commit/b0d957d7a2442a2890fd0e2205f6674aec89ce17)。
+- R4-B 的独立 v1 回退点为 [a5551b2](https://github.com/kun520c/aircraft-war-android/commit/a5551b2e168bb4cae36e900179227d99c1b5a37d)。Core 465 项，Server 494 项，B1～B4 均通过。
+- 单一 v2 协议、独立客户端及容量测试为 [ce5204d](https://github.com/kun520c/aircraft-war-android/commit/ce5204d765980e035e546d8fb64974ab1ee6911e)。
+- [7325ca0](https://github.com/kun520c/aircraft-war-android/commit/7325ca0aa7bdfa69662b28ea6dacfdd31695b5a6) 单独验证 Jackson 编码失败后另一端仍在原局。最后一个提交汇总协议、源码与收据，其完整 SHA 记录在 PR 正文和本地交付证据。
+
+[阶段与最终回归收据](R4_完整重构交付与测试收据.md) · [Draft PR #33](https://github.com/kun520c/aircraft-war-android/pull/33)

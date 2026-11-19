@@ -1,6 +1,8 @@
 # R4-A｜WebSocket v2 STATE 草案（未实施）
 
-**今天实际运行的仍是 [`/ws/v1/battle`](../PROTOCOL.md#r3-auto-recovery)。** 建议 C 独立切换到 `/ws/v2/battle`，版本由路径表达，不做双协议、自动降级或泛型信封。B 不改变线上的 v1 消息。以下是字段契约和可解析的设计样例，不是 v2 抓包。
+> 2026-11-20 实施附记。下面为 R4-A 设计原文，文中的“当前”指 R4-A 提交。四个 phase 已按草案落地。可选 requestSeq、bossKillerPlayerId 和实体的非适用字段省略，未出现 Boss 时为 null。运行中的同伴在线变化随下一次接纳的 RUNNING 发布。 [R4-B 实现](R4-B_直接投递源码指南.md) · [可联调的 v2](R4-C_WebSocket_v2_STATE与Android接入.md) · [实际验收](R4_完整重构交付与测试收据.md)
+
+**今天实际运行的仍是 [`/ws/v1/battle`](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/docs/PROTOCOL.md#r3-auto-recovery)。** 建议 C 独立切换到 `/ws/v2/battle`，版本由路径表达，不做双协议、自动降级或泛型信封。B 不改变线上的 v1 消息。以下是字段契约和可解析的设计样例，不是 v2 抓包。
 
 ## 客户端发送什么
 
@@ -88,7 +90,7 @@
 }
 ```
 
-**样例来源。** 这两份战斗样例是同一条真实 Core 轨迹的设计投影：`SharedWorld.create(matchId, [甲,乙], MEDIUM, 2, 21, 1500)`，两个玩家在线，每步 `world.step(Map.of(), Map.of())`。可信测试参数把 Boss 保底出场设为 21，未改 Core，也不是客户端参数。第 21 步的每个实体字段取自 [R3 的 BattleNetworkDto](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java) 对 `world.snapshot()` 的实际输出（两发子弹，无省略）；继续执行到第 223 步取得双方实际终局分数、伤害和原因。房间码、昵称、在线位、固定结束时钟由示例上下文提供。上行 MOVE/DASH 只演示语法，并未注入这条取样轨迹。
+**样例来源。** 这两份战斗样例是同一条真实 Core 轨迹的设计投影：`SharedWorld.create(matchId, [甲,乙], MEDIUM, 2, 21, 1500)`，两个玩家在线，每步 `world.step(Map.of(), Map.of())`。可信测试参数把 Boss 保底出场设为 21，未改 Core，也不是客户端参数。第 21 步的每个实体字段取自 [R3 的 BattleNetworkDto](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java) 对 `world.snapshot()` 的实际输出（两发子弹，无省略）；继续执行到第 223 步取得双方实际终局分数、伤害和原因。房间码、昵称、在线位、固定结束时钟由示例上下文提供。上行 MOVE/DASH 只演示语法，并未注入这条取样轨迹。
 
 **ERROR / PONG。** 能解析合法请求序号时 ERROR 回 `requestSeq`，否则省略。以下为重复 seq 8 和 seq 9 的心跳响应，两者都不推进战场。
 

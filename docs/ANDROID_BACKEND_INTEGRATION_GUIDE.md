@@ -1,12 +1,6 @@
 # Android 与 Java 后端交接指南
 
-更新于 2026-11-19。读者是 Android 负责人及其编程工具。网络字段、错误优先级与版本以 [PROTOCOL.md](PROTOCOL.md) 为权威；本文用于开发导航。v1 是**后端暂定基线，Android 联调待验收**；本仓库目前只有 Android 初始化骨架，队友仓库外的实际进度与协议确认尚未核实。示例中的 token、ID 和时间均为占位值。
-
-## 先确认交付状态
-
-- #22 安全修复及 #15～#21 已合并；截至 2026-11-16，main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`（业务集成提交 `902403f`）。账号 HTTP、Bearer 握手、PING/PONG、两人 WAITING 大厅和恢复可进行后端联调；B04 状态机、B05/B05.1 输入循环与 B06-A 双玩家世界仍是内部基础。
-- B06-B 在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 实现内部移动和按步快照，尚未进入 main。B06-C 分支已通过真实 Java 客户端和隔离 MySQL 建立 WAITING 房间，由可信内部入口开局、共享调度并回收整局。B06-D 分支已开放网络 START_GAME/MOVE_INPUT/ACTION_INPUT 与开始/快照/结束下行，实际范围见下节。Android 双机、WSS、部署和负载未验收。
-- R3 联调使用 `refactor/r3-auto-resume`。HTTP 登录沿用 R2，WebSocket v1 握手成功后先读状态。[认证](PROTOCOL.md#r2-auth) · [完整恢复帧](PROTOCOL.md#r3-auto-recovery)
+当前联调使用 Draft #33 的 `refactor/r4-delivery-simplification`。账号地址沿用 HTTP v1，战斗地址为 `/ws/v2/battle`。登录、两人建房与准备、首帧、MOVE、DASH、断线接回和自然胜利的完整示例见 [R4-C 接入指南](server/R4-C_WebSocket_v2_STATE与Android接入.md)。源码交付范围和实测环境见 [R4 测试收据](server/R4_完整重构交付与测试收据.md)。
 
 ## 结构、职责与 Android 顺序
 
@@ -20,9 +14,9 @@
 6. **A06** 完整单机：按旧规则验收三难度、Boss、道具、升级、冲刺和音效。
 7. **A07** 本地成绩：Room 保存、排序、删除、重启与离线状态；与联网成绩分离。
 8. **A08** 账号及 WebSocket：配置地址，完成注册/登录/安全存储、过期重新登录、握手、心跳和错误处理；使用本轮分支联调。
-9. **A09** 房间：后端已具备实测前提，验证两人创建、加入、准备、离开、认证拒绝与 WAITING 恢复；本仓库无对应 Android 实现，队友仓库外进度未核实，联合验收尚无记录。真实开局可使用 B06-D 分支，合并状态以 Git 收口记录为准。
-10. **A10** 联机渲染：先回放示例；B06 后以同局快照展示两人，B07 后加入共享敌机、Boss 和结算。
-11. **A11** 插值与恢复：对接 R3 Draft，验证掉线提示、全量状态重建和旧缓存清除；WAITING 恢复不等于战斗恢复。
+9. **A09** 房间：后端已具备实测前提，验证两人创建、加入、准备、离开、认证拒绝与 WAITING 恢复；本仓库无对应 Android 实现，队友仓库外进度未核实，联合验收尚无记录。本轮联调使用 R4 分支。
+10. **A10** 联机渲染：用一条 RUNNING 重建两架飞机、敌机、子弹与 Boss，ENDED 展示双方得分。
+11. **A11** 插值与恢复：对接 R4 Draft，验证掉线提示、全量状态重建和旧缓存清除；WAITING 恢复不等于战斗恢复。
 12. **A12** 成绩与设备回归：B10 就绪后验收榜单、历史、补传及重试；结合单机、网络和生命周期进行双机测试。
 
 各项都是目标和验收条件，当前不是 Android 已完成记录。A07、A08 和网络页面可按依赖并行准备。
@@ -33,108 +27,11 @@
 
 遇到 HTTP 401 或固定期限已到，停止旧连接的输入，提示密码登录。新登录保留玩家身份并终止该账号原先的 RUNNING。临时断网且 Token 有效时，直接用原 Token 重建 WS，等待服务端首帧。Logout 用当前 Bearer 发空体 POST，204 后清除本地凭据。若离线退出，提示服务器尚未确认撤销。应用重启后是否仍可使用本地 Token，由服务端校验。
 
-## 握手、信封、序号与心跳
 
-使用支持自定义请求头的原生客户端连接 `ws://<服务端>:8080/ws/v1/battle`，携带一个 `Authorization: Bearer <accessToken>`。跨设备共享网络使用 HTTPS/WSS。握手时凭据失效返回 401，升级后登记时失效则关闭连接。同玩家连接替换关闭码为 1008。
+## 联机画面与生命周期
 
-JSON v1 信封固定七字段：`version`、`type`、`roomId`、`playerId`、`seq`、`tick`、`payload`。上行 playerId/tick 必须为 null；每条连接每方向分别从 1 递增，新连接重置，合法信封即使业务失败也消耗上行 seq。非法结构 `INVALID_INPUT`，重复或倒退 `STALE_SEQ`；版本错误返回 `UNSUPPORTED_VERSION` 后 1008，过大消息 1009，二进制 1003，传输错误 1011。完整上限、优先级和关闭语义见协议。
+每次物理握手先递增连接代次，仅当前代次可更新 UI。新端主动等待首条 STATE。WAITING 替换名单。RUNNING 按逻辑宽高等比渲染，以 entityId 标识实体，整体替换双方玩家、敌机、子弹与 Boss。普通 tick 必须前进，重新握手可以收到相同 tick，也可以直接取得 ENDED。松杆发送 MOVE(0,0)，按住时发送当前轴值。基于登录会话和 matchId 对结算去重；收到下一房间的 WAITING 后，旧局消息不可夺回页面。[独立 Java 画面模型](../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleStateClient.java)
 
-```json
-{"version":1,"type":"PING","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{}}
-```
+## 真机联调
 
-```json
-{"version":1,"type":"PONG","roomId":null,"playerId":null,"seq":2,"tick":null,"payload":{"requestSeq":1,"serverTimeMs":1794441600000}}
-```
-
-`ERROR.payload` 含 code、message、requestSeq；无法可靠提取时 requestSeq 为 null。PING 是 JSON 应用消息，不能等同 WebSocket 控制帧。B09 建议每 10 秒 PING，连续 30 秒无合法可信活动由每秒扫描检测。ROOM_STATE.heartbeatTimeoutMs=30000；非法 JSON、旧 seq、错误 payload 和无效授权不能续命。心跳检测与确认离线后的 30 秒恢复窗口是两个时间段，均以服务端为准。
-
-<a id="房间与恢复已进入-mainandroid-联调待验收"></a>
-## 房间与恢复
-
-以下结构以 [协议的 B03-A 章节](PROTOCOL.md#b03-a-已实现的-waiting-大厅已合并待跨端审核) 和 #15 为准；示例分别代表不同连接或独立操作，实际每个连接的 seq 须递增。A 创建，B 加入，双方准备：
-
-```json
-{"version":1,"type":"CREATE_ROOM","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"difficulty":"MEDIUM"}}
-```
-
-```json
-{"version":1,"type":"JOIN_ROOM","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":1,"tick":null,"payload":{}}
-```
-
-```json
-{"version":1,"type":"READY","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":2,"tick":null,"payload":{"ready":true}}
-```
-
-```json
-{"version":1,"type":"LEAVE_ROOM","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
-```
-
-ROOM_STATE 给出成员的 playerId、nickname、ready、connected 及房间状态。房主退出或超时会关闭房间，普通成员离开或超时会腾出座位并重置房主准备。两端按服务端下行 seq 更新界面。[新连接界面处理](#r3-android)
-
-## B07 可用的共享战斗网络
-
-在 `refactor/r3-auto-resume`（包含 B07、B09 和 R1）上，A/B 使用不同账号和两条独立 WS 建房、加入、READY。A 发送：
-
-```json
-{"version":1,"type":"START_GAME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
-```
-
-双方先收到同一 matchId 的 GAME_STARTED，payload 为 worldWidth=512、worldHeight=768、tickMs=40 及 matchId；之后接收真实 SNAPSHOT。上行继续用各自原始连接 seq，不给战斗另建序号；所有下行同样只维护一套 seq。以真实 GAME_STARTED 返回的 matchId 替换以下占位值：
-
-```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0.6,"axisY":-0.8}}
-```
-
-分量须为 [-1,1] 内的有限数值，X 向右、Y 向下。长度 ≤0.1 为回中，死区外归一化。持杆不必定时重发相同方向，每 40 ms 游戏步前进 9.6 个逻辑单位。松杆立即发 `MOVE_INPUT`，`axisX`、`axisY` 都填 0。若收到对应请求的 `INPUT_QUEUE_FULL` 或 `RATE_LIMITED`，待可发送时用下一 seq 发送当前摇杆意图。连接空闲时仍须按 B09 发 PING。
-
-ACTION_INPUT 的 payload 仍只能是 `{"matchId":"当前局","action":"DASH"}`。DASH 使用动作前序方向，回中时向上，覆盖普通位移；持续 6 步、每步 25 单位，完整机身钳制，无回跳。独立无敌/冷却状态来自快照，不由客户端计时决定能否命中或冲刺。
-
-SNAPSHOT.players 保留原坐标/尺寸/HP/valid，新增 score、bossDamage、dashTicks、invincibleTicks、cooldownTicks、invincible。EASY/MEDIUM/HARD 出生 HP 为 1200/1000/800。enemies 为普通/精英，bullets 同时包含 HERO_BULLET 与 ENEMY_BULLET；玩家弹含 ownerPlayerId。各实体含 entityId/kind/x/y/width/height/hp/maxHp/power/valid，非玩家弹 ownerPlayerId=null。boss 为唯一共享 Boss 对象或 null，不重复出现在 enemies。按 matchId+entityId 跟踪对象，按递增 tick 应用全量快照，移除快照已不存在的实体。props=[] 表示 B07 暂缓道具，未实现升级和 GAME_EVENT。
-
-GAME_ENDED.results 含双方 playerId/score/bossDamage，新增 difficulty/outcome/leaderboardEligible/finalTick/endedAtMs/bossKillerPlayerId。BOSS_DEFEATED 是胜利，ALL_PLAYERS_DOWN 是失败，TIME_LIMIT 是简单模式存活结算；CANCELLED 和安全/异常原因是中止。`ranked=false` 表示尚未确认写入在线榜，`leaderboardEligible=true` 只是未来 B10 的业务资格。个人分数显示服务端值，不自行计算或上报伤害/分数。
-
-Boss 按团队 100/120 分或最迟 500 步出场，普通/困难 HP 180/250，击败首个即结束；EASY 无 Boss，1500 步结束。客户端以实际结束消息为准，不按墙钟自行宣告结果。收到结束后幂等封闭本局、停发输入、清方向及插值，忽略旧快照；fault/关闭可能代替无法送达的结束通知。
-
-已撤销/过期的原连接尝试关闭 1008，不绕过授权补发消息。暂时断线时停止旧输入，用原 Token 重新握手；收到 GAME_ENDED 后再封闭本局，恢复过期回大厅。新登录、Logout、禁用不能继承原 RUNNING。1008 同时可能是连接替换，不能仅靠关闭码决定是否重登。旧连接迟到回调不能影响新连接。
-
-后端提供有界异步发送、同局开始/快照/结束顺序和最小关闭。真实 Java 双客户端路径与 Mock 慢连接分别记录在 [B06-D 指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)；它们不是 Android 真机验收。[B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)给出真实 Boss 主链与竞态证据；R3 在原有效会话握手时自动恢复；B10 成绩库和榜单仍未实现。JSON 全例见 [协议](PROTOCOL.md#json-示例)。
-
-本地单机成绩可先离线保存；在线榜、个人历史及 `POST /api/v1/scores/solo` 均未实现。未来补传保留同一账号、clientMatchId 和内容，失败重试不能生成新 ID；联机成绩由服务器结算，不由客户端自行上报。联机与单机的本地记录及同步状态分别管理。
-
-<a id="b09-android-recovery"></a>
-<a id="r3-android"></a>
-<a id="b09-可执行恢复顺序"></a>
-## R3 自动恢复与 Android 界面
-
-连接断开时停发该连接的输入。若 Token 仍有效，携原 Bearer 请求头建立新的 WebSocket，等待首帧。Android 可以在每次建连时为监听器分配本地连接标识，丢弃旧监听器的到达通知。
-
-1. 收到 IDLE，清除上次房间和战场缓存，显示创建、加入按钮。
-2. 收到 WAITING 的 ROOM_STATE，按 hostPlayerId 显示房主操作，以 members 中自己的 ready 更新准备按钮。真实断线后需要重新 READY，在线接管可保留 READY。
-3. 收到 RUNNING 的 ROOM_STATE，暂缓发送移动。随后核对 GAME_STARTED 与全量 SNAPSHOT 的 matchId，清除旧的实体、快照和插值缓存，从基线 tick 开始渲染。此时才发送当前摇杆方向或 CENTER。上下行各从 1 单独计数。
-4. 首帧或战斗后的 GAME_ENDED 都进入结算。以 matchId 去重，显示服务端结果。自动接管期间刚好结束也执行同一处理。HTTP 401 时提示重新登录。1008 也可能是旧连接被合法替换，已被替换的监听器不再重连。
-
-运行中恢复后玩家已松杆，以下是新连接第一条上行，替换其中房间码及 matchId 即可发送。
-
-```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":1,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0,"axisY":0}}
-```
-
-四种握手的完整下行 JSON（包括双机完整基线和直接结算）及建房命令均在协议中。[可执行消息顺序](PROTOCOL.md#新连接上的完整消息顺序)
-
-后端现成的真实网络复现（Docker 已运行、依赖已缓存，在 `game-server/` 执行）：
-
-```sh
-./gradlew test --tests 'edu.hitsz.aircraftwar.server.battle.RecoveryNetworkIntegrationTest' --offline --no-daemon --console=plain
-```
-
-该套件用两个 Java WebSocket 客户端验证临时断网、静默、原会话恢复、共同击败 Boss、同一结算和撤销后的拒绝。Android 仍需验证网络切换、前后台生命周期和双真机。B10 成绩与排行榜待开发。
-
-## 真机联调与后续通知
-
-1. 确认服务端与测试数据库运行、迁移成功，配置设备可达的地址；手机不能把自己的 `127.0.0.1` 当作电脑。先验证健康检查、网络隔离和防火墙。生产及共享环境使用 HTTPS/WSS。
-2. 使用两个独立账号注册、登录和查询自己。分别验证退出、到期、重新登录及旧 Token 拒绝，核对旧 Logout 不影响新会话。
-3. 双设备用各自 Access 握手、独立 seq 测 PING/PONG、错误与连接替换。同时验证建房、满员、准备、断线/恢复、真实断线清 READY、撤销登录立即释放席位、房主退出及旧回调。
-4. 在 R3 分支验证 R1 的单次 MOVE 跨过 250 ms、回中停车、离线位移和恢复后转向。沿用 B07/B09 的检查项核对 matchId/tick、DASH、共享敌机及子弹、Boss HP、双方贡献、同一结果、重开及授权续接。B10 后验补传和榜单。记录设备、版本、提交 SHA、步骤、实际结果和未测项。
-
-Android AI 应先读取本指南、协议、分工和实际目标分支源码；不要把 Draft、设计示例或测试夹具当作 main 功能，不虚构设备结果，不更改协议或共享规则来让假数据通过。双方确认 API、错误、生命周期和兼容性后再修改共享代码。后端每次改变 Android 可见行为，须在同一 PR 检查并更新 [PROTOCOL.md](PROTOCOL.md)、本指南和 [开发进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，在 PR 写明版本、影响、样例、迁移方式、已测与未测内容，再通知 Android 负责人开展联合验收。
+两台设备使用可达的主机地址和各自的测试账号，依次验证开局、共享 Boss、双方得分、断网、前后台切换、重连首帧、退出和再次开局。记录设备型号、OS、提交 SHA、网络和实际结果。无线网络、WSS 部署及 Android 双真机仍待验收。B10 榜单及战绩持久化仍待开发。[本地地址与两台电脑](DEVELOPMENT_GUIDE.md#本地地址与两台电脑)

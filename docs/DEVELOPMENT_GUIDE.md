@@ -138,24 +138,13 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-R3 分支包含 B07 共享战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
+在 R4 分支启动服务。两个独立测试账号先各自登录，用各自的 Authorization 请求头连接 `ws://127.0.0.1:8080/ws/v2/battle`。A 发 CREATE，B 用返回的房间码 JOIN。双方 READY 后由房主 START。两端首先比较 tick 0 的完整世界，以各自的 seq 发送 MOVE 和 DASH。结束后校验相同 matchId、finalTick 和两人实际分数，再开下一局。断线使用原 Token 新握手，只读第一条 STATE 即能看到原世界或可领取的结算。[逐条可解析的消息](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
-1. A CREATE_ROOM，B 以返回 roomId JOIN_ROOM；双方分别 READY。上行 seq 各自从 1 开始并严格递增。
-2. A START_GAME，roomId 为当前房间，payload={}。双方核对 GAME_STARTED 的真实 matchId、512×768、40 ms。
-3. 两端各发 MOVE_INPUT，观察同局 SNAPSHOT 中两架飞机向各自方向移动；松杆发 (0,0)，持续保持最后已采纳方向，直到收到新方向或 CENTER。比较同 tick 的完整两玩家状态。
-4. ACTION_INPUT/DASH 触发真实位移、无敌和冷却；按快照显示。移动时双方自动射击，比对同 tick 的敌机、子弹和 Boss HP，确认两名玩家贡献均增长。
-5. 协作击败首个 Boss，双方收到相同 results 和 VICTORY；ranked=false、leaderboardEligible=true。另测主动 LEAVE_ROOM 为 ABORTED、无资格。封闭本局并停止操作，双方可重新建房；旧 matchId 拒绝。
-6. 临时断网后，以原有效 Token 在 30 秒窗口内建立新连接，先读 ROOM_STATE、GAME_ENDED 或 IDLE。另开一局验证 Logout 或重登中止原局，有效同伴收到 GAME_ENDED。
-
-自动化真实 HTTP/MySQL/双 WebSocket 的完整入口：在 `game-server/` 执行（依赖齐全可加 --offline）：
+在 game-server 目录执行真实本机双端回归，需要 Docker Desktop 和已缓存的 Gradle 依赖。
 
 ```sh
-./gradlew test --tests '*BattleNetworkIntegrationTest' --tests '*CoopBattleNetworkIntegrationTest' --tests '*RecoveryNetworkIntegrationTest' --no-daemon --console=plain
+./gradlew test --tests '*CoopBattleNetworkIntegrationTest' --tests '*RecoveryNetworkIntegrationTest' --offline --no-daemon
 ```
-
-测试自动创建隔离 Testcontainers MySQL，不需要启动个人数据库或 bootRun。`BattleNetworkConcurrencyTest` 是可控 Mock Session 与门闩实验，用于发送阻塞、队列上限、终止顺序及失败，不等同于真实慢 socket 性能测试。B06-C 的 `RoomMatchIntegrationTest` 保留内部授权/调度测试，测试中独占内部事件队列；生产和 B06-D 网络套件使用真实 Spring 消费者。完整日志、XML、源码 SHA 和未测项见 [B06-D 指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)。
-
-Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 后端验证见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)，R3 验证自动接管、原会话恢复和主动撤销，B10 再验榜单。
 
 ## 阶段完成的文档与证据门禁
 

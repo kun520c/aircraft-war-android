@@ -30,7 +30,7 @@ Manager 只允许当前 `RUNNING` 且 `matchId` 匹配的房间通过 `openLoop(
 
 例如 `move(..., 0.2, 0.7)` 保存一个向右下方的任意角度，`move(..., 0, 0)` 保存停止普通移动的意图。B05.1 只保存原始分量，所以 `(1, 1)` 不会在构造时变成单位向量，小幅输入也不会被构造器抹掉。当前生产行为仅修改 `PlayerInput` 紧凑构造器与 `move()`，record 访问器变为 `axisX()/axisY()`；`dash()` 行为不变。`RoomGameLoop` 不读取具体分量，只补充语义注释，队列与步进算法不变。
 
-B06 的移动契约见[协议](../PROTOCOL.md#b06-joystick-movement)。B05.1 当时提出如下实现要求：
+B06 的移动契约见[协议](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/docs/PROTOCOL.md#b06-joystick-movement)。B05.1 当时提出如下实现要求：
 
 - 维护每位玩家当前有效方向，后续每个 40 ms 逻辑步持续计算位移。首版使用服务端固定基础速度；小数输入用于任意角度，死区外的幅度不改变首版速度，未来再评审模拟量速度。
 - 用 `r = hypot(axisX, axisY)` 判断径向死区：`r <= 0.1` 将方向置零，`r > 0.1` 归一化为 `(axisX/r, axisY/r)`。有效移动向量始终在单位圆内，长度大于 1 的对角输入也不能加速。该算法和速度数值没有在 B05.1 实现。
@@ -51,7 +51,7 @@ B03 的 `outbox` 是**每条连接**的服务器 → Android 待发送消息，�
 
 ## 固定逻辑步为什么是 40 ms
 
-旧桌面 `Game` 的 `TICK_MILLIS` 为 40。共享 Core 的 `AbstractDifficultyRules.elapsedSeconds()` 用 `elapsedTicks * 40L / 1000L` 换算规则时间，活跃世界每调用一次 `CoreWorld.step()` 推进一帧。B05 沿用 40 ms 的逻辑时间单位，名义上每秒 25 步；40 ms 是成功逻辑步之间的时间门控，不是每条消息必须等待的时间，也不是已经稳定运行 25 TPS 的证据。多人版的输入频率和广播节奏仍由双方评审。见[桌面 Game](../../legacy-desktop/src/edu/hitsz/application/Game.java)、[难度规则](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java)和[战场协议提案](../PROTOCOL.md#战场与结算提案)。
+旧桌面 `Game` 的 `TICK_MILLIS` 为 40。共享 Core 的 `AbstractDifficultyRules.elapsedSeconds()` 用 `elapsedTicks * 40L / 1000L` 换算规则时间，活跃世界每调用一次 `CoreWorld.step()` 推进一帧。B05 沿用 40 ms 的逻辑时间单位，名义上每秒 25 步；40 ms 是成功逻辑步之间的时间门控，不是每条消息必须等待的时间，也不是已经稳定运行 25 TPS 的证据。多人版的输入频率和广播节奏仍由双方评审。见[桌面 Game](../../legacy-desktop/src/edu/hitsz/application/Game.java)、[难度规则](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java)和[战场协议提案](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/docs/PROTOCOL.md#战场与结算提案)。
 
 客户端可以在一逻辑步内发送多次移动，也可能整步无操作。逻辑步由服务端的运行入口推进，未来权威世界每步仍需更新自动射击、移动和碰撞等规则。快照发送有独立节奏，可以每隔几步发送一次。实际调度耗时与逻辑时间属于不同概念，迟到的一步仍只代表一个 40 ms 逻辑单位。
 
