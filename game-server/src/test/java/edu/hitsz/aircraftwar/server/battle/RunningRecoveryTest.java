@@ -7,13 +7,12 @@ import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.world.SharedWorldView;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -34,20 +33,12 @@ class RunningRecoveryTest {
     private final ObjectMapper json = new ObjectMapper();
     private final AtomicLong nanos = new AtomicLong();
     private final ManualScheduler scheduler = new ManualScheduler();
-    private final AuthTransactions auth = activeAuthorization();
+    private final SessionRegistry auth = activeAuthorization();
     private RoomMatchService.WorldFactory worlds = (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty, 2);
     private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth, scheduler, nanos::get,
             (id, ids, difficulty) -> worlds.create(id, ids, difficulty));
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
     private final MatchEventDispatcher dispatcher = new MatchEventDispatcher(rooms, matches, handler, json);
-
-    RunningRecoveryTest() {
-        doAnswer(call -> {
-            assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
-            call.<Consumer<Instant>>getArgument(1).accept(call.<AuthenticatedPlayer>getArgument(0).accessExpiresAt());
-            return null;
-        }).when(auth).withActiveAccess(any(), any());
-    }
 
     @AfterEach void stop() { matches.close(); dispatch(); handler.close(); }
 
@@ -180,13 +171,11 @@ class RunningRecoveryTest {
         rooms.create(second.player, second.socket, "EASY"); rooms.create(battle.b.player, battle.b.socket, "EASY");
     }
 
-    @ParameterizedTest @ValueSource(strings = {"session", "version"})
-    void sameAccountWithDifferentLoginCannotInheritBattle(String changed) throws Exception {
+    @Test
+    void sameAccountWithDifferentLoginCannotInheritBattle() throws Exception {
         Battle battle = battle(); AuthenticatedPlayer old = battle.a.player;
         var other = new AuthenticatedPlayer(old.playerId(), old.username(), old.nickname(),
-                changed.equals("session") ? UUID.randomUUID() : old.sessionId(),
-                changed.equals("version") ? old.authVersion() + 1 : old.authVersion(), old.accessExpiresAt(),
-                old.sessionExpiresAt(), old.createdAt(), old.accessHash());
+                UUID.randomUUID(), old.expiresAt(), old.createdAt());
         Peer replacement = peer(other); send(replacement, "RESUME", battle.room, "{}"); idle();
         assertThat(replacement.messages.getLast().path("payload").path("code").asText()).isEqualTo("RESUME_EXPIRED");
         advance(battle.match); dispatch();
@@ -277,7 +266,7 @@ class RunningRecoveryTest {
 
     @Test void originalSessionDeadlineCannotBecomeAnotherRecoverableAccessExpiry() throws Exception {
         Battle battle = battle();
-        clock.set(battle.a.player.sessionExpiresAt());
+        clock.set(battle.a.player.expiresAt());
         advance(battle.match); dispatch(); idle();
         assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
         assertThat(battle.match.result.outcome()).isEqualTo(MatchResult.Outcome.ABORTED);
@@ -300,7 +289,7 @@ class RunningRecoveryTest {
         Lobby evicted = first;
         assertThatThrownBy(() -> rooms.resumeResult(evicted.host().player(), evicted.id())).isInstanceOf(RoomManager.RoomException.class);
         assertThat(rooms.resumeResult(last.host().player(), last.id()).reason()).isEqualTo(MatchEvent.EndReason.TIME_LIMIT);
-        rooms.authorizationCompleted(last.host().id(), true).run();
+        rooms.sessionRevoked(last.host().id()).run();
         Lobby revoked = last;
         assertThatThrownBy(() -> rooms.resumeResult(revoked.host().player(), revoked.id())).isInstanceOf(RoomManager.RoomException.class);
         clock.advance(Duration.ofSeconds(30)); rooms.expireDisconnected();
@@ -318,7 +307,7 @@ class RunningRecoveryTest {
 
     private Peer peer(AuthenticatedPlayer existing) throws Exception {
         var player = existing != null ? existing : new AuthenticatedPlayer(UUID.randomUUID(), "pilot", "玩家",
-                UUID.randomUUID(), 1, clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
+                UUID.randomUUID(), clock.instant().plusSeconds(900), clock.instant());
         Peer peer = new Peer(player, mock(WebSocketSession.class));
         when(peer.socket.isOpen()).thenAnswer(call -> peer.open.get());
         when(peer.socket.getAttributes()).thenReturn(new HashMap<>());

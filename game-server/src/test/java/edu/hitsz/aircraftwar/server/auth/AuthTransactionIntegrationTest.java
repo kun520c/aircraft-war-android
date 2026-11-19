@@ -12,15 +12,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.DataAccessException;
-import java.sql.SQLException;
 import java.sql.DriverManager;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -41,16 +36,13 @@ class AuthTransactionIntegrationTest extends AuthHttpTestSupport {
     private AuthMapper mapper;
 
     @Autowired
-    private AuthTransactions transactions;
-
-    @Autowired
     private org.springframework.security.crypto.password.PasswordEncoder encoder;
 
     @Test
     void mapperAndTransactionsUseSameDataSourceAndDatabaseHasExpectedConstraints() throws Exception {
         assertThat(((DataSourceTransactionManager) transactionManager).getDataSource()).isSameAs(jdbc.getDataSource());
         assertThat(sqlSessions.getConfiguration().getEnvironment().getDataSource()).isSameAs(jdbc.getDataSource());
-        assertThat(sqlSessions.getConfiguration().getMappedStatement(AuthMapper.class.getName() + ".lockPlayer").getResource())
+        assertThat(sqlSessions.getConfiguration().getMappedStatement(AuthMapper.class.getName() + ".recordLoginIfActive").getResource())
                 .contains("mapper/auth/AuthMapper.xml");
         assertThat(mapper.credentialsByUsername("' OR 1=1 --")).isNull();
         assertThat(jdbc.queryForList("""
@@ -69,25 +61,18 @@ class AuthTransactionIntegrationTest extends AuthHttpTestSupport {
 
         register("constraint_pilot");
         login("constraint_pilot");
-        assertThatThrownBy(() -> jdbc.update("DELETE FROM player_account"))
-                .isInstanceOf(DataIntegrityViolationException.class);
-        assertCheckViolation("UPDATE auth_session SET access_expires_at=created_at", "ck_session_dates");
-        assertCheckViolation("UPDATE auth_refresh_token SET used_at=issued_at-INTERVAL 1 MICROSECOND", "ck_refresh_used");
-        assertThatThrownBy(() -> jdbc.update("UPDATE auth_refresh_token SET session_id=UUID()"))
-                .isInstanceOf(DataIntegrityViolationException.class);
-        jdbc.update("DELETE FROM auth_session");
+        assertThat(count("auth_session")).isZero();
         assertThat(count("auth_refresh_token")).isZero();
-        assertThat(count("player_account")).isOne();
     }
 
     @Test
-    void loginTransactionFailureRestoresOldSessionVersionAndLastLogin(CapturedOutput output) throws Exception {
+    void loginWriteFailurePreservesOldSessionAndLastLogin(CapturedOutput output) throws Exception {
         register("rollback_login");
         JsonNode original = login("rollback_login");
         long originalVersion = jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class);
         Object originalLogin = jdbc.queryForObject("SELECT last_login_at FROM player_account", java.time.LocalDateTime.class);
         clock.advance(Duration.ofSeconds(1));
-        injectFailure("BEFORE INSERT ON auth_refresh_token");
+        injectFailure("BEFORE UPDATE ON player_account");
 
         try {
             HttpResponse<String> rejected = post("/api/v1/auth/login", Map.of("username", "rollback_login", "password", PASSWORD));
@@ -98,71 +83,11 @@ class AuthTransactionIntegrationTest extends AuthHttpTestSupport {
 
         assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(originalVersion);
         assertThat(jdbc.queryForObject("SELECT last_login_at FROM player_account", java.time.LocalDateTime.class)).isEqualTo(originalLogin);
-        assertThat(count("auth_session")).isOne();
-        assertThat(count("auth_refresh_token")).isOne();
+        assertThat(count("auth_session")).isZero();
+        assertThat(count("auth_refresh_token")).isZero();
         assertThat(me(value(original, "accessToken")).statusCode()).isEqualTo(200);
-        assertThat(refresh(value(original, "refreshToken")).statusCode()).isEqualTo(200);
         assertThat(output.getAll().contains(PASSWORD)).isFalse();
-        assertThat(output.getAll().contains(value(original, "refreshToken"))).isFalse();
-    }
-
-    @ParameterizedTest(name = "轮换故障点：{0}")
-    @ValueSource(strings = {"BEFORE INSERT ON auth_refresh_token", "BEFORE UPDATE ON auth_session"})
-    void refreshFailureRollsBackConsumptionNewRefreshAndAccess(String failurePoint) throws Exception {
-        register("rollback_refresh");
-        JsonNode original = login("rollback_refresh");
-        injectFailure(failurePoint);
-
-        try {
-            error(refresh(value(original, "refreshToken")), 503, "AUTH_SERVICE_UNAVAILABLE");
-        } finally {
-            removeFailure();
-        }
-
-        assertThat(count("auth_refresh_token")).isOne();
-        assertThat(jdbc.queryForObject("SELECT used_at IS NULL FROM auth_refresh_token", Boolean.class)).isTrue();
-        assertThat(me(value(original, "accessToken")).statusCode()).isEqualTo(200);
-        assertThat(refresh(value(original, "refreshToken")).statusCode()).isEqualTo(200);
-    }
-
-    @Test
-    void failedReplayRevocationIsReportedUnavailableAndRetryCanCommitIt() throws Exception {
-        register("rollback_replay");
-        JsonNode original = login("rollback_replay");
-        JsonNode renewed = json.readTree(refresh(value(original, "refreshToken")).body());
-        injectFailure("BEFORE UPDATE ON player_account");
-
-        try {
-            error(refresh(value(original, "refreshToken")), 503, "AUTH_SERVICE_UNAVAILABLE");
-        } finally {
-            removeFailure();
-        }
-
-        assertThat(jdbc.queryForObject("SELECT revoked_at IS NULL FROM auth_session", Boolean.class)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isOne();
-        assertThat(me(value(renewed, "accessToken")).statusCode()).isEqualTo(200);
-        error(refresh(value(original, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-        error(me(value(renewed, "accessToken")), 401, "UNAUTHENTICATED");
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
-    }
-
-    @Test
-    void logoutFailureRollsBackRevocationAndVersionTogether() throws Exception {
-        register("rollback_logout");
-        JsonNode original = login("rollback_logout");
-        injectFailure("BEFORE UPDATE ON player_account");
-
-        try {
-            error(logout(value(original, "refreshToken")), 503, "AUTH_SERVICE_UNAVAILABLE");
-        } finally {
-            removeFailure();
-        }
-
-        assertThat(jdbc.queryForObject("SELECT revoked_at IS NULL FROM auth_session", Boolean.class)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isOne();
-        assertThat(me(value(original, "accessToken")).statusCode()).isEqualTo(200);
-        assertThat(logout(value(original, "refreshToken")).statusCode()).isEqualTo(204);
-        error(me(value(original, "accessToken")), 401, "UNAUTHENTICATED");
+        assertThat(output.getAll().contains(value(original, "accessToken"))).isFalse();
     }
 
     @Test
@@ -181,14 +106,14 @@ class AuthTransactionIntegrationTest extends AuthHttpTestSupport {
     }
 
     @Test
-    void passwordVerificationSnapshotIsRecheckedInsideLockedTransaction() throws Exception {
+    void verifiedPasswordSnapshotIsRejectedAfterAccountDisable() throws Exception {
         register("recheck_pilot");
         CredentialUser verified = mapper.credentialsByUsername("recheck_pilot");
         jdbc.update("UPDATE player_account SET status='DISABLED'");
 
         try {
-            assertThatThrownBy(() -> transactions.login(verified)).isInstanceOfSatisfying(AuthFailure.class,
-                    failure -> assertThat(failure.code()).isEqualTo(AuthFailure.Code.INVALID_CREDENTIALS));
+            assertThatThrownBy(() -> sessions.login(verified)).isInstanceOf(
+                    org.springframework.security.authentication.BadCredentialsException.class);
             assertThat(count("auth_session")).isZero();
         } finally {
             verified.eraseCredentials();
@@ -203,8 +128,8 @@ class AuthTransactionIntegrationTest extends AuthHttpTestSupport {
         jdbc.update("UPDATE player_account SET password_hash=?", replacementHash);
 
         try {
-            assertThatThrownBy(() -> transactions.login(verified)).isInstanceOfSatisfying(AuthFailure.class,
-                    failure -> assertThat(failure.code()).isEqualTo(AuthFailure.Code.INVALID_CREDENTIALS));
+            assertThatThrownBy(() -> sessions.login(verified)).isInstanceOf(
+                    org.springframework.security.authentication.BadCredentialsException.class);
             assertThat(count("auth_session")).isZero();
         } finally {
             verified.eraseCredentials();
@@ -257,75 +182,9 @@ class AuthTransactionIntegrationTest extends AuthHttpTestSupport {
                 statuses.add(me(value(future.get(), "accessToken")).statusCode());
             }
             assertThat(statuses).containsExactlyInAnyOrder(200, 401);
-            assertThat(count("auth_session")).isOne();
-            assertThat(count("auth_refresh_token")).isOne();
-            assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
+            assertThat(count("auth_session")).isZero();
+            assertThat(count("auth_refresh_token")).isZero();
         }
-    }
-
-    @Test
-    void concurrentLogoutAndRefreshCannotLeaveAnActiveCredential() throws Exception {
-        register("race_logout");
-        JsonNode login = login("race_logout");
-        CyclicBarrier start = new CyclicBarrier(2);
-
-        try (var workers = Executors.newFixedThreadPool(2)) {
-            Future<HttpResponse<String>> logout = workers.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
-                return logout(value(login, "refreshToken"));
-            });
-            Future<HttpResponse<String>> refresh = workers.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
-                return refresh(value(login, "refreshToken"));
-            });
-            assertThat(logout.get(20, TimeUnit.SECONDS).statusCode()).isEqualTo(204);
-            HttpResponse<String> refreshed = refresh.get(20, TimeUnit.SECONDS);
-            assertThat(refreshed.statusCode()).isIn(200, 401);
-            if (refreshed.statusCode() == 200) {
-                error(me(value(json.readTree(refreshed.body()), "accessToken")), 401, "UNAUTHENTICATED");
-            }
-
-            error(me(value(login, "accessToken")), 401, "UNAUTHENTICATED");
-            error(refresh(value(login, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-            assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
-        }
-    }
-
-    @Test
-    void concurrentNewLoginAndOldRefreshNeverRevokeTheNewSession() throws Exception {
-        register("race_replace");
-        JsonNode old = login("race_replace");
-        CyclicBarrier start = new CyclicBarrier(2);
-
-        try (var workers = Executors.newFixedThreadPool(2)) {
-            Future<JsonNode> login = workers.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
-                return login("race_replace");
-            });
-            Future<HttpResponse<String>> refresh = workers.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
-                return refresh(value(old, "refreshToken"));
-            });
-            JsonNode current = login.get(20, TimeUnit.SECONDS);
-            HttpResponse<String> refreshed = refresh.get(20, TimeUnit.SECONDS);
-            assertThat(refreshed.statusCode()).isIn(200, 401);
-            if (refreshed.statusCode() == 200) {
-                error(me(value(json.readTree(refreshed.body()), "accessToken")), 401, "UNAUTHENTICATED");
-            }
-
-            assertThat(me(value(current, "accessToken")).statusCode()).isEqualTo(200);
-            assertThat(count("auth_session")).isOne();
-            assertThat(count("auth_refresh_token")).isOne();
-        }
-    }
-
-    private void assertCheckViolation(String statement, String constraint) {
-        assertThatThrownBy(() -> jdbc.update(statement)).isInstanceOfSatisfying(DataAccessException.class, failure -> {
-            SQLException cause = (SQLException) failure.getMostSpecificCause();
-            assertThat(cause.getErrorCode()).isEqualTo(3819);
-            assertThat(cause.getSQLState()).isEqualTo("HY000");
-            assertThat(cause.getMessage()).contains(constraint);
-        });
     }
 
     private void injectFailure(String event) throws Exception {

@@ -24,29 +24,29 @@ class AuthPrimitiveTest {
         TokenCodec codec = new TokenCodec();
         Set<String> generated = new HashSet<>();
         for (int index = 0; index < 1000; index++) {
-            String token = codec.generate("aw_at_");
-            assertThat(codec.valid(token, "aw_at_")).isTrue();
-            assertThat(codec.valid(token, "aw_rt_")).isFalse();
-            assertThat(codec.hash(token).length).isEqualTo(32);
+            String token = codec.generate();
+            assertThat(codec.valid(token)).isTrue();
+            assertThat(codec.valid("aw_rt_" + token.substring(6))).isFalse();
+            assertThat(codec.hash(token)).matches("[0-9a-f]{64}");
             generated.add(token);
         }
         assertThat(generated.size()).isEqualTo(1000);
-        assertThat(codec.valid("aw_at_" + "A".repeat(43), "aw_at_")).isTrue();
-        assertThat(codec.valid("aw_at_" + "A".repeat(42) + "B", "aw_at_")).isFalse();
-        assertThat(codec.valid("aw_at_" + "A".repeat(43) + "=", "aw_at_")).isFalse();
-        assertThat(codec.valid(null, "aw_at_")).isFalse();
+        assertThat(codec.valid("aw_at_" + "A".repeat(43))).isTrue();
+        assertThat(codec.valid("aw_at_" + "A".repeat(42) + "B")).isFalse();
+        assertThat(codec.valid("aw_at_" + "A".repeat(43) + "=")).isFalse();
+        assertThat(codec.valid(null)).isFalse();
     }
 
     @ParameterizedTest
-    @ValueSource(longs = {0, -1, 604801})
+    @ValueSource(longs = {0, -1})
     void rejectsInvalidAccessTtl(long seconds) {
         assertThatThrownBy(() -> properties(Duration.ofSeconds(seconds), 2, 8, 10000))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void rejectsSubMicrosecondTtlAndInvalidCapacity() {
-        assertThatThrownBy(() -> properties(Duration.ofNanos(1), 2, 8, 10000)).isInstanceOf(IllegalArgumentException.class);
+    void rejectsInvalidCapacity() {
+        assertThatThrownBy(() -> new AuthProperties(Duration.ofHours(2), 0, 2, 8, 10000, 5, 30, 10, 60)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> properties(Duration.ofMinutes(15), 0, 8, 10000)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> properties(Duration.ofMinutes(15), 2, -1, 10000)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> properties(Duration.ofMinutes(15), 2, 8, 0)).isInstanceOf(IllegalArgumentException.class);
@@ -101,7 +101,7 @@ class AuthPrimitiveTest {
     }
 
     private AuthProperties properties(Duration access, int parallelism, int queue, int rateCapacity) {
-        return new AuthProperties(access, Duration.ofDays(7), parallelism, queue, rateCapacity, 5, 30, 10, 60, 6);
+        return new AuthProperties(access, 10000, parallelism, queue, rateCapacity, 5, 30, 10, 60);
     }
 
     private static final class BlockingArgon2 implements PasswordEncoder {

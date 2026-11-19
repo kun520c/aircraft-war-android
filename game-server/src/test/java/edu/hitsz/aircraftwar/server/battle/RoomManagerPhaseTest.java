@@ -130,8 +130,8 @@ class RoomManagerPhaseTest {
     }
 
     private AuthenticatedPlayer player(String nickname) {
-        return new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
+        return new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(),
+                clock.instant().plusSeconds(900), clock.instant());
     }
 
     private WebSocketSession openSession() {

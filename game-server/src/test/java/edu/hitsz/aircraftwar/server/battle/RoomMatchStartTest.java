@@ -3,7 +3,7 @@ package edu.hitsz.aircraftwar.server.battle;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthFailure;
 import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.battle.MatchTestSupport.ManualScheduler;
 import java.util.List;
 import java.util.UUID;
@@ -27,7 +27,7 @@ class RoomMatchStartTest {
     private final MutableClock clock = new MutableClock();
     private final ConnectionRegistry connections = new ConnectionRegistry();
     private final RoomManager rooms = new RoomManager(clock);
-    private final AuthTransactions auth = activeAuthorization();
+    private final SessionRegistry auth = activeAuthorization();
     private final AtomicLong nanos = new AtomicLong();
     private final ManualScheduler scheduler = new ManualScheduler();
 
@@ -69,7 +69,7 @@ class RoomMatchStartTest {
                     case "replace" -> {
                         var guest = lobby.guest();
                         var replacement = openSocket();
-                        connections.replace(guest.player(), replacement, guest.player().accessExpiresAt());
+                        connections.replace(guest.player(), replacement);
                         rooms.disconnected(guest.id(), guest.socket());
                         rooms.resume(guest.id(), replacement, lobby.id());
                         rooms.ready(guest.id(), replacement, lobby.id(), true);
@@ -176,7 +176,7 @@ class RoomMatchStartTest {
         Lobby lobby = readyRoom();
         var service = new RoomMatchService(connections, rooms, auth, scheduler, () -> {
             // This timestamp is taken after reading both bindings, just before publishing.
-            clock.set(lobby.host().player().accessExpiresAt());
+            clock.set(lobby.host().player().expiresAt());
             return 0L;
         }, (id, ids) -> SharedWorld.create(id, ids, 900));
 

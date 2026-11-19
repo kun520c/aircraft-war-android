@@ -13,7 +13,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -159,9 +158,9 @@ class RoomMatchLifecycleTest {
         var guest = lobby.guest();
         switch (fault) {
             case "remove" -> connections.remove(guest.id(), guest.socket());
-            case "replace" -> connections.replace(guest.player(), openSocket(), guest.player().accessExpiresAt());
+            case "replace" -> connections.replace(guest.player(), openSocket());
             case "binding" -> connections.invalidateBattleAccess(guest.id());
-            case "expiry" -> clock.set(guest.player().accessExpiresAt());
+            case "expiry" -> clock.set(guest.player().expiresAt());
             case "closed" -> when(guest.socket().isOpen()).thenReturn(false);
             case "detached" -> rooms.disconnected(guest.id(), guest.socket());
             default -> throw new AssertionError(fault);
@@ -169,6 +168,12 @@ class RoomMatchLifecycleTest {
 
         advance();
         task(match).step().run();
+        if (fault.equals("expiry")) {
+            assertClosed(match, EndReason.PARTICIPANT_INELIGIBLE, 0);
+            assertThat(poll(rooms)).isNull();
+            assertBothCanCreate(lobby);
+            return;
+        }
         assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
         assertThat(poll(rooms)).isInstanceOf(MatchEvent.Snapshot.class);
         assertThat(match.settledWorld.getTick()).isOne();

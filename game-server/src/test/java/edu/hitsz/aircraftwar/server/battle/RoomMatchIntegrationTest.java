@@ -2,15 +2,10 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
-import edu.hitsz.aircraftwar.server.auth.AuthCommitTestConfiguration;
-import edu.hitsz.aircraftwar.server.auth.AuthCommitTestConfiguration.CommitGate;
-import edu.hitsz.aircraftwar.server.auth.AuthCommitTestConfiguration.Gate;
 import edu.hitsz.aircraftwar.server.auth.AuthFailure;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.auth.OnlineAuthorizationSupport;
-import edu.hitsz.aircraftwar.server.auth.TokenCodec;
 import edu.hitsz.aircraftwar.server.battle.MatchEvent.EndReason;
-import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -19,53 +14,30 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
-import org.apache.ibatis.cache.CacheKey;
-import org.apache.ibatis.executor.Executor;
-import org.apache.ibatis.mapping.BoundSql;
-import org.apache.ibatis.mapping.MappedStatement;
-import org.apache.ibatis.plugin.Interceptor;
-import org.apache.ibatis.plugin.Intercepts;
-import org.apache.ibatis.plugin.Invocation;
-import org.apache.ibatis.plugin.Signature;
-import org.apache.ibatis.session.ResultHandler;
-import org.apache.ibatis.session.RowBounds;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataAccessException;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
-import static org.mockito.Mockito.doAnswer;
 
-@Import({AuthCommitTestConfiguration.class, RoomMatchIntegrationTest.QueryConfiguration.class})
 @Timeout(60)
 class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
-    private static final String START_THREAD = "b06-c-final-authorization";
+    private static final String START_THREAD = "r2-final-admission";
     private static final String READY = "{\"ready\":true}";
     // This suite owns the internal FIFO; the separate network suite runs the real Spring consumer.
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private MatchEventDispatcher internalConsumer;
-    @Autowired private RoomManager rooms;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean private RoomManager rooms;
     @Autowired private RoomMatchService matches;
-    @Autowired private AuthTransactions auth;
-    @Autowired private TokenCodec codec;
-    @Autowired private CommitGate commitGate;
-    @Autowired private SecondAccessQuery queryGate;
-    @MockitoSpyBean private ConnectionRegistry observedRegistry;
+    @Autowired private SessionRegistry auth;
     private String testRoom;
 
     @AfterEach
@@ -146,16 +118,13 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"login", "refresh", "logout", "replay", "disable"})
+    @ValueSource(strings = {"login", "host_logout", "guest_logout", "disable", "expiry"})
     void aCommittedAuthChangeWhileAWorldIsConstructingRejectsTheCapturedCandidate(String mutation) throws Exception {
         var hostTokens = account("match_host");
+        if (mutation.equals("expiry")) clock.advance(Duration.ofMinutes(1));
         var guestTokens = account("match_guest");
-        String oldRefresh = value(guestTokens, "refreshToken");
-        if (mutation.equals("replay")) {
-            guestTokens = json.readTree(refresh(oldRefresh).body());
-        }
+        if (mutation.equals("expiry")) clock.set(Instant.parse(value(hostTokens, "expiresAt")).minusSeconds(1));
         var lobby = readyLobby(hostTokens, guestTokens);
-        var oldGuest = auth.authenticateAccess(value(guestTokens, "accessToken"));
         var gate = new Gate();
         TestService fixture = pausedService(gate);
         var start = startWorker(START_THREAD, () -> fixture.start(lobby));
@@ -164,20 +133,14 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
             gate.awaitEntered();
             switch (mutation) {
                 case "login" -> login("match_host");
-                case "refresh" -> {
-                    var response = refresh(oldRefresh);
-                    assertThat(response.statusCode()).isEqualTo(200);
-                    var fresh = auth.authenticateAccess(value(json.readTree(response.body()), "accessToken"));
-                    assertThat(fresh.sessionId()).isEqualTo(oldGuest.sessionId());
-                    assertThat(fresh.authVersion()).isEqualTo(oldGuest.authVersion());
-                    assertThatThrownBy(() -> auth.withActiveMatchAccess(
-                            auth.authenticateAccess(value(hostTokens, "accessToken")), oldGuest,
-                            ignored -> { throw new AssertionError("stale hash reached admission"); }))
-                            .isInstanceOf(AuthFailure.class);
+                case "host_logout" -> assertThat(logout(value(hostTokens, "accessToken")).statusCode()).isEqualTo(204);
+                case "guest_logout" -> assertThat(logout(value(guestTokens, "accessToken")).statusCode()).isEqualTo(204);
+                case "expiry" -> {
+                    clock.set(Instant.parse(value(hostTokens, "expiresAt")));
+                    assertThat(me(value(guestTokens, "accessToken")).statusCode()).isEqualTo(200);
+                    error(me(value(hostTokens, "accessToken")), 401, "UNAUTHENTICATED");
                 }
-                case "logout" -> assertThat(logout(value(hostTokens, "refreshToken")).statusCode()).isEqualTo(204);
-                case "replay" -> error(refresh(oldRefresh), 401, "INVALID_REFRESH_TOKEN");
-                case "disable" -> auth.disablePlayer(lobby.guest().id());
+                case "disable" -> sessions.disablePlayer(lobby.guest().id());
                 default -> throw new AssertionError(mutation);
             }
         } finally {
@@ -186,166 +149,67 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         assertRejected(start, fixture, lobby, AuthFailure.class);
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void startWaitsForEitherPlayersActualLogoutCommitAndDoesNotPublish(boolean guestChanges) throws Exception {
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void logoutQueuedDuringFinalPublicationEndsExactlyThePublishedMatch(boolean guest) throws Exception {
         var lobby = readyLobby(account("match_host"), account("match_guest"));
-        var building = new Gate();
-        TestService fixture = pausedService(building);
-        var start = startWorker(START_THREAD, () -> fixture.start(lobby));
-        Pilot changing = guestChanges ? lobby.guest() : lobby.host();
-        var committing = commitGate.arm();
-        Work<Void> change = null;
+        Pilot changing = guest ? lobby.guest() : lobby.host();
+        var principal = auth.authenticate(value(changing.tokens(), "accessToken"));
+        var publishing = new Gate();
+        var scheduler = new MatchTestSupport.ManualScheduler();
+        var service = new RoomMatchService(registry, rooms, auth, scheduler, () -> {
+            publishing.pause();
+            return 0L;
+        }, (id, players) -> SharedWorld.create(id, players, 900));
+        var start = startWorker(START_THREAD, () -> service.start(lobby.id(), lobby.host().socket()));
+        Work<Void> logout;
         try {
-            building.awaitEntered();
-            change = startWorker("b06-c-logout", () -> {
-                auth.logout(codec.hash(value(changing.tokens(), "refreshToken")));
-                return null;
-            });
-            committing.awaitEntered();
-            assertThat(jdbc.queryForObject("SELECT revoked_at IS NULL FROM auth_session WHERE player_id = ?",
-                    Boolean.class, changing.id().toString())).isTrue();
-            building.open();
-            assertWaitingOnAuthorization(start);
-            assertWaiting(lobby);
-        } finally {
-            building.open();
-            committing.open();
-        }
-        change.result();
-        assertThat(jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM auth_session WHERE player_id = ?",
-                Boolean.class, changing.id().toString())).isTrue();
-        assertRejected(start, fixture, lobby, AuthFailure.class);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void bothPlayerStripesStayHeldFromTheSecondReadThroughPublication(boolean guestChanges) throws Exception {
-        Lobby lobby = readyLobby(account("match_host"), account("match_guest"));
-        var gate = queryGate.arm(false);
-        TestService fixture = manualService();
-        var start = startWorker(START_THREAD, () -> fixture.start(lobby));
-        Pilot changing = guestChanges ? lobby.guest() : lobby.host();
-        Work<Void> change = null;
-        try {
-            gate.awaitEntered();
-            assertThat(queryGate.reads.get()).isEqualTo(2);
-            change = startWorker("b06-c-logout", () -> {
-                auth.logout(codec.hash(value(changing.tokens(), "refreshToken")));
-                return null;
-            });
-            assertWaitingOnAuthorization(change);
-            // Neither query ties up connection or room admission, and PING cannot invalidate the candidate.
-            assertThat(exchange(lobby.host().client(), ping(3)).path("type").asText()).isEqualTo("PONG");
-            assertWaiting(lobby);
-        } finally {
-            gate.open();
-        }
-        var match = start.result();
-        change.result();
-        // Publication wins first; committed logout then ends that exact match without waiting for a tick.
-        assertThat(rooms.currentMatch(lobby.id())).isNull();
+            publishing.awaitEntered();
+            logout = startWorker("r2-logout", () -> { auth.logout(principal); return null; });
+            await().atMost(Duration.ofSeconds(5)).until(() -> logout.thread().getState() == Thread.State.BLOCKED);
+        } finally { publishing.open(); }
+        RoomMatch published = start.result();
+        logout.result();
         assertThat(nextEvent()).isInstanceOf(MatchEvent.Started.class);
-        assertThat(matches.cancel(match)).isFalse();
-        assertThat(nextEvent()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
-            assertThat(ended.matchId()).isEqualTo(match.loop.matchId);
-            assertThat(ended.reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
-        });
+        assertThat(readThroughEnd(published).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+        assertThat(rooms.currentMatch(lobby.id())).isNull();
+        assertThat(scheduler.registrations.getFirst().cancellations().get()).isOne();
     }
 
     @Test
-    void aSecondAccessQueryFailureCancelsRegistrationWithoutChangingTheWaitingRoom() throws Exception {
-        var lobby = readyLobby(account("match_host"), account("match_guest"));
-        var gate = queryGate.arm(true);
-        TestService fixture = manualService();
-        var start = startWorker(START_THREAD, () -> fixture.start(lobby));
+    void logoutDuringResumeEndsTheRecoveredMatchAndFencesTheReplacement() throws Exception {
+        var lobby = readyLobby(account("resume_host"), account("resume_guest"));
+        var fixture = manualService((id, players) -> SharedWorld.create(id, players, 900));
+        var match = fixture.start(lobby);
+        assertThat(nextEvent()).isInstanceOf(MatchEvent.Started.class);
+        connect(lobby.host().tokens(), "");
+        var replacement = registry.find(lobby.host().id());
+        var principal = auth.authenticate(value(lobby.host().tokens(), "accessToken"));
+        var recovering = new Gate();
+        org.mockito.Mockito.doAnswer(call -> {
+            Object recovered = call.callRealMethod();
+            recovering.pause(); // Same commit still owns connections through Flight/outbox installation.
+            return recovered;
+        }).when(rooms).resumeBattle(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(lobby.id()), org.mockito.ArgumentMatchers.same(registry));
+
+        var resume = startWorker("r2-resume", () -> {
+            handler.handleMessage(replacement, new org.springframework.web.socket.TextMessage(
+                    command("RESUME", lobby.id(), 1, "{}")));
+            return null;
+        });
+        Work<Void> logout;
         try {
-            gate.awaitEntered();
-            assertThat(queryGate.reads.get()).isEqualTo(2);
-        } finally {
-            gate.open();
-        }
-        assertRejected(start, fixture, lobby, DataAccessException.class);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void earliestDeadlineAtSecondReadOrWhileWaitingForConnectionMonitorRejectsPublication(boolean waitForMonitor)
-            throws Exception {
-        var host = account("match_host");
-        clock.advance(Duration.ofSeconds(1));
-        var lobby = readyLobby(host, account("match_guest"));
-        var gate = queryGate.arm(false);
-        TestService fixture = manualService();
-        var start = startWorker(START_THREAD, () -> fixture.start(lobby));
-        Instant deadline = Instant.parse(value(host, "expiresAt"));
-        try {
-            gate.awaitEntered();
-            if (waitForMonitor) {
-                synchronized (registry) {
-                    gate.open();
-                    await().atMost(Duration.ofSeconds(5)).until(() -> start.thread().getState() == Thread.State.BLOCKED);
-                    clock.set(deadline);
-                }
-            } else {
-                clock.set(deadline);
-            }
-        } finally {
-            gate.open();
-        }
-        assertRejected(start, fixture, lobby, AuthFailure.class);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void rollbackPreservesDatabaseAccessAndOnlyPreInvalidationFailurePreservesTheOldBinding(boolean afterInvalidation)
-            throws Exception {
-        var lobby = readyLobby(account("match_host"), account("match_guest"));
-        var guest = lobby.guest();
-        var building = new Gate();
-        TestService fixture = pausedService(building);
-        var start = startWorker(START_THREAD, () -> fixture.start(lobby));
-
-        try {
-            building.awaitEntered();
-            if (afterInvalidation) {
-                doAnswer(call -> {
-                    call.callRealMethod();
-                    throw new IllegalStateException("rollback after binding invalidation");
-                }).when(observedRegistry).invalidateBattleAccess(guest.id());
-            } else {
-                var beforeInvalidation = commitGate.arm("rotateAccess");
-                commitGate.forceRollback();
-                beforeInvalidation.open();
-            }
-            assertThatThrownBy(() -> auth.refresh(codec.hash(value(guest.tokens(), "refreshToken"))))
-                    .isInstanceOf(IllegalStateException.class);
-            assertThat(me(value(guest.tokens(), "accessToken")).statusCode()).isEqualTo(200);
-            if (afterInvalidation) {
-                assertThat(registry.battleAccess(guest.id(), guest.socket(), clock.instant())).isNull();
-                handler.cleanExpiredRooms(); // Make the new scan/cleanup branch deterministic before publication.
-            } else {
-                assertThat(registry.find(guest.id())).isSameAs(guest.socket());
-            }
-        } finally {
-            building.open();
-        }
-
-        if (afterInvalidation) {
-            assertRejected(start, fixture, lobby, RoomManager.RoomException.class);
-            assertThatThrownBy(() -> matches.start(lobby.id(), lobby.host().socket()))
-                    .isInstanceOfSatisfying(RoomManager.RoomException.class,
-                            failure -> assertThat(failure.code).isEqualTo("INVALID_STATE"));
-            var replacement = connect(guest.tokens(), "");
-            receive(lobby.host().client());
-            assertRoom(exchange(replacement, command("RESUME", lobby.id(), 1, "{}")), "WAITING", 2);
-            receive(lobby.host().client());
-            assertRoom(exchange(replacement, command("READY", lobby.id(), 2, READY)), "WAITING", 2);
-            receive(lobby.host().client());
-            assertThat(matches.start(lobby.id(), lobby.host().socket())).isNotNull();
-        } else {
-            assertThat(start.result()).isSameAs(rooms.currentMatch(lobby.id()));
-        }
+            recovering.awaitEntered();
+            logout = startWorker("r2-logout", () -> { auth.logout(principal); return null; });
+            await().atMost(Duration.ofSeconds(5)).until(() -> logout.thread().getState() == Thread.State.BLOCKED);
+        } finally { recovering.open(); }
+        resume.result();
+        logout.result();
+        assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+        assertThat(registry.battleAccess(lobby.host().id(), replacement, clock.instant())).isNull();
+        assertThat(rooms.currentMatch(lobby.id())).isNull();
+        assertThat(match.loop.pendingInputs()).isZero();
+        assertThat(fixture.scheduler().registrations.getFirst().cancellations().get()).isOne();
     }
 
     private void assertRejected(Work<RoomMatch> work, TestService service, Lobby lobby,
@@ -439,10 +303,6 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         });
     }
 
-    private TestService manualService() {
-        return manualService((id, players) -> SharedWorld.create(id, players, 900));
-    }
-
     private TestService manualService(BiFunction<String, List<UUID>, SharedWorld> worlds) {
         var scheduler = new MatchTestSupport.ManualScheduler();
         return new TestService(new RoomMatchService(registry, rooms, auth, scheduler, () -> 0L, worlds), scheduler);
@@ -456,12 +316,12 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         return new Work<>(thread, task);
     }
 
-    private static void assertWaitingOnAuthorization(Work<?> work) {
-        await().atMost(Duration.ofSeconds(5)).until(() -> work.future().isDone()
-                || work.thread().getState() == Thread.State.WAITING
-                && java.util.Arrays.stream(work.thread().getStackTrace()).anyMatch(frame ->
-                        frame.getClassName().endsWith("PlayerAuthorizationCoordinator")));
-        assertThat(work.future().isDone()).as("actual wait inside the shared player authorization boundary").isFalse();
+    private static class Gate {
+        private final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        private final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        void pause() { entered.countDown(); MatchTestSupport.await(release); }
+        void awaitEntered() { MatchTestSupport.await(entered); }
+        void open() { release.countDown(); }
     }
 
     private record Work<T>(Thread thread, FutureTask<T> future) {
@@ -485,54 +345,4 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         }
     }
 
-    @TestConfiguration(proxyBeanMethods = false)
-    static class QueryConfiguration {
-        @Bean
-        SecondAccessQuery secondAccessQuery(ConnectionRegistry registry, RoomManager rooms) {
-            return new SecondAccessQuery(registry, rooms);
-        }
-    }
-
-    @Intercepts({
-        @Signature(type = Executor.class, method = "query",
-                args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}),
-        @Signature(type = Executor.class, method = "query",
-                args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class,
-                        CacheKey.class, BoundSql.class})
-    })
-    static class SecondAccessQuery implements Interceptor {
-        private final ConnectionRegistry registry;
-        private final RoomManager rooms;
-        private final AtomicInteger reads = new AtomicInteger();
-        private volatile Gate gate;
-        private boolean fail;
-
-        SecondAccessQuery(ConnectionRegistry registry, RoomManager rooms) {
-            this.registry = registry;
-            this.rooms = rooms;
-        }
-
-        Gate arm(boolean fail) {
-            reads.set(0);
-            this.fail = fail;
-            gate = new Gate();
-            return gate;
-        }
-
-        @Override
-        public Object intercept(Invocation invocation) throws Throwable {
-            Object result = invocation.proceed();
-            Gate current = gate;
-            if (current != null && Thread.currentThread().getName().equals(START_THREAD)
-                    && ((MappedStatement) invocation.getArgs()[0]).getId().endsWith(".access")) {
-                assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
-                if (reads.incrementAndGet() == 2) {
-                    gate = null;
-                    current.pause();
-                    if (fail) throw new SQLTransientConnectionException("controlled second Access read failure");
-                }
-            }
-            return result;
-        }
-    }
 }

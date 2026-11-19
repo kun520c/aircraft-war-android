@@ -1,6 +1,5 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.world.SharedWorldView;
@@ -140,9 +139,8 @@ class CoopMatchLifecycleTest {
     private void revoke(java.util.UUID player) {
         Runnable cancel;
         synchronized (connections) {
-            rooms.authorizationChanging(player);
             connections.invalidateBattleAccess(player);
-            cancel = rooms.authorizationCompleted(player, true);
+            cancel = rooms.sessionRevoked(player);
         }
         cancel.run();
     }

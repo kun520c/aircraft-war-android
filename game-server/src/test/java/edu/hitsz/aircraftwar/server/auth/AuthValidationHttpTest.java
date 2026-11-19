@@ -1,6 +1,5 @@
 package edu.hitsz.aircraftwar.server.auth;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.io.ByteArrayInputStream;
 import java.net.Socket;
 import java.net.http.HttpRequest;
@@ -68,8 +67,7 @@ class AuthValidationHttpTest extends AuthHttpTestSupport {
     }
 
     static Stream<Arguments> limits() {
-        return Stream.of(Arguments.of("register", 4096), Arguments.of("login", 2048),
-                Arguments.of("refresh", 512), Arguments.of("logout", 512));
+        return Stream.of(Arguments.of("register", 4096), Arguments.of("login", 2048));
     }
 
     @ParameterizedTest(name = "{0} 的实际字节上限 {1}")
@@ -102,10 +100,10 @@ class AuthValidationHttpTest extends AuthHttpTestSupport {
     void overLimitChunkedRequestReturnsBeforeClientFinishesBody() throws Exception {
         try (Socket socket = new Socket("127.0.0.1", port)) {
             socket.setSoTimeout(5000);
-            String headers = "POST /api/v1/auth/refresh HTTP/1.1\r\nHost: localhost\r\n"
+            String headers = "POST /api/v1/auth/login HTTP/1.1\r\nHost: localhost\r\n"
                     + "Content-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
             // 声明一个尚未写完的 chunk，只发送 limit + 1 字节；服务端不应继续等待其余数据。
-            socket.getOutputStream().write((headers + "1000\r\n" + " ".repeat(513)).getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().write((headers + "1000\r\n" + " ".repeat(2049)).getBytes(StandardCharsets.US_ASCII));
             socket.getOutputStream().flush();
 
             var reader = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
@@ -151,15 +149,12 @@ class AuthValidationHttpTest extends AuthHttpTestSupport {
     }
 
     @Test
-    void maximumSupplementaryPasswordIsAcceptedAndRefreshShapeHasSeparateErrors() throws Exception {
+    void maximumSupplementaryPasswordIsAcceptedAndUnknownFieldsAreRejected() throws Exception {
         String password = "🚀".repeat(64);
         assertThat(password.getBytes(StandardCharsets.UTF_8).length).isEqualTo(256);
         assertThat(post("/api/v1/auth/register", Map.of("username", "long_pilot", "password", password, "nickname", "玩家")).statusCode()).isEqualTo(201);
         assertThat(post("/api/v1/auth/login", Map.of("username", "long_pilot", "password", password)).statusCode()).isEqualTo(200);
 
-        error(post("/api/v1/auth/refresh", Map.of("refreshToken", "invalid")), 401, "INVALID_REFRESH_TOKEN");
-        error(post("/api/v1/auth/refresh", Map.of()), 400, "INVALID_REQUEST");
-        error(post("/api/v1/auth/logout", Map.of()), 400, "INVALID_REQUEST");
         error(post("/api/v1/auth/login", Map.of("username", "long_pilot", "password", password, "playerId", "forged")), 400, "INVALID_REQUEST");
     }
 }

@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AuthRestartHttpTest extends AuthHttpTestSupport {
 
     @Test
-    void recreatedFullSpringContextRetainsAccountAndVerifiesExistingTokensOverHttp() throws Exception {
+    void recreatedFullSpringContextRejectsOldTokenAndRetainsAccountOverHttp() throws Exception {
         JsonNode registered = register("restart_auth");
         JsonNode tokens = login("restart_auth");
         List<Map<String, Object>> history = jdbc.queryForList("SELECT * FROM flyway_schema_history");
@@ -44,8 +44,7 @@ class AuthRestartHttpTest extends AuthHttpTestSupport {
                     .timeout(Duration.ofSeconds(10)).header("Authorization", "Bearer " + value(tokens, "accessToken")).GET().build();
 
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-            assertThat(response.statusCode()).isEqualTo(200);
-            assertThat(json.readTree(response.body())).isEqualTo(registered);
+            error(response, 401, "UNAUTHENTICATED");
             assertThat(jdbc.queryForList("SELECT * FROM flyway_schema_history")).isEqualTo(history);
 
             byte[] loginBody = json.writeValueAsBytes(Map.of("username", "restart_auth", "password", PASSWORD));
@@ -54,10 +53,14 @@ class AuthRestartHttpTest extends AuthHttpTestSupport {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(loginBody)).build();
             HttpResponse<String> signedIn = http.send(login, HttpResponse.BodyHandlers.ofString());
             assertThat(signedIn.statusCode()).isEqualTo(200);
-            assertThat(value(json.readTree(signedIn.body()), "playerId")).isEqualTo(value(registered, "playerId"));
+            String fresh = value(json.readTree(signedIn.body()), "accessToken");
+            HttpRequest current = HttpRequest.newBuilder(request.uri()).header("Authorization", "Bearer " + fresh).GET().build();
+            var profile = http.send(current, HttpResponse.BodyHandlers.ofString());
+            assertThat(profile.statusCode()).isEqualTo(200);
+            assertThat(json.readTree(profile.body())).isEqualTo(registered);
         }
 
-        error(me(value(tokens, "accessToken")), 401, "UNAUTHENTICATED");
+        // The original context stays alive solely to own the shared test database.
         assertThat(count("player_account")).isOne();
     }
 }

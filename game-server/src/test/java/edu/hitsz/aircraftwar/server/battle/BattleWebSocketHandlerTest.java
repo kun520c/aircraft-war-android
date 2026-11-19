@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import java.io.IOException;
 import java.time.Clock;
@@ -24,20 +25,10 @@ import static org.mockito.Mockito.when;
 
 class BattleWebSocketHandlerTest {
 
-    private static edu.hitsz.aircraftwar.server.auth.AuthTransactions authorization() {
-        var auth = org.mockito.Mockito.mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
-        org.mockito.Mockito.doAnswer(call -> {
-            java.util.function.Consumer<java.time.Instant> action = call.getArgument(1);
-            action.accept(java.time.Instant.MAX);
-            return null;
-        }).when(auth).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
-        return auth;
-    }
-
     private final UUID playerId = UUID.randomUUID();
     private final ConnectionRegistry registry = new ConnectionRegistry();
     private final RoomManager rooms = new RoomManager(Clock.systemUTC());
-    private final edu.hitsz.aircraftwar.server.auth.AuthTransactions auth = authorization();
+    private final SessionRegistry auth = mock(SessionRegistry.class);
     private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth);
     private final BattleWebSocketHandler handler =
             new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC(), rooms, auth, matches);
@@ -124,7 +115,7 @@ class BattleWebSocketHandlerTest {
     }
 
     private AuthenticatedPlayer player() {
-        return new AuthenticatedPlayer(playerId, "pilot", "玩家", UUID.randomUUID(), 1,
-                Instant.now().plusSeconds(900), Instant.now().plusSeconds(604800), Instant.now(), new byte[32]);
+        return new AuthenticatedPlayer(playerId, "pilot", "玩家", UUID.randomUUID(),
+                Instant.now().plusSeconds(900), Instant.now());
     }
 }

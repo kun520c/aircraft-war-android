@@ -6,13 +6,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -38,7 +33,7 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
     private org.springframework.security.authentication.AuthenticationManager authenticationManager;
 
     @Test
-    void realHttpRegistrationLoginMeRefreshLogoutRoundTripKeepsIdentity() throws Exception {
+    void registrationLoginMeAndBearerLogoutRoundTripKeepsIdentity() throws Exception {
         JsonNode registered = register("Pilot_01");
         assertThat(registered.size()).isEqualTo(4);
         assertThat(value(registered, "username")).isEqualTo("pilot_01");
@@ -46,13 +41,12 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
         assertThat(count("auth_refresh_token")).isZero();
 
         JsonNode signedIn = login("PILOT_01");
-        assertThat(signedIn.size()).isEqualTo(8);
+        assertThat(signedIn.size()).isEqualTo(6);
         assertThat(value(signedIn, "playerId")).isEqualTo(value(registered, "playerId"));
         assertThat(value(signedIn, "tokenType")).isEqualTo("Bearer");
-        assertThat(codec.valid(value(signedIn, "accessToken"), "aw_at_")).isTrue();
-        assertThat(codec.valid(value(signedIn, "refreshToken"), "aw_rt_")).isTrue();
-        assertThat(Instant.parse(value(signedIn, "expiresAt"))).isEqualTo(clock.instant().plusSeconds(900));
-        assertThat(Instant.parse(value(signedIn, "refreshExpiresAt"))).isEqualTo(clock.instant().plus(Duration.ofDays(7)));
+        assertThat(codec.valid(value(signedIn, "accessToken"))).isTrue();
+        assertThat(signedIn.has("refreshToken")).isFalse();
+        assertThat(Instant.parse(value(signedIn, "expiresAt"))).isEqualTo(clock.instant().plus(Duration.ofHours(2)));
 
         HttpResponse<String> me = me(value(signedIn, "accessToken"));
         assertThat(me.statusCode()).isEqualTo(200);
@@ -60,22 +54,18 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
         assertThat(me.headers().firstValue("Set-Cookie")).isEmpty();
         assertThat(me.headers().firstValue("Cache-Control")).contains("no-store");
 
-        HttpResponse<String> renewed = refresh(value(signedIn, "refreshToken"));
-        assertThat(renewed.statusCode()).isEqualTo(200);
-        JsonNode tokens = json.readTree(renewed.body());
-        assertThat(value(tokens, "playerId")).isEqualTo(value(registered, "playerId"));
-        assertThat(value(tokens, "refreshExpiresAt")).isEqualTo(value(signedIn, "refreshExpiresAt"));
-        assertThat(value(tokens, "accessToken").equals(value(signedIn, "accessToken"))).isFalse();
-        assertThat(value(tokens, "refreshToken").equals(value(signedIn, "refreshToken"))).isFalse();
-        error(me(value(signedIn, "accessToken")), 401, "UNAUTHENTICATED");
-        assertThat(me(value(tokens, "accessToken")).statusCode()).isEqualTo(200);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM auth_refresh_token WHERE used_at IS NULL", Long.class)).isOne();
-
-        HttpResponse<String> ended = logout(value(tokens, "refreshToken"));
+        String token = value(signedIn, "accessToken");
+        error(post("/api/v1/auth/logout", Map.of("refreshToken", token)), 401, "UNAUTHENTICATED");
+        assertThat(me(token).statusCode()).isEqualTo(200);
+        error(send("/api/v1/auth/refresh", "POST", HttpRequest.BodyPublishers.noBody(),
+                "Authorization", "Bearer " + token), 403, "FORBIDDEN");
+        HttpResponse<String> ended = logout(token);
         assertThat(ended.statusCode()).isEqualTo(204);
         assertThat(ended.body()).isEmpty();
-        error(me(value(tokens, "accessToken")), 401, "UNAUTHENTICATED");
-        error(refresh(value(tokens, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
+        error(me(token), 401, "UNAUTHENTICATED");
+        error(logout(token), 401, "UNAUTHENTICATED");
+        assertThat(count("auth_session")).isZero();
+        assertThat(count("auth_refresh_token")).isZero();
         assertThat(count("player_account")).isOne();
         assertThat(value(login("pilot_01"), "playerId")).isEqualTo(value(registered, "playerId"));
     }
@@ -141,111 +131,22 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
         JsonNode current = login("single_pilot");
 
         assertThat(value(current, "playerId")).isEqualTo(value(registered, "playerId"));
-        assertThat(count("auth_session")).isOne();
-        assertThat(count("auth_refresh_token")).isOne();
         error(me(value(old, "accessToken")), 401, "UNAUTHENTICATED");
-        error(refresh(value(old, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-        assertThat(logout(value(old, "refreshToken")).statusCode()).isEqualTo(204);
+        error(logout(value(old, "accessToken")), 401, "UNAUTHENTICATED");
         assertThat(me(value(current, "accessToken")).statusCode()).isEqualTo(200);
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
     }
 
     @Test
-    void accessIsValidOnlyStrictlyBeforeExpiryAndRefreshDoesNotSlideSession() throws Exception {
+    void accessIsValidOnlyStrictlyBeforeFixedExpiry() throws Exception {
         register("expiry_pilot");
         JsonNode login = login("expiry_pilot");
         Instant accessExpiry = Instant.parse(value(login, "expiresAt"));
-        Instant sessionExpiry = Instant.parse(value(login, "refreshExpiresAt"));
 
         clock.set(accessExpiry.minusNanos(1));
         assertThat(me(value(login, "accessToken")).statusCode()).isEqualTo(200);
         clock.set(accessExpiry);
         error(me(value(login, "accessToken")), 401, "UNAUTHENTICATED");
-        clock.set(sessionExpiry.minusSeconds(60));
-        JsonNode renewed = json.readTree(refresh(value(login, "refreshToken")).body());
-        assertThat(value(renewed, "expiresAt")).isEqualTo(value(login, "refreshExpiresAt"));
-        assertThat(value(renewed, "refreshExpiresAt")).isEqualTo(value(login, "refreshExpiresAt"));
-
-        clock.set(sessionExpiry.minusNanos(1));
-        assertThat(me(value(renewed, "accessToken")).statusCode()).isEqualTo(200);
-        clock.set(sessionExpiry);
-        error(me(value(renewed, "accessToken")), 401, "UNAUTHENTICATED");
-        error(refresh(value(renewed, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isOne();
-        assertThat(logout(value(renewed, "refreshToken")).statusCode()).isEqualTo(204);
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
-    }
-
-    @Test
-    void refreshReplayCommitsRevocationBeforeReturningUnauthorized() throws Exception {
-        register("replay_pilot");
-        JsonNode login = login("replay_pilot");
-        HttpResponse<String> first = refresh(value(login, "refreshToken"));
-        assertThat(first.statusCode()).isEqualTo(200);
-        JsonNode issued = json.readTree(first.body());
-
-        // 等价于第一次响应丢失后重发旧 refresh；服务端不能再次返回明文新凭据。
-        error(refresh(value(login, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-
-        error(me(value(issued, "accessToken")), 401, "UNAUTHENTICATED");
-        error(refresh(value(issued, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-        assertThat(jdbc.queryForObject("SELECT revoked_at IS NOT NULL FROM auth_session", Boolean.class)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
-        assertThat(logout(value(issued, "refreshToken")).statusCode()).isEqualTo(204);
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
-    }
-
-    @Test
-    void concurrentRefreshHasOneWinnerThenRevokesThatWinnersTokens() throws Exception {
-        register("race_refresh");
-        JsonNode login = login("race_refresh");
-        CyclicBarrier start = new CyclicBarrier(2);
-        List<Future<HttpResponse<String>>> futures = new ArrayList<>();
-
-        try (var workers = Executors.newFixedThreadPool(2)) {
-            for (int index = 0; index < 2; index++) {
-                futures.add(workers.submit(() -> {
-                    start.await(5, TimeUnit.SECONDS);
-                    return refresh(value(login, "refreshToken"));
-                }));
-            }
-
-            List<Integer> statuses = new ArrayList<>();
-            JsonNode winner = null;
-            for (Future<HttpResponse<String>> future : futures) {
-                HttpResponse<String> result = future.get(20, TimeUnit.SECONDS);
-                statuses.add(result.statusCode());
-                if (result.statusCode() == 200) {
-                    winner = json.readTree(result.body());
-                } else {
-                    error(result, 401, "INVALID_REFRESH_TOKEN");
-                }
-            }
-
-            assertThat(statuses).containsExactlyInAnyOrder(200, 401);
-            assertThat(winner != null).isTrue();
-            error(me(value(winner, "accessToken")), 401, "UNAUTHENTICATED");
-            error(refresh(value(winner, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-            assertThat(count("auth_refresh_token")).isEqualTo(2);
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM auth_refresh_token WHERE used_at IS NULL", Long.class)).isOne();
-            assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
-        }
-    }
-
-    @Test
-    void oldConsumedRefreshCanLogoutAndDuplicateLogoutDoesNotIncrementVersion() throws Exception {
-        register("logout_pilot");
-        JsonNode login = login("logout_pilot");
-        JsonNode renewed = json.readTree(refresh(value(login, "refreshToken")).body());
-
-        assertThat(logout(value(login, "refreshToken")).statusCode()).isEqualTo(204);
-        assertThat(logout(value(login, "refreshToken")).statusCode()).isEqualTo(204);
-        assertThat(logout(codec.generate("aw_rt_")).statusCode()).isEqualTo(204);
-        assertThat(logout("invalid").statusCode()).isEqualTo(204);
-
-        error(me(value(renewed, "accessToken")), 401, "UNAUTHENTICATED");
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isEqualTo(2);
-        assertThat(count("player_account")).isOne();
+        error(logout(value(login, "accessToken")), 401, "UNAUTHENTICATED");
     }
 
     @Test
@@ -258,8 +159,8 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
         error(send("/api/v1/me?accessToken=" + access, "GET", HttpRequest.BodyPublishers.noBody()), 401, "UNAUTHENTICATED");
         error(send("/api/v1/me", "GET", HttpRequest.BodyPublishers.noBody(), "Cookie", "accessToken=" + access), 401, "UNAUTHENTICATED");
         error(send("/api/v1/me", "GET", HttpRequest.BodyPublishers.noBody(), "Authorization", "Basic " + access), 401, "UNAUTHENTICATED");
-        error(me(value(login, "refreshToken")), 401, "UNAUTHENTICATED");
-        error(me(codec.generate("aw_at_")), 401, "UNAUTHENTICATED");
+        error(me("aw_rt_" + "A".repeat(43)), 401, "UNAUTHENTICATED");
+        error(me(codec.generate()), 401, "UNAUTHENTICATED");
         error(me(access + ", " + access), 401, "UNAUTHENTICATED");
         error(send("/api/v1/me", "GET", HttpRequest.BodyPublishers.noBody(), "Authorization", "Bearer " + access,
                 "Authorization", "Bearer " + access), 401, "UNAUTHENTICATED");
@@ -286,39 +187,13 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
     }
 
     @Test
-    void publicRefreshIgnoresStaleAccessAndDatabaseStoresOnlyHashes() throws Exception {
-        register("storage_pilot");
-        JsonNode login = login("storage_pilot");
-        byte[] accessHash = jdbc.queryForObject("SELECT access_token_hash FROM auth_session", byte[].class);
-        byte[] refreshHash = jdbc.queryForObject("SELECT token_hash FROM auth_refresh_token", byte[].class);
-        assertThat(java.util.Arrays.equals(accessHash, codec.hash(value(login, "accessToken")))).isTrue();
-        assertThat(java.util.Arrays.equals(refreshHash, codec.hash(value(login, "refreshToken")))).isTrue();
-        assertThat(accessHash.length).isEqualTo(32);
-        assertThat(refreshHash.length).isEqualTo(32);
-        var lastLogin = jdbc.queryForObject("SELECT last_login_at FROM player_account", java.time.LocalDateTime.class);
-
-        clock.advance(Duration.ofMinutes(16));
-        byte[] body = json.writeValueAsBytes(Map.of("refreshToken", value(login, "refreshToken")));
-        HttpResponse<String> renewed = send("/api/v1/auth/refresh", "POST", HttpRequest.BodyPublishers.ofByteArray(body),
-                "Content-Type", "application/json", "Authorization", "Bearer " + value(login, "accessToken"));
-
-        assertThat(renewed.statusCode()).isEqualTo(200);
-        assertThat(jdbc.queryForObject("SELECT last_login_at FROM player_account", java.time.LocalDateTime.class)).isEqualTo(lastLogin);
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isOne();
-    }
-
-    @Test
-    void disablingAccountOrChangingAuthVersionInvalidatesPreviouslyIssuedTokens() throws Exception {
-        register("state_pilot");
+    void inProcessDisableInvalidatesExistingSessionAndPreventsLogin() throws Exception {
+        var id = register("state_pilot");
         JsonNode login = login("state_pilot");
-        jdbc.update("UPDATE player_account SET auth_version=auth_version+1");
-
+        sessions.disablePlayer(java.util.UUID.fromString(value(id, "playerId")));
         error(me(value(login, "accessToken")), 401, "UNAUTHENTICATED");
-        error(refresh(value(login, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-        JsonNode current = login("state_pilot");
-        jdbc.update("UPDATE player_account SET status='DISABLED'");
-        error(me(value(current, "accessToken")), 401, "UNAUTHENTICATED");
-        error(refresh(value(current, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
+        error(post("/api/v1/auth/login", Map.of("username", "state_pilot", "password", PASSWORD)),
+                401, "INVALID_CREDENTIALS");
     }
 
     @Test
@@ -333,28 +208,10 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
         assertThat(request.getCredentials()).isNull();
         assertThat(authenticated.getCredentials()).isNull();
         assertThat(authenticated.getPrincipal()).isInstanceOf(java.util.UUID.class);
-        for (String secret : List.of(PASSWORD, hash, authenticated.tokens().accessToken(), authenticated.tokens().refreshToken())) {
+        for (String secret : List.of(PASSWORD, hash, authenticated.response().accessToken())) {
             assertThat(authenticated.toString().contains(secret)).isFalse();
-            assertThat(authenticated.tokens().toString().contains(secret)).isFalse();
+            assertThat(authenticated.response().toString().contains(secret)).isFalse();
         }
-    }
-
-    @Test
-    void refreshSucceedsOneNanosecondBeforeAbsoluteExpiryButFailsAtExpiry() throws Exception {
-        register("last_instant");
-        JsonNode original = login("last_instant");
-        Instant expiry = Instant.parse(value(original, "refreshExpiresAt"));
-        clock.set(expiry.minusNanos(1));
-
-        HttpResponse<String> result = refresh(value(original, "refreshToken"));
-        assertThat(result.statusCode()).isEqualTo(200);
-        JsonNode renewed = json.readTree(result.body());
-        assertThat(Instant.parse(value(renewed, "expiresAt"))).isEqualTo(expiry);
-        assertThat(me(value(renewed, "accessToken")).statusCode()).isEqualTo(200);
-
-        clock.set(expiry);
-        error(refresh(value(renewed, "refreshToken")), 401, "INVALID_REFRESH_TOKEN");
-        assertThat(jdbc.queryForObject("SELECT auth_version FROM player_account", Long.class)).isOne();
     }
 
     @Test
@@ -362,11 +219,10 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
         register("redact_pilot");
         JsonNode login = login("redact_pilot");
         String access = value(login, "accessToken");
-        String refresh = value(login, "refreshToken");
         String hash = jdbc.queryForObject("SELECT password_hash FROM player_account", String.class);
         List<HttpResponse<String>> responses = List.of(
                 me(access + "x"),
-                refresh(refresh + "x"),
+                logout(access + "x"),
                 post("/api/v1/auth/login", Map.of("username", "missing_pilot", "password", PASSWORD)),
                 post("/api/v1/auth/register", Map.of("username", "redact_pilot", "password", PASSWORD, "nickname", "同名玩家")),
                 send("/api/v1/auth/login", "POST", HttpRequest.BodyPublishers.ofString("{\"password\":\"" + PASSWORD),
@@ -376,11 +232,10 @@ class AuthHttpIntegrationTest extends AuthHttpTestSupport {
             assertThat(response.statusCode()).isBetween(400, 499);
             assertThat(response.body().contains(PASSWORD)).isFalse();
             assertThat(response.body().contains(access)).isFalse();
-            assertThat(response.body().contains(refresh)).isFalse();
             assertThat(response.body().contains(hash)).isFalse();
         }
         String logs = output.getAll();
-        for (String secret : List.of(PASSWORD, access, refresh, hash)) {
+        for (String secret : List.of(PASSWORD, access, hash)) {
             assertThat(logs.contains(secret)).isFalse();
         }
     }
