@@ -25,10 +25,8 @@ final class RoomGameLoop {
     static final int MAX_INPUTS_PER_TICK = 32;
     static final int MAX_INPUTS_PER_SECOND = 100;
     static final long INPUT_TTL_MILLIS = 1_000;
-    static final long CONTROL_TIMEOUT_MILLIS = 250;
     private static final long TICK_NANOS = TICK_MILLIS * 1_000_000L;
     private static final long INPUT_TTL_NANOS = INPUT_TTL_MILLIS * 1_000_000L;
-    private static final long CONTROL_TIMEOUT_NANOS = CONTROL_TIMEOUT_MILLIS * 1_000_000L;
     private static final long SECOND_NANOS = 1_000_000_000L;
 
     final String roomId;
@@ -40,9 +38,8 @@ final class RoomGameLoop {
     private final SharedWorldView initialWorld;
     private final List<UUID> playerIds;
     private final ArrayBlockingQueue<QueuedInput> inputs = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
-    // Matches have two members. Admission and adopted controls are protected by the RoomManager monitor.
+    // Per-connection admission counters are protected by the RoomManager monitor.
     private final Map<UUID, Admission> admissions = new HashMap<>();
-    private final Map<UUID, Control> controls = new HashMap<>();
     private final AtomicBoolean ticking = new AtomicBoolean();
     private volatile boolean stopped;
     private volatile long tick;
@@ -86,7 +83,6 @@ final class RoomGameLoop {
         if (!Thread.holdsLock(rooms)) throw new IllegalStateException("RoomManager monitor required");
         inputs.removeIf(queued -> queued.input().playerId().equals(playerId));
         admissions.remove(playerId);
-        controls.remove(playerId);
     }
 
     void startAt(long now) {
@@ -158,16 +154,14 @@ final class RoomGameLoop {
             List<PlayerInput> consumed = new ArrayList<>();
             int discarded = 0;
             long delay;
-            Map<UUID, Control> stepControls;
             Set<UUID> connectedPlayers;
-            Map<UUID, JoystickDirection> stepDashes = new HashMap<>();
             synchronized (connections) {
                 synchronized (rooms) {
                     if (stopped || !rooms.isCurrentLoop(this)) {
                         stop();
                         return skipped(Status.STOPPED);
                     }
-                    // 等锁也可能耗时，队列 TTL 必须以真正消费时刻为准；它不是 B06 方向状态的有效期。
+                    // 等锁也可能耗时，队列 TTL 以真正消费时刻为准。
                     long now = nanoTime.getAsLong();
                     if (now - lastTickNanos < TICK_NANOS) {
                         return skipped(Status.NOT_DUE);
@@ -177,9 +171,6 @@ final class RoomGameLoop {
                     if (!rooms.participantsEligible(this, connections, accessTime)) {
                         return skipped(Status.INELIGIBLE);
                     }
-                    controls.entrySet().removeIf(entry ->
-                            now - entry.getValue().enqueuedAtNanos() >= CONTROL_TIMEOUT_NANOS
-                            || !validAccess(entry.getKey(), entry.getValue().binding(), accessTime));
                     for (int i = 0; i < MAX_INPUTS_PER_TICK; i++) {
                         QueuedInput queued = inputs.poll();
                         if (queued == null) {
@@ -188,42 +179,30 @@ final class RoomGameLoop {
                         PlayerInput input = queued.input();
                         long age = now - queued.enqueuedAtNanos();
                         if (age >= INPUT_TTL_NANOS
-                                || (input.type() == PlayerInput.Type.MOVE_INPUT && age >= CONTROL_TIMEOUT_NANOS)
                                 || !validAccess(input.playerId(), queued.binding(), accessTime)) {
                             discarded++;
                             continue;
                         }
                         consumed.add(input);
-                        if (input.type() == PlayerInput.Type.MOVE_INPUT) {
-                            JoystickDirection direction = JoystickDirection.fromAxes(input.axisX(), input.axisY());
-                            if (direction.isCentered()) {
-                                controls.remove(input.playerId());
-                            } else {
-                                controls.put(input.playerId(), new Control(queued.binding(), direction,
-                                        queued.enqueuedAtNanos()));
-                            }
-                        } else {
-                            // Capture direction at this action's FIFO position, not the final MOVE.
-                            Control prior = controls.get(input.playerId());
-                            stepDashes.putIfAbsent(input.playerId(), prior == null
-                                    ? JoystickDirection.fromAxes(0, 0) : prior.direction());
-                        }
                     }
                     // Step cutoff. A later invalidation takes effect at the next cutoff. Finish prevents
                     // later cutoffs, and a scheduler must fence publication of any in-flight result.
-                    stepControls = Map.copyOf(controls);
                     connectedPlayers = rooms.connectedPlayers(this);
                     lastTickNanos = now;
                 }
             }
             Map<UUID, JoystickDirection> moves = new HashMap<>();
-            for (UUID playerId : playerIds) {
-                Control control = stepControls.get(playerId);
-                if (control != null) {
-                    moves.put(playerId, control.direction());
+            Map<UUID, JoystickDirection> dashes = new HashMap<>();
+            for (PlayerInput input : consumed) {
+                UUID id = input.playerId();
+                if (input.type() == PlayerInput.Type.MOVE_INPUT) {
+                    moves.put(id, JoystickDirection.fromAxes(input.axisX(), input.axisY()));
+                } else {
+                    // DASH 锁定它在 FIFO 中看到的方向，后续 MOVE 只改变普通移动。
+                    dashes.putIfAbsent(id, moves.getOrDefault(id, world.moveDirection(id)));
                 }
             }
-            world.step(moves, stepDashes, connectedPlayers);
+            world.step(moves, dashes, connectedPlayers);
             SharedWorldView snapshot = world.snapshot();
             tick++;
             return new TickResult(Status.ADVANCED, tick, List.copyOf(consumed), discarded, delay, snapshot);
@@ -237,7 +216,6 @@ final class RoomGameLoop {
             stopped = true;
             inputs.clear();
             admissions.clear();
-            controls.clear();
             // 无定时任务或专属线程需要取消。已取得执行权但未提交的 tick 会看到 stopped。
         }
     }
@@ -273,8 +251,6 @@ final class RoomGameLoop {
     }
 
     private record QueuedInput(PlayerInput input, ConnectionRegistry.Binding binding, long enqueuedAtNanos) { }
-
-    private record Control(ConnectionRegistry.Binding binding, JoystickDirection direction, long enqueuedAtNanos) { }
 
     private static final class Admission {
         final WebSocketSession session;

@@ -98,8 +98,14 @@ public final class SharedWorld {
     public String getMatchId() { return matchId; }
     public List<UUID> getPlayerIds() { return List.copyOf(players.keySet()); }
 
+    /** 该玩家上一游戏步采纳的普通方向，供本步第一条操作就是 DASH 时使用。 */
+    public JoystickDirection moveDirection(UUID playerId) {
+        return requirePlayer(playerId).moveDirection;
+    }
+
     /**
-     * 一次固定步。MOVE 为本步最后有效方向，DASH 为动作 FIFO 位置的前序方向。
+     * 一次固定步。moves 只含本步新采纳的方向，缺项沿用飞机原方向，CENTER 显式停车。
+     * DASH 为动作 FIFO 位置的前序方向。
      * DASH 覆盖本步普通位移，6 步内方向固定；后续 MOVE 留待冲刺结束后生效。
      */
     public void step(Map<UUID, JoystickDirection> moves, Map<UUID, JoystickDirection> dashes) {
@@ -118,8 +124,11 @@ public final class SharedWorld {
             UUID id = entry.getKey();
             PlayerAircraft player = entry.getValue();
             if (player.hero.notValid()) continue;
-            if (connectedPlayers.contains(id) && dashes.containsKey(id)) startDash(player, dashes.get(id));
-            advancePlayer(id, player, connectedPlayers.contains(id) ? moves.getOrDefault(id, CENTER) : CENTER);
+            if (connectedPlayers.contains(id)) {
+                player.moveDirection = moves.getOrDefault(id, player.moveDirection);
+                if (dashes.containsKey(id)) startDash(player, dashes.get(id));
+            }
+            advancePlayer(id, player);
         }
         spawnEnemiesAndBoss();
         for (TrackedEntity<AbstractAircraft> enemy : enemies) enemy.entity.forward();
@@ -156,13 +165,13 @@ public final class SharedWorld {
         player.dashTicks = DASH_DURATION;
     }
 
-    private void advancePlayer(UUID id, PlayerAircraft player, JoystickDirection move) {
+    private void advancePlayer(UUID id, PlayerAircraft player) {
         if (player.dashTicks > 0) {
             displace(player, player.dashDirection, DASH_DISTANCE);
             if (--player.dashTicks == 0) player.invincibleTicks = DASH_INVINCIBLE_TICKS;
             return;
         }
-        movePlayer(id, move);
+        movePlayer(id, player.moveDirection);
         if (player.invincibleTicks > 0) {
             if (--player.invincibleTicks == 0) player.cooldownTicks = DASH_COOLDOWN;
         } else if (player.cooldownTicks > 0) player.cooldownTicks--;
@@ -345,6 +354,7 @@ public final class SharedWorld {
         int dashTicks;
         int invincibleTicks;
         int cooldownTicks;
+        JoystickDirection moveDirection = CENTER;
         JoystickDirection dashDirection = UP;
         PlayerAircraft(long entityId, HeroAircraft hero) {
             this.entityId = entityId; this.hero = hero; this.x = hero.getLocationX(); this.y = hero.getLocationY();
