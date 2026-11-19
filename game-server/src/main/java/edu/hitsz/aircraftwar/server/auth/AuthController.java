@@ -2,7 +2,7 @@ package edu.hitsz.aircraftwar.server.auth;
 
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.PlayerView;
-import edu.hitsz.aircraftwar.server.auth.AuthModels.Tokens;
+import edu.hitsz.aircraftwar.server.auth.AuthModels.LoginResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import java.util.Set;
@@ -21,11 +21,13 @@ public class AuthController {
     private final AuthService service;
     private final AuthRequestReader reader;
     private final AuthRateLimiter limits;
+    private final SessionRegistry sessions;
 
-    public AuthController(AuthService service, AuthRequestReader reader, AuthRateLimiter limits) {
+    public AuthController(AuthService service, AuthRequestReader reader, AuthRateLimiter limits, SessionRegistry sessions) {
         this.service = service;
         this.reader = reader;
         this.limits = limits;
+        this.sessions = sessions;
     }
 
     @PostMapping("/auth/register")
@@ -37,25 +39,17 @@ public class AuthController {
     }
 
     @PostMapping("/auth/login")
-    public Tokens login(HttpServletRequest request) {
+    public LoginResponse login(HttpServletRequest request) {
         limits.request("login", request.getRemoteAddr());
         Map<String, String> input = reader.read(request, 2048, Set.of("username", "password"));
         return service.login(input.get("username"), input.get("password"));
     }
 
-    @PostMapping("/auth/refresh")
-    public Tokens refresh(HttpServletRequest request) {
-        limits.request("refresh", request.getRemoteAddr());
-        Map<String, String> input = reader.read(request, 512, Set.of("refreshToken"));
-        return service.refresh(input.get("refreshToken"));
-    }
-
     @PostMapping("/auth/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void logout(HttpServletRequest request) {
+    public void logout(@AuthenticationPrincipal AuthenticatedPlayer player, HttpServletRequest request) {
         limits.request("logout", request.getRemoteAddr());
-        Map<String, String> input = reader.read(request, 512, Set.of("refreshToken"));
-        service.logout(input.get("refreshToken"));
+        sessions.logout(player);
     }
 
     @GetMapping("/me")

@@ -16,23 +16,20 @@ public final class CredentialUser implements UserDetails, CredentialsContainer {
     private final String nickname;
     private String password;
     private final Status status;
-    private final long authVersion;
     private final LocalDateTime createdAt;
 
     public CredentialUser(String playerId, String username, String nickname, String password,
-            Status status, long authVersion, LocalDateTime createdAt) {
+            Status status, LocalDateTime createdAt) {
         this.playerId = playerId;
         this.username = username;
         this.nickname = nickname;
         this.password = password;
         this.status = status;
-        this.authVersion = authVersion;
         this.createdAt = createdAt;
     }
 
     public String playerId() { return playerId; }
     public String nickname() { return nickname; }
-    public long authVersion() { return authVersion; }
     public LocalDateTime createdAt() { return createdAt; }
 
     @Override

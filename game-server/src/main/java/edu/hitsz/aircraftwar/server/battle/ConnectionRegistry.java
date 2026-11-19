@@ -20,7 +20,7 @@ public class ConnectionRegistry {
     private final ConcurrentHashMap<UUID, Binding> connections = new ConcurrentHashMap<>();
 
     public void register(UUID playerId, WebSocketSession session) {
-        WebSocketSession previous = replace(playerId, new Binding(Objects.requireNonNull(session), null, null));
+        WebSocketSession previous = replace(playerId, new Binding(Objects.requireNonNull(session), null));
         // Map 替换是原子的；网络关闭放在 Map 操作之后，不占用它的内部锁。
         if (previous != null && previous != session) {
             close(previous, REPLACED);
@@ -31,9 +31,9 @@ public class ConnectionRegistry {
     }
 
     // Handler 在同一个短临界区内完成连接替换和旧房间成员离线，网络关闭由调用方在锁外执行。
-    WebSocketSession replace(AuthenticatedPlayer player, WebSocketSession session, Instant deadline) {
+    WebSocketSession replace(AuthenticatedPlayer player, WebSocketSession session) {
         return replace(player.playerId(), new Binding(Objects.requireNonNull(session),
-                Objects.requireNonNull(deadline), player));
+                Objects.requireNonNull(player)));
     }
 
     private synchronized WebSocketSession replace(UUID playerId, Binding binding) {
@@ -57,25 +57,25 @@ public class ConnectionRegistry {
         return session != null && isCurrent(playerId, session) && connections.remove(playerId) != null;
     }
 
-    /** Called under the player's authorization boundary before a credential change can commit. */
+    /** Invalidates control without losing the transport identity needed by late close callbacks. */
     public synchronized void invalidateBattleAccess(UUID playerId) {
         invalidateBattleAccess(playerId, find(playerId));
     }
 
     synchronized void invalidateBattleAccess(UUID playerId, WebSocketSession session) {
         if (session != null && isCurrent(playerId, session)) {
-            connections.put(playerId, new Binding(session, null, null));
+            connections.put(playerId, new Binding(session, null));
         }
     }
 
     synchronized Binding battleAccess(UUID playerId, WebSocketSession session, Instant now) {
         Binding binding = connections.get(playerId);
-        return binding != null && binding.session() == session && binding.accessDeadline() != null
-                && now.isBefore(binding.accessDeadline()) ? binding : null;
+        if (binding == null || binding.session() != session || binding.player() == null || !session.isOpen()) return null;
+        return now.isBefore(binding.player().expiresAt()) ? binding : null;
     }
 
     // Queued inputs compare binding identity, even if a session object is registered again.
-    record Binding(WebSocketSession session, Instant accessDeadline, AuthenticatedPlayer player) { }
+    record Binding(WebSocketSession session, AuthenticatedPlayer player) { }
 
     static void close(WebSocketSession session, CloseStatus status) {
         try {

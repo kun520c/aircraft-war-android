@@ -114,9 +114,7 @@ final class GameRoom {
         WebSocketSession session;
         Instant reconnectDeadline;
         UUID matchSessionId;
-        long matchAuthVersion;
         Instant sessionDeadline;
-        boolean authorizationPending;
 
         Member(UUID playerId, String nickname, WebSocketSession session) {
             this.playerId = playerId;

@@ -45,8 +45,8 @@ public class SecurityConfiguration {
 
     @Bean
     PasswordLoginProvider passwordLoginProvider(UserDetailsService users, PasswordEncoder encoder,
-            AuthTransactions transactions) {
-        return new PasswordLoginProvider(users, encoder, transactions);
+            SessionRegistry sessions) {
+        return new PasswordLoginProvider(users, encoder, sessions);
     }
 
     @Bean
@@ -56,7 +56,7 @@ public class SecurityConfiguration {
 
     @Bean
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-    SecurityFilterChain apiSecurity(HttpSecurity http, AuthTransactions transactions, AuthErrors errors) throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, SessionRegistry sessions, AuthErrors errors) throws Exception {
         http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
         http.securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()));
         http.requestCache(cache -> cache.disable());
@@ -68,14 +68,14 @@ public class SecurityConfiguration {
         http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/**"));
         http.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(errors).accessDeniedHandler(errors));
         http.authorizeHttpRequests(authorize -> authorize
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
-                        "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                 .requestMatchers("/api/v1/sessions").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
                 .requestMatchers(HttpMethod.GET, "/ws/v1/battle").authenticated()
                 .anyRequest().denyAll());
-        http.addFilterBefore(new OpaqueTokenAuthenticationFilter(transactions, errors), AnonymousAuthenticationFilter.class);
+        http.addFilterBefore(new OpaqueTokenAuthenticationFilter(sessions, errors), AnonymousAuthenticationFilter.class);
         return http.build();
     }
 }
