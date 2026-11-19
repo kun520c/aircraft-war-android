@@ -3,7 +3,6 @@ package edu.hitsz.aircraftwar.server.auth;
 import java.util.HashMap;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
@@ -27,7 +26,7 @@ class OnlineAuthorizationBoundaryTest extends OnlineAuthorizationSupport {
         verify(delayed).close(CloseStatus.POLICY_VIOLATION);
         assertThat(registry.find(players.getFirst())).isSameAs(currentSession);
         handler.afterConnectionClosed(delayed, CloseStatus.NORMAL);
-        assertRoom(exchange(current, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
+        assertRoom(exchange(current, command("CREATE", null, 1, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
     }
 
 }

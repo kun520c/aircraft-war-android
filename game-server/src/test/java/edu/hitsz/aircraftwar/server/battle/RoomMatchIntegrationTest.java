@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
+import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
@@ -51,35 +52,35 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         RoomMatch match = matches.start(lobby.id(), lobby.host().socket());
         assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
         var hostClient = lobby.host().client();
-        assertThat(receive(hostClient).path("type").asText()).isEqualTo("GAME_STARTED");
+        assertThat(kind(receive(hostClient))).isEqualTo("RUNNING");
         var first = receive(hostClient);
-        assertThat(first.path("type").asText()).isEqualTo("SNAPSHOT");
-        assertThat(first.path("payload").path("matchId").asText()).isEqualTo(match.loop.matchId);
-        assertThat(first.path("payload").path("players")).extracting(player -> player.path("playerId").asText())
+        assertThat(kind(first)).isEqualTo("RUNNING");
+        assertThat(first.path("matchId").asText()).isEqualTo(match.loop.matchId);
+        assertThat(first.path("players")).extracting(player -> player.path("playerId").asText())
                 .containsExactly(lobby.host().id().toString(), lobby.guest().id().toString());
         assertThat(receive(hostClient).path("tick").asLong()).isGreaterThan(first.path("tick").asLong());
 
         Client host = lobby.host().client();
         String id = lobby.id();
-        host.socket().sendText(command("START_GAME", id, 3, "{}"), true).join();
+        host.socket().sendText(command("START", id, 3, "{}"), true).join();
         var rejected = through(host, "ERROR");
-        assertThat(rejected.path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
-        host.socket().sendText(command("MOVE_INPUT", id, 4,
+        assertThat(rejected.path("code").asText()).isEqualTo("INVALID_STATE");
+        host.socket().sendText(command("MOVE", null, 4,
                 "{\"matchId\":\"" + match.loop.matchId + "\",\"axisX\":1,\"axisY\":0}"), true).get(5, TimeUnit.SECONDS);
-        host.socket().sendText(command("ACTION_INPUT", id, 5,
-                "{\"matchId\":\"" + match.loop.matchId + "\",\"action\":\"DASH\"}"), true).get(5, TimeUnit.SECONDS);
+        host.socket().sendText(command("DASH", null, 5,
+                "{\"matchId\":\"" + match.loop.matchId + "\"}"), true).get(5, TimeUnit.SECONDS);
         host.socket().sendText(ping(6), true).join();
-        assertThat(through(host, "PONG").path("payload").path("requestSeq").asLong()).isEqualTo(6);
+        assertThat(through(host, "PONG").path("requestSeq").asLong()).isEqualTo(6);
 
         assertThat(matches.finish(match)).isTrue();
         assertThat(matches.finish(match)).isFalse();
-        assertThat(through(host, "GAME_ENDED").path("payload").path("reason").asText()).isEqualTo("COMPLETED");
-        assertThat(through(lobby.guest().client(), "GAME_ENDED").path("payload").path("finalTick").asLong()).isEqualTo(match.result.finalTick());
+        assertThat(through(host, "ENDED").path("reason").asText()).isEqualTo("COMPLETED");
+        assertThat(through(lobby.guest().client(), "ENDED").path("finalTick").asLong()).isEqualTo(match.result.finalTick());
         assertThat(rooms.currentMatch(id)).isNull();
         assertThat(match.loop.isStopped()).isTrue();
         assertThat(rooms.currentMatch(lobby.id())).isNull();
-        assertRoom(exchange(host, command("CREATE_ROOM", null, 7, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
-        assertRoom(exchange(lobby.guest().client(), command("CREATE_ROOM", null, 3, "{\"difficulty\":\"EASY\"}")),
+        assertRoom(exchange(host, command("CREATE", null, 7, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
+        assertRoom(exchange(lobby.guest().client(), command("CREATE", null, 3, "{\"difficulty\":\"EASY\"}")),
                 "WAITING", 1);
     }
 
@@ -94,15 +95,15 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
             await().atMost(Duration.ofSeconds(5)).until(() -> registry.find(lobby.guest().id()) == null);
         }
         Client replacement = openSocket(lobby.guest().tokens(), "");
-        for (String expected : List.of("ROOM_STATE", "GAME_STARTED", "SNAPSHOT")) {
-            assertThat(receive(replacement).path("type").asText()).isEqualTo(expected);
+        for (String expected : List.of("RUNNING")) {
+            assertThat(kind(receive(replacement))).isEqualTo(expected);
         }
         assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
         var current = registry.find(lobby.guest().id());
         handler.afterConnectionClosed(lobby.guest().socket(), CloseStatus.NORMAL);
         assertThat(registry.find(lobby.guest().id())).isSameAs(current);
         replacement.socket().sendText(ping(1), true).join();
-        assertThat(through(replacement, "PONG").path("payload").path("requestSeq").asLong()).isOne();
+        assertThat(through(replacement, "PONG").path("requestSeq").asLong()).isOne();
     }
 
     @ParameterizedTest
@@ -228,10 +229,10 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
     private Lobby readyLobby(JsonNode hostTokens, JsonNode guestTokens) throws Exception {
         Pilot host = pilot(hostTokens);
         Pilot guest = pilot(guestTokens);
-        var created = exchange(host.client(), command("CREATE_ROOM", null, 1, "{\"difficulty\":\"HARD\"}"));
+        var created = exchange(host.client(), command("CREATE", null, 1, "{\"difficulty\":\"HARD\"}"));
         assertRoom(created, "WAITING", 1);
         testRoom = created.path("roomId").asText();
-        assertRoom(exchange(guest.client(), command("JOIN_ROOM", testRoom, 1, "{}")), "WAITING", 2);
+        assertRoom(exchange(guest.client(), command("JOIN", testRoom, 1, "{}")), "WAITING", 2);
         assertRoom(receive(host.client()), "WAITING", 2);
         assertRoom(exchange(host.client(), command("READY", testRoom, 2, READY)), "WAITING", 2);
         assertRoom(receive(guest.client()), "WAITING", 2);
@@ -249,8 +250,8 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
     private JsonNode through(Client client, String type) throws Exception {
         for (int i = 0; i < 256; i++) {
             var frame = receive(client);
-            if (frame.path("type").asText().equals(type)) return frame;
-            assertThat(frame.path("type").asText()).isIn("GAME_STARTED", "SNAPSHOT");
+            if (kind(frame).equals(type)) return frame;
+            assertThat(kind(frame)).isEqualTo("RUNNING");
         }
         throw new AssertionError("Missing " + type);
     }

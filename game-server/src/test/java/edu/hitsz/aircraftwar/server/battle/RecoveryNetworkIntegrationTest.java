@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.*;
 import org.springframework.web.socket.CloseStatus;
+import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 
@@ -46,10 +47,10 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
             long offlineTick;
             synchronized (rooms) { offlineTick = battle.runtime().settledWorld.getTick(); }
             JsonNode continuing;
-            do { continuing = next(b, "SNAPSHOT"); } while (continuing.path("tick").asLong() <= offlineTick + 5);
+            do { continuing = next(b, "RUNNING"); } while (continuing.path("tick").asLong() <= offlineTick + 5);
             assertThat(rooms.currentMatch(room)).isSameAs(battle.runtime());
-            assertThat(continuing.path("payload").path("boss").path("hp").asInt())
-                    .isLessThanOrEqualTo(before.path("payload").path("boss").path("hp").asInt());
+            assertThat(continuing.path("boss").path("hp").asInt())
+                    .isLessThanOrEqualTo(before.path("boss").path("hp").asInt());
         } else {
             a.socket().sendClose(1000, "temporary loss").get(5, TimeUnit.SECONDS);
         }
@@ -57,10 +58,10 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         JsonNode recovered = readRecovery(a);
         assertThat(recovered.path("tick").asLong()).isGreaterThanOrEqualTo(before.path("tick").asLong());
         assertThat(rooms.currentMatch(room)).isSameAs(battle.runtime());
-        assertThat(recovered.path("payload").path("boss").path("hp").asInt())
-                .isLessThanOrEqualTo(before.path("payload").path("boss").path("hp").asInt());
+        assertThat(recovered.path("boss").path("hp").asInt())
+                .isLessThanOrEqualTo(before.path("boss").path("hp").asInt());
         for (int p = 0; p < 2; p++) {
-            JsonNode prior = before.path("payload").path("players").get(p), now = recovered.path("payload").path("players").get(p);
+            JsonNode prior = before.path("players").get(p), now = recovered.path("players").get(p);
             assertThat(now.path("playerId")).isEqualTo(prior.path("playerId"));
             assertThat(now.path("entityId")).isEqualTo(prior.path("entityId"));
             assertThat(now.path("hp").asInt()).isLessThanOrEqualTo(prior.path("hp").asInt());
@@ -73,7 +74,7 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         move(a, 0, 0); move(b, 0, 0);
         JsonNode result = win(a, b, recovered.path("tick").asLong());
         assertThat(battle.runtime().result.finalTick()).isEqualTo(result.path("finalTick").asLong());
-        System.out.println("R3 HTTP/MySQL/WS: scenario=" + scenario + " resumeTick=" + recovered.path("tick")
+        System.out.println("R4 HTTP/MySQL/WS scenario=" + scenario + " resumeTick=" + recovered.path("tick")
                 + " finalTick=" + result.path("finalTick") + " bossDamage=180 sameWorld=true");
     }
 
@@ -81,7 +82,7 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
     void revokedLoginCannotRecoverOriginalWorld(String scenario) throws Exception {
         Battle battle = startBattle("deny_" + scenario);
         JsonNode tokens = battle.a(); Client a = battle.host();
-        next(a, "SNAPSHOT");
+        next(a, "RUNNING");
         String token = value(tokens, "accessToken");
         JsonNode newLogin = null;
         if (scenario.equals("offline_logout")) {
@@ -98,15 +99,15 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         }
         error(me(value(tokens, "accessToken")), 401, "UNAUTHENTICATED");
         rejected401("", "Authorization", "Bearer " + value(tokens, "accessToken"));
-        JsonNode end = next(battle.guest(), "GAME_ENDED");
-        assertThat(end.path("payload").path("reason").asText()).isEqualTo("PARTICIPANT_INELIGIBLE");
-        assertThat(end.path("payload").path("leaderboardEligible").asBoolean()).isFalse();
+        JsonNode end = next(battle.guest(), "ENDED");
+        assertThat(end.path("reason").asText()).isEqualTo("PARTICIPANT_INELIGIBLE");
+        assertThat(end.path("leaderboardEligible").asBoolean()).isFalse();
         assertThat(rooms.currentMatch(room)).isNull();
         assertThat(matches.cancel(battle.runtime())).isFalse();
         pingBarrier(battle.guest());
         if (newLogin != null) {
             Client replacement = connect(newLogin, "");
-            sendWs(replacement, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}");
+            sendWs(replacement, "CREATE", null, "{\"difficulty\":\"EASY\"}");
             assertThat(receive(replacement).path("roomId").asText()).isNotEqualTo(room);
         }
     }
@@ -118,18 +119,22 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         JsonNode ended = null;
         for (int i = 0; i < 600; i++) {
             JsonNode frame = receive(battle.guest());
-            if (frame.path("type").asText().equals("ROOM_STATE")) continue;
-            if (frame.path("type").asText().equals("GAME_ENDED")) { ended = frame; break; }
-            assertThat(frame.path("type").asText()).isEqualTo("SNAPSHOT");
+            if (kind(frame).equals("WAITING")) continue;
+            if (kind(frame).equals("ENDED")) { ended = frame; break; }
+            assertThat(kind(frame)).isEqualTo("RUNNING");
             if (frame.path("tick").asLong() <= before.path("tick").asLong()) continue;
             steer(battle.guest(), frame, 1);
         }
         assertThat(ended).isNotNull();
-        assertThat(ended.path("payload").path("reason").asText()).isEqualTo("BOSS_DEFEATED");
+        assertThat(ended.path("reason").asText()).isEqualTo("BOSS_DEFEATED");
         Client restored = openSocket(battle.a(), "");
         JsonNode claimed = receive(restored);
-        assertThat(claimed.path("type").asText()).isEqualTo("GAME_ENDED");
-        assertThat(claimed.path("payload")).isEqualTo(ended.path("payload"));
+        var screen = new BattleStateClient();
+        assertThat(screen.accept(screen.open(), claimed)).isTrue();
+        assertThat(screen.result.outcome()).isEqualTo("VICTORY");
+        assertThat(screen.resultCount()).isOne();
+        assertThat(kind(claimed)).isEqualTo("ENDED");
+        assertThat(claimed).isEqualTo(ended);
         pingBarrier(restored); pingBarrier(battle.guest());
     }
 

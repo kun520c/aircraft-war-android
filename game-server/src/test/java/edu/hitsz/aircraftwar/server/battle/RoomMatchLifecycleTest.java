@@ -4,7 +4,6 @@ import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
 import edu.hitsz.aircraftwar.server.battle.MatchTestSupport.Registration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -177,7 +176,7 @@ class RoomMatchLifecycleTest {
             return;
         }
         assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
-        assertThat(lobby.host().box().poll()).isInstanceOf(BattleFrame.Snapshot.class);
+        assertThat(lobby.host().box().poll()).isInstanceOf(BattleFrame.Running.class);
         assertThat(match.settledWorld.getTick()).isOne();
         if (fault.equals("replace")) {
             assertThat(rooms.connected(connections.binding(guest.id()), true).state().matchId())
@@ -226,7 +225,7 @@ class RoomMatchLifecycleTest {
         task(failed).step().run();
         task(other).step().run();
         assertClosed(failing, failed, fault.equals("result") ? EndReason.RESULT_FAILED : EndReason.STEP_FAILED, 0);
-        assertThat(healthy.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Snapshot.class, event -> {
+        assertThat(healthy.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Running.class, event -> {
             assertThat(event.roomId()).isEqualTo(healthy.id());
             assertThat(event.tick()).isOne();
         });
@@ -235,7 +234,7 @@ class RoomMatchLifecycleTest {
         advance();
         task(failed).step().run();
         task(other).step().run();
-        assertThat(healthy.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Snapshot.class, event ->
+        assertThat(healthy.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Running.class, event ->
                 assertThat(event.tick()).isEqualTo(2));
         assertThat(healthy.host().box().poll()).isNull();
     }
@@ -245,7 +244,7 @@ class RoomMatchLifecycleTest {
         Lobby lobby = readyRoom(rooms, connections, clock, "EASY");
         var service = service(WORLDS);
         var guest = lobby.guest().box();
-        var barrier = new BattleFrame.Control("PONG", null, java.util.Map.of());
+        var barrier = new BattleFrame.Pong(1, 0);
         for (int i = 0; i < ConnectionOutbox.CAPACITY - 1; i++) guest.offer(barrier);
         assertThatThrownBy(() -> service.start(lobby.id(), lobby.host().socket()))
                 .isInstanceOf(RejectedExecutionException.class);
@@ -257,7 +256,7 @@ class RoomMatchLifecycleTest {
         for (int i = 0; i < 255; i++) assertThat(guest.poll()).isSameAs(barrier);
         var retry = service.start(lobby.id(), lobby.host().socket());
         assertStarted(lobby, retry);
-        assertThat(guest.poll()).isEqualTo(new BattleFrame.Started(lobby.id(), retry.loop.matchId));
+        assertThat(guest.poll()).isEqualTo(rooms.runningFrame(retry, true));
     }
 
     @Test
@@ -279,7 +278,7 @@ class RoomMatchLifecycleTest {
             assertStarted(next, newer);
             advance();
             var step = next(next.host());
-            assertThat(step).isInstanceOfSatisfying(BattleFrame.Snapshot.class, event ->
+            assertThat(step).isInstanceOfSatisfying(BattleFrame.Running.class, event ->
                     assertThat(event.tick()).isOne());
             service.close();
             assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
@@ -320,7 +319,7 @@ class RoomMatchLifecycleTest {
                 advance();
                 await(copying);
                 assertThat(next(healthy.host()))
-                        .isInstanceOfSatisfying(BattleFrame.Snapshot.class, event -> {
+                        .isInstanceOfSatisfying(BattleFrame.Running.class, event -> {
                             assertThat(event.roomId()).isEqualTo(healthy.id());
                             assertThat(event.tick()).isOne();
                         });
@@ -330,7 +329,7 @@ class RoomMatchLifecycleTest {
                 assertThat(rooms.currentMatch(failing.id())).isNull();
                 advance();
                 assertThat(next(healthy.host()))
-                        .isInstanceOfSatisfying(BattleFrame.Snapshot.class, event -> {
+                        .isInstanceOfSatisfying(BattleFrame.Running.class, event -> {
                             assertThat(event.roomId()).isEqualTo(healthy.id());
                             assertThat(event.tick()).isEqualTo(2);
                         });
@@ -345,7 +344,7 @@ class RoomMatchLifecycleTest {
     }
 
     private void assertStarted(Lobby lobby, RoomMatch match) {
-        assertThat(lobby.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Started.class, event ->
+        assertThat(lobby.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Running.class, event ->
                 assertThat(event.matchId()).isEqualTo(match.loop.matchId));
     }
 

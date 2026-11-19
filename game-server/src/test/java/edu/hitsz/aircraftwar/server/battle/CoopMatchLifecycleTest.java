@@ -97,7 +97,7 @@ class CoopMatchLifecycleTest {
                 (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty, 2));
         RoomMatch match = service.start(lobby.id(), lobby.host().socket());
         for (var box : List.of(lobby.host().box(), lobby.guest().box())) {
-            while (box.size() < ConnectionOutbox.CAPACITY - 1) box.offer(new BattleFrame.Control("PONG", null, java.util.Map.of()));
+            while (box.size() < ConnectionOutbox.CAPACITY - 1) box.offer(new BattleFrame.Pong(1, 0));
         }
         long[] seq = {0, 0};
         for (int i = 0; i < 500 && match.state == RoomMatch.State.ACTIVE; i++) {
@@ -125,7 +125,7 @@ class CoopMatchLifecycleTest {
         assertThat(rooms.currentMatch(lobby.id())).isNull();
         List<BattleFrame> events = drain(lobby.guest().box());
         assertThat(events).hasSize(ConnectionOutbox.CAPACITY);
-        assertThat(events).noneMatch(item -> item instanceof BattleFrame.Snapshot);
+        assertThat(events).noneMatch(item -> item instanceof BattleFrame.Running running && !running.baseline());
         assertThat(lobby.host().box().skipped()).isEqualTo(match.result.finalTick());
         assertThat(drain(lobby.host().box()).getLast()).isEqualTo(events.getLast());
         assertThat(events.getLast()).isInstanceOfSatisfying(BattleFrame.Ended.class, ended -> assertThat(ended.result()).isSameAs(match.result));

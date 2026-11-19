@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.auth.AuthFailure;
@@ -25,7 +24,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.core.Authentication;
@@ -224,13 +222,8 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
 
     private Deferred processMessage(WebSocketSession session, ConnectionState state, JsonNode request) {
         Long requestSeq = safeSequence(request);
-        if (!validEnvelope(request) || requestSeq == null) {
-            sendError(state, "INVALID_INPUT", "消息信封或序号无效", requestSeq);
-            return null;
-        }
-        if (!request.path("version").canConvertToInt() || request.path("version").intValue() != 1) {
-            sendError(state, "UNSUPPORTED_VERSION", "仅支持协议版本 1", requestSeq);
-            enqueueClose(state, CloseStatus.POLICY_VIOLATION);
+        if (requestSeq == null || !request.isObject() || !request.path("type").isTextual()) {
+            sendError(state, "INVALID_INPUT", "需要合法的 type 和正整数 seq", requestSeq);
             return null;
         }
         if (requestSeq <= state.lastClientSeq) {
@@ -265,93 +258,79 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     }
 
     private Deferred processBusiness(WebSocketSession session, ConnectionState state, JsonNode request, long requestSeq) {
-        String type = request.path("type").asText();
-        JsonNode payload = request.path("payload");
-        String roomId = request.path("roomId").isNull() ? null : request.path("roomId").asText();
-        UUID playerId = state.binding.player().playerId();
+        String type = request.path("type").textValue();
+        String roomId = request.path("roomId").textValue();
+        var binding = state.binding;
+        var id = binding.player().playerId();
         switch (type) {
             case "PING" -> {
-                require(roomId == null && payload.isEmpty(), "PING 使用 null roomId 和空 payload");
-                enqueue(state, new BattleFrame.Control("PONG", null, Map.of("requestSeq", requestSeq, "serverTimeMs", clock.millis())));
+                fields(request);
+                enqueue(state, new BattleFrame.Pong(requestSeq, clock.millis()));
             }
-            case "CREATE_ROOM" -> {
-                require(roomId == null && payload.size() == 1 && payload.path("difficulty").isTextual(),
-                        "CREATE_ROOM 需要 null roomId 和 difficulty 字符串");
-                // Final admission after cleanup and payload validation; expiry does not cancel an admitted call.
-                requireUnexpired(state.binding.player().expiresAt());
-                broadcast(rooms.create(state.binding.player(), payload.path("difficulty").asText()), session);
+            case "CREATE" -> {
+                fields(request, "difficulty");
+                require(request.path("difficulty").isTextual(), "需要 difficulty 字符串");
+                requireUnexpired(binding.player().expiresAt());
+                broadcast(rooms.create(binding.player(), request.get("difficulty").textValue()), session);
             }
-            case "START_GAME" -> {
-                requireRoomId(roomId);
-                require(payload.isEmpty(), "START_GAME 的 payload 必须为空对象");
-                requireUnexpired(state.binding.player().expiresAt());
-                var binding = connections.battleAccess(playerId, session, clock.instant());
-                if (binding == null) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
-                return new Deferred(type, roomId, requestSeq, binding, null);
-            }
-            case "MOVE_INPUT", "ACTION_INPUT" -> {
-                requireRoomId(roomId);
-                require(payload.path("matchId").isTextual() && !payload.path("matchId").textValue().isBlank(),
-                        "需要非空 matchId 字符串");
-                String matchId = payload.path("matchId").textValue();
-                PlayerInput input;
-                if (type.equals("MOVE_INPUT")) {
-                    require(payload.size() == 3 && payload.path("axisX").isNumber()
-                            && payload.path("axisY").isNumber(), "MOVE_INPUT 只接受 matchId 与数值 axisX/axisY");
-                    input = PlayerInput.move(roomId, matchId, state.binding, requestSeq,
-                            payload.path("axisX").doubleValue(), payload.path("axisY").doubleValue());
-                } else {
-                    require(payload.size() == 2 && payload.path("action").isTextual()
-                            && payload.path("action").textValue().equals("DASH"), "ACTION_INPUT 只接受 matchId 和 DASH");
-                    input = PlayerInput.dash(roomId, matchId, state.binding, requestSeq);
-                }
-                RoomMatch match = rooms.currentMatch(roomId);
-                if (match == null) throw RoomManager.error("INVALID_STATE", "没有运行中的对局");
-                match.loop.submit(input);
-            }
-            case "JOIN_ROOM", "LEAVE_ROOM", "READY" -> {
+            case "JOIN", "READY", "START" -> {
                 requireRoomId(roomId);
                 if (type.equals("READY")) {
-                    require(payload.size() == 1 && payload.path("ready").isBoolean(), "ready 必须是布尔值");
-                    requireUnexpired(state.binding.player().expiresAt());
-                    broadcast(rooms.ready(playerId, session, roomId, payload.path("ready").booleanValue()), session);
-                } else {
-                    require(payload.isEmpty(), "此消息的 payload 必须为空对象");
-                    requireUnexpired(state.binding.player().expiresAt());
-                    switch (type) {
-                        case "JOIN_ROOM" -> broadcast(rooms.join(state.binding.player(), roomId), session);
-                        case "LEAVE_ROOM" -> {
-                            RoomMatch match = rooms.currentMatch(roomId);
-                            if (match != null) {
-                                var binding = connections.battleAccess(playerId, session, clock.instant());
-                                rooms.requireParticipant(match, binding);
-                                return new Deferred(type, roomId, requestSeq, binding, match);
-                            }
-                            broadcast(rooms.leave(playerId, session, roomId), session);
-                        }
-                        default -> throw new IllegalStateException("Unexpected room command");
-                    }
-                }
+                    fields(request, "roomId", "ready");
+                    require(request.path("ready").isBoolean(), "ready 必须是布尔值");
+                } else fields(request, "roomId");
+                requireUnexpired(binding.player().expiresAt());
+                if (type.equals("START")) return new Deferred(type, roomId, requestSeq, binding, null);
+                var update = type.equals("JOIN") ? rooms.join(binding.player(), roomId)
+                        : rooms.ready(id, session, roomId, request.get("ready").booleanValue());
+                broadcast(update, session);
             }
-            default -> throw RoomManager.error("INVALID_INPUT", "消息类型未知或尚未实现");
+            case "MOVE", "DASH" -> {
+                boolean move = type.equals("MOVE");
+                if (move) {
+                    fields(request, "matchId", "axisX", "axisY");
+                    require(request.path("axisX").isNumber() && request.path("axisY").isNumber(), "移动轴必须为数值");
+                } else fields(request, "matchId");
+                var match = rooms.controlledMatch(binding, matchId(request));
+                match.loop.submit(move ? PlayerInput.move(match.loop.roomId, match.loop.matchId, binding, requestSeq,
+                        request.get("axisX").doubleValue(), request.get("axisY").doubleValue())
+                        : PlayerInput.dash(match.loop.roomId, match.loop.matchId, binding, requestSeq));
+            }
+            case "LEAVE" -> {
+                requireUnexpired(binding.player().expiresAt());
+                if (request.has("matchId")) {
+                    fields(request, "matchId");
+                    var match = rooms.controlledMatch(binding, matchId(request));
+                    return new Deferred(type, match.loop.roomId, requestSeq, binding, match);
+                }
+                fields(request, "roomId");
+                requireRoomId(roomId);
+                broadcast(rooms.leave(id, session, roomId), session);
+            }
+            default -> throw RoomManager.error("INVALID_INPUT", "未知消息类型");
         }
         return null;
     }
 
-    /** A fresh outbox and the room lifecycle share one admission point. Only project accepted, immutable state. */
+    private void fields(JsonNode request, String... required) {
+        require(request.size() == required.length + 2, "操作字段不匹配");
+        for (String name : required) require(request.has(name), "缺少操作字段");
+    }
+
+    private String matchId(JsonNode request) {
+        String id = request.path("matchId").textValue();
+        require(id != null && !id.isBlank(), "需要当前 matchId");
+        return id;
+    }
+
     private void initialState(ConnectionState state, RoomManager.Update update) {
-        var binding = state.binding;
-        var session = binding.session();
         if (update == null) {
-            var end = rooms.retainedEnd(binding.player());
-            enqueue(state, end == null ? new BattleFrame.Control("IDLE", null, Map.of()) : end);
-            return;
-        }
-        broadcast(update, session);
-        var match = rooms.currentMatch(update.roomId());
-        if (match != null) {
-            enqueue(state, new BattleFrame.Started(update.roomId(), match.loop.matchId));
-            enqueue(state, new BattleFrame.Snapshot(update.roomId(), match.settledWorld, true));
+            var end = rooms.retainedEnd(state.binding.player());
+            enqueue(state, end == null ? BattleFrame.Idle.INSTANCE : end);
+        } else {
+            var match = rooms.currentMatch(update.roomId());
+            if (match != null) enqueue(state, rooms.runningFrame(match, true));
+            else broadcast(update, state.binding.session());
         }
     }
 
@@ -361,7 +340,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
 
     private void executeDeferred(WebSocketSession session, ConnectionState state, Deferred command) {
         try {
-            if (command.type().equals("START_GAME")) {
+            if (command.type().equals("START")) {
                 matches.start(command.roomId(), session, command.binding());
             } else {
                 matches.cancelParticipant(command.match(), command.binding());
@@ -396,18 +375,6 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         }
     }
 
-    private boolean validEnvelope(JsonNode request) {
-        if (request == null || !request.isObject() || request.size() != 7) {
-            return false;
-        }
-        return request.path("version").isIntegralNumber()
-                && request.path("type").isTextual()
-                && (request.path("roomId").isNull() || request.path("roomId").isTextual())
-                && request.path("playerId").isNull()
-                && request.path("tick").isNull()
-                && request.path("payload").isObject();
-    }
-
     private Long safeSequence(JsonNode request) {
         if (request == null) {
             return null;
@@ -422,36 +389,22 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
 
     private void sendError(ConnectionState state, String code, String message,
             Long requestSeq) {
-        enqueue(state, new BattleFrame.Control("ERROR", null, new ProtocolError(code, message, requestSeq)));
+        enqueue(state, new BattleFrame.Error(code, message, requestSeq));
     }
 
-    private record ProtocolError(String code, String message, Long requestSeq) { }
-
     private void send(ConnectionState state, BattleFrame item) throws IOException {
-        BattleNetworkDto.Frame frame;
+        Object projection;
         try {
-            frame = BattleNetworkDto.project(item);
+            projection = BattleNetworkDto.project(item);
         } catch (RuntimeException invalidWorld) {
-            if (item instanceof BattleFrame.Snapshot snapshot) {
-                log.warn("Cannot project accepted world for match {}", snapshot.matchId());
-                matches.projectionFailed(state.binding, item.roomId(), snapshot.matchId());
+            if (item instanceof BattleFrame.Running running) {
+                log.warn("Cannot project accepted world for match {}", running.matchId());
+                matches.projectionFailed(state.binding, running.roomId(), running.matchId());
                 return;
             }
             throw invalidWorld;
         }
-        if (state.serverSeq == MAX_SAFE_INTEGER) {
-            disconnect(state, CloseStatus.POLICY_VIOLATION);
-            return;
-        }
-        ObjectNode response = json.createObjectNode();
-        response.put("version", 1);
-        response.put("type", frame.type());
-        response.put("roomId", item.roomId());
-        response.putNull("playerId");
-        response.put("seq", ++state.serverSeq);
-        response.put("tick", frame.tick());
-        response.set("payload", json.valueToTree(frame.payload()));
-        state.binding.session().sendMessage(new TextMessage(json.writeValueAsString(response)));
+        state.binding.session().sendMessage(new TextMessage(json.writeValueAsString(projection)));
     }
 
     @org.springframework.context.event.EventListener
@@ -460,13 +413,15 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     }
 
     private void broadcast(RoomManager.Update update, WebSocketSession admitted) {
-        if (update == null) return;
-        var frame = new BattleFrame.Control("ROOM_STATE", update.roomId(), update.state());
+        if (update == null || update.state().state().equals("RUNNING")) return;
+        var waiting = new BattleFrame.Waiting(update.roomId(), update.state());
         for (var socket : update.recipients()) {
             var state = state(socket);
             if (state != null && connections.binding(state.binding.player().playerId()) == state.binding
                     && (socket == admitted || clock.instant().isBefore(state.binding.player().expiresAt()))) {
-                enqueue(state, frame);
+                boolean member = update.state().members().stream()
+                        .anyMatch(m -> m.playerId().equals(state.binding.player().playerId()));
+                enqueue(state, member ? waiting : BattleFrame.Idle.INSTANCE);
             }
         }
     }
@@ -510,14 +465,13 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                     }
                     var current = connections.binding(binding.player().playerId());
                     if (current == null || current.session() != socket) continue;
-                    boolean control = item instanceof BattleFrame.Control message
-                            && (message.type().equals("ERROR") || message.type().equals("PONG"));
+                    boolean control = item instanceof BattleFrame.Error || item instanceof BattleFrame.Pong;
                     if (!control && current != binding) continue;
                     if (!socket.isOpen()) {
                         afterConnectionClosed(socket, CloseStatus.NORMAL);
                         continue;
                     }
-                    if (!control && !(item instanceof BattleFrame.Control message && message.type().equals("ROOM_STATE"))
+                    if (!control && !(item instanceof BattleFrame.Waiting)
                             && !clock.instant().isBefore(binding.player().expiresAt())) {
                         enqueueClose(state, CloseStatus.POLICY_VIOLATION);
                         continue;
@@ -683,7 +637,6 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         volatile boolean transportClosed;
         Instant lastActivity;
         long lastClientSeq;
-        long serverSeq;
 
         ConnectionState(ConnectionRegistry.Binding binding) { this.binding = binding; }
         ConnectionOutbox box() { return binding.outbox(); }

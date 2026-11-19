@@ -6,14 +6,14 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
+import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.*;
 
-/** Helpers send real v1 commands. No internal start/finish or test-side damage in the business chain. */
+/** Helpers send real v2 commands. No internal start/finish or test-side damage in the business chain. */
 abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
     @Autowired protected RoomManager rooms;
     @Autowired protected RoomMatchService matches;
     protected final Map<Client, Long> uploads = new IdentityHashMap<>();
-    protected final Map<Client, Long> downloads = new IdentityHashMap<>();
     protected String room;
     protected String matchId;
 
@@ -25,37 +25,31 @@ abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
     protected Battle startBattle(String suffix) throws Exception {
         JsonNode a = account("recover_a_" + suffix), b = account("recover_b_" + suffix);
         Client host = connect(a, ""), guest = connect(b, "");
-        sendWs(host, "CREATE_ROOM", null, "{\"difficulty\":\"MEDIUM\"}");
-        room = next(host, "ROOM_STATE").path("roomId").asText();
-        sendWs(guest, "JOIN_ROOM", room, "{}"); next(host, "ROOM_STATE"); next(guest, "ROOM_STATE");
-        sendWs(host, "READY", room, "{\"ready\":true}"); next(host, "ROOM_STATE"); next(guest, "ROOM_STATE");
-        sendWs(guest, "READY", room, "{\"ready\":true}"); next(host, "ROOM_STATE"); next(guest, "ROOM_STATE");
-        sendWs(host, "START_GAME", room, "{}");
-        matchId = next(host, "GAME_STARTED").path("payload").path("matchId").asText();
-        assertThat(next(guest, "GAME_STARTED").path("payload").path("matchId").asText()).isEqualTo(matchId);
+        sendWs(host, "CREATE", null, "{\"difficulty\":\"MEDIUM\"}");
+        room = next(host, "WAITING").path("roomId").asText();
+        sendWs(guest, "JOIN", room, "{}"); next(host, "WAITING"); next(guest, "WAITING");
+        sendWs(host, "READY", room, "{\"ready\":true}"); next(host, "WAITING"); next(guest, "WAITING");
+        sendWs(guest, "READY", room, "{\"ready\":true}"); next(host, "WAITING"); next(guest, "WAITING");
+        sendWs(host, "START", room, "{}");
+        matchId = next(host, "RUNNING").path("matchId").asText();
+        assertThat(next(guest, "RUNNING").path("matchId").asText()).isEqualTo(matchId);
         return new Battle(a, b, host, guest, rooms.currentMatch(room));
     }
 
     protected JsonNode reachDamagedBoss(Client a, Client b) throws Exception {
         for (int i = 0; i < 400; i++) {
-            JsonNode snapshot = next(a, "SNAPSHOT");
+            JsonNode snapshot = next(a, "RUNNING");
             steer(a, snapshot, 0); steer(b, snapshot, 1);
-            JsonNode boss = snapshot.path("payload").path("boss");
+            JsonNode boss = snapshot.path("boss");
             if (!boss.isNull() && boss.path("hp").asInt() < 180 && boss.path("hp").asInt() > 30) return snapshot;
         }
         throw new AssertionError("Boss was never damaged by actual bullets");
     }
 
     protected JsonNode readRecovery(Client client) throws Exception {
-        JsonNode first = receive(client);
-        assertThat(first.path("type").asText()).isEqualTo("ROOM_STATE");
-        assertThat(first.path("payload").path("matchId").asText()).isEqualTo(matchId);
-        assertThat(first.path("payload").path("heartbeatTimeoutMs").asInt()).isEqualTo(30_000);
-        JsonNode started = receive(client), snapshot = receive(client);
-        assertThat(started.path("type").asText()).isEqualTo("GAME_STARTED");
-        assertThat(started.path("payload").path("matchId").asText()).isEqualTo(matchId);
-        assertThat(snapshot.path("type").asText()).isEqualTo("SNAPSHOT");
-        assertThat(snapshot.path("payload").path("matchId").asText()).isEqualTo(matchId);
+        JsonNode snapshot = receive(client);
+        assertThat(kind(snapshot)).isEqualTo("RUNNING");
+        assertThat(snapshot.required("matchId").asText()).isEqualTo(matchId);
         return snapshot;
     }
 
@@ -64,19 +58,19 @@ abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
         JsonNode lastSnapshot = null;
         for (int i = 0; i < 600; i++) {
             JsonNode frame = receive(a);
-            if (frame.path("type").asText().equals("ROOM_STATE")) continue;
-            if (frame.path("type").asText().equals("GAME_ENDED")) {
-                JsonNode peer = next(b, "GAME_ENDED");
-                assertThat(peer.path("payload")).isEqualTo(frame.path("payload"));
-                assertThat(peer.path("tick")).isEqualTo(frame.path("tick"));
-                JsonNode result = frame.path("payload");
+            if (kind(frame).equals("WAITING")) continue;
+            if (kind(frame).equals("ENDED")) {
+                JsonNode peer = next(b, "ENDED");
+                assertThat(peer).isEqualTo(frame);
+                assertThat(peer.required("finalTick")).isEqualTo(frame.required("finalTick"));
+                JsonNode result = frame;
                 assertThat(result.path("matchId").asText()).isEqualTo(matchId);
                 assertThat(result.path("reason").asText()).as("result=%s lastSnapshot=%s", result, lastSnapshot).isEqualTo("BOSS_DEFEATED");
                 assertThat(result.path("outcome").asText()).isEqualTo("VICTORY");
                 assertThat(result.path("leaderboardEligible").asBoolean()).isTrue();
-                assertThat(result.path("ranked").asBoolean()).isFalse();
+                assertThat(result.has("ranked")).isFalse();
                 int damage = 0;
-                for (JsonNode player : result.path("results")) {
+                for (JsonNode player : result.path("players")) {
                     assertThat(player.path("bossDamage").asInt()).isPositive();
                     damage += player.path("bossDamage").asInt();
                 }
@@ -85,16 +79,16 @@ abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
                 assertThat(rooms.currentMatch(room)).isNull();
                 return result;
             }
-            assertThat(frame.path("type").asText()).isEqualTo("SNAPSHOT");
+            assertThat(kind(frame)).isEqualTo("RUNNING");
             assertThat(frame.path("tick").asLong()).isGreaterThan(last); last = frame.path("tick").asLong();
-            lastSnapshot = frame.path("payload");
+            lastSnapshot = frame;
             steer(a, frame, 0); steer(b, frame, 1);
         }
         throw new AssertionError("Real Boss combat did not finish");
     }
 
     protected void steer(Client client, JsonNode frame, int index) throws Exception {
-        JsonNode snapshot = frame.path("payload"), player = snapshot.path("players").get(index);
+        JsonNode snapshot = frame, player = snapshot.path("players").get(index);
         if (!player.path("valid").asBoolean()) return;
         double x = player.path("x").asDouble(), y = player.path("y").asDouble();
         JsonNode threat = null;
@@ -113,38 +107,32 @@ abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
             if (x > 432) lateral = -1;
             move(client, lateral, 0);
             if (threat.path("y").asDouble() > y - 110 && player.path("cooldownTicks").asInt() == 0
-                    && !player.path("invincible").asBoolean()) {
-                sendWs(client, "ACTION_INPUT", room, "{\"matchId\":\"" + matchId + "\",\"action\":\"DASH\"}");
+                    && player.required("invincibleTicks").asInt() == 0 && player.required("dashTicks").asInt() == 0) {
+                sendWs(client, "DASH", null, "{\"matchId\":\"" + matchId + "\"}");
             }
         }
         move(client, lateral, y > 450 ? -1 : 0);
     }
 
     protected void move(Client client, double x, double y) throws Exception {
-        sendWs(client, "MOVE_INPUT", room, "{\"matchId\":\"" + matchId + "\",\"axisX\":" + x + ",\"axisY\":" + y + "}");
+        sendWs(client, "MOVE", null, "{\"matchId\":\"" + matchId + "\",\"axisX\":" + x + ",\"axisY\":" + y + "}");
     }
     protected void sendWs(Client client, String type, String roomId, String payload) throws Exception {
         long seq = uploads.merge(client, 1L, Long::sum);
         client.socket().sendText(command(type, roomId, seq, payload), true).get(5, TimeUnit.SECONDS);
     }
-    @Override protected JsonNode receive(Client client) throws Exception {
-        JsonNode value = super.receive(client);
-        long expected = downloads.merge(client, 1L, Long::sum);
-        assertThat(value.path("seq").asLong()).isEqualTo(expected);
-        assertThat(value.size()).isEqualTo(7);
-        return value;
-    }
+
     protected JsonNode next(Client client, String type) throws Exception {
         for (int i = 0; i < 1000; i++) {
             JsonNode value = receive(client);
-            if (value.path("type").asText().equals(type)) return value;
-            assertThat(value.path("type").asText()).isIn("SNAPSHOT", "ROOM_STATE");
+            if (kind(value).equals(type)) return value;
+            assertThat(kind(value)).isIn("RUNNING", "WAITING");
         }
         throw new AssertionError("Missing " + type);
     }
     protected void pingBarrier(Client client) throws Exception {
         sendWs(client, "PING", null, "{}");
-        assertThat(receive(client).path("type").asText()).isEqualTo("PONG");
+        assertThat(kind(receive(client))).isEqualTo("PONG");
     }
     protected record Battle(JsonNode a, JsonNode b, Client host, Client guest, RoomMatch runtime) { }
 }

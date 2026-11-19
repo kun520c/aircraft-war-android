@@ -26,7 +26,7 @@ final class ConnectionOutbox {
 
     synchronized void offer(BattleFrame frame) {
         if (closed()) return;
-        if (frame instanceof BattleFrame.Snapshot next && !next.baseline()) {
+        if (frame instanceof BattleFrame.Running next && !next.baseline()) {
             discardOrdinary(next.matchId());
             if (pending.size() >= CAPACITY - 1) {
                 skipped++;
@@ -46,7 +46,7 @@ final class ConnectionOutbox {
     }
 
     private void discardOrdinary(String matchId) {
-        if (pending.removeIf(item -> item instanceof BattleFrame.Snapshot old
+        if (pending.removeIf(item -> item instanceof BattleFrame.Running old
                 && !old.baseline() && old.matchId().equals(matchId))) skipped++;
     }
 
@@ -59,7 +59,7 @@ final class ConnectionOutbox {
         if (closed()) return;
         var last = pending.peekLast();
         pending.clear();
-        if (keepLastError && last instanceof BattleFrame.Control control && control.type().equals("ERROR")) {
+        if (keepLastError && last instanceof BattleFrame.Error) {
             pending.addLast(last);
         }
         closeStatus = status;

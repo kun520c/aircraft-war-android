@@ -103,9 +103,7 @@ class BattleWebSocketHandlerTest {
     }
 
     private TextMessage ping() {
-        return new TextMessage("""
-                {"version":1,"type":"PING","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{}}
-                """);
+        return new TextMessage(BattleWire.command("PING", null, 1, "{}"));
     }
 
     private WebSocketSession session() {

@@ -7,7 +7,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.socket.CloseStatus;
@@ -23,7 +22,7 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
     @MockitoSpyBean private RoomManager observedRooms;
 
     @ParameterizedTest
-    @ValueSource(strings = {"CREATE_ROOM", "JOIN_ROOM", "READY", "LEAVE_ROOM"})
+    @ValueSource(strings = {"CREATE", "JOIN", "READY", "LEAVE"})
     void expiryDuringCleanupRejectsEveryProtectedCommand(String type) throws Exception {
         var tokens = account("s2_expiring");
         // The peer stays authenticated and heartbeat-active when only this credential crosses expiry.
@@ -32,27 +31,27 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
         Client peer = connect(account("s2_peer"), "");
         String room = null;
         long seq = 1;
-        if (!type.equals("CREATE_ROOM")) {
-            room = exchange(peer, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}"))
+        if (!type.equals("CREATE")) {
+            room = exchange(peer, command("CREATE", null, 1, "{\"difficulty\":\"EASY\"}"))
                     .path("roomId").asText();
-            if (!type.equals("JOIN_ROOM")) {
-                exchange(client, command("JOIN_ROOM", room, 1, "{}")); receive(peer);
+            if (!type.equals("JOIN")) {
+                exchange(client, command("JOIN", room, 1, "{}")); receive(peer);
                 seq = 2;
             }
         }
         var session = registry.find(players.getFirst());
         AtomicBoolean advanced = expireInsideCleanup(Instant.parse(value(tokens, "expiresAt")));
-        String payload = type.equals("CREATE_ROOM") ? "{\"difficulty\":\"EASY\"}"
+        String payload = type.equals("CREATE") ? "{\"difficulty\":\"EASY\"}"
                 : type.equals("READY") ? "{\"ready\":true}" : "{}";
         handler.handleMessage(session, new TextMessage(command(type, room, seq, payload)));
         assertThat(advanced).isTrue();
-        assertThat(receive(client).path("payload").path("code").asText()).isEqualTo("UNAUTHENTICATED");
+        assertThat(receive(client).path("code").asText()).isEqualTo("UNAUTHENTICATED");
         assertThat(client.listener().closed.get(5, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1008);
-        if (type.equals("READY") || type.equals("LEAVE_ROOM")) {
-            var members = receive(peer).path("payload").path("members");
+        if (type.equals("READY") || type.equals("LEAVE")) {
+            var members = receive(peer).path("members");
             assertThat(members.size()).isEqualTo(2);
             assertThat(members.get(1).path("ready").asBoolean()).isFalse();
-            assertThat(members.get(1).path("connected").asBoolean()).isFalse();
+            assertThat(members.get(1).path("online").asBoolean()).isFalse();
         }
     }
 
@@ -121,7 +120,7 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
         }
         var session = registry.find(players.getFirst());
         handler.handleMessage(session,
-                new TextMessage(command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")));
+                new TextMessage(command("CREATE", null, 1, "{\"difficulty\":\"EASY\"}")));
         assertThat(advanced).isTrue();
         var created = receive(client);
         assertRoom(created, "WAITING", 1);

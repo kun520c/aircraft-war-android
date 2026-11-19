@@ -133,7 +133,7 @@ public class RoomManager {
                 deadline = binding.player().expiresAt();
             }
         }
-        var started = new BattleFrame.Started(room.roomId, match.loop.matchId);
+        var started = new BattleFrame.Running(room.roomId, room.difficulty, match.settledWorld, Set.copyOf(playerIds), true);
         long firstStepBase = nanoTime.getAsLong();
         if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
         int staged = 0;
@@ -151,6 +151,19 @@ public class RoomManager {
             throw failed;
         }
         match.state = RoomMatch.State.ACTIVE;
+    }
+
+    synchronized BattleFrame.Running runningFrame(RoomMatch match, boolean baseline) {
+        return new BattleFrame.Running(match.room.roomId, match.room.difficulty, match.settledWorld,
+                connectedPlayers(match.loop), baseline);
+    }
+
+    synchronized RoomMatch controlledMatch(ConnectionRegistry.Binding binding, String matchId) {
+        var roomId = playerRooms.get(binding.player().playerId());
+        var match = currentMatch(roomId);
+        if (match == null || !match.loop.matchId.equals(matchId)) throw error("INVALID_STATE", "不是当前对局");
+        requireParticipant(match, binding);
+        return match;
     }
 
     synchronized RoomMatch currentMatch(String roomId) {
@@ -203,8 +216,9 @@ public class RoomManager {
     }
 
     Set<UUID> connectedPlayers(RoomGameLoop loop) {
+        Instant now = clock.instant();
         return rooms.get(loop.roomId).members.values().stream()
-                .filter(member -> transport(member) != null)
+                .filter(member -> now.isBefore(member.player.expiresAt()) && transport(member) != null)
                 .map(member -> member.player.playerId()).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
@@ -231,7 +245,7 @@ public class RoomManager {
             return false;
         }
         match.settledWorld = result.snapshot();
-        offerToMembers(match.room, new BattleFrame.Snapshot(match.loop.roomId, result.snapshot(), false));
+        offerToMembers(match.room, runningFrame(match, false));
         return true;
     }
 

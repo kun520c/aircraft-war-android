@@ -110,7 +110,7 @@ class RoomManagerConcurrencyTest {
                 () -> matches.start(id, hostSession));
 
         assertThat(results).containsExactlyInAnyOrder("OK", "INVALID_STATE");
-        assertThat(connections.binding(host.playerId()).outbox().poll()).isInstanceOfSatisfying(BattleFrame.Started.class, started ->
+        assertThat(connections.binding(host.playerId()).outbox().poll()).isInstanceOfSatisfying(BattleFrame.Running.class, started ->
                 assertOwnedRoom(id, RoomPhase.RUNNING, started.matchId()));
         assertThat(connections.binding(host.playerId()).outbox().poll()).isNull();
     }

@@ -53,7 +53,7 @@ class RoomMatchStartTest {
                 Lobby other = readyRoom();
                 var otherMatch = manualService(connections, rooms).start(other.id(), other.host().socket());
                 assertThat(rooms.currentMatch(other.id())).isSameAs(otherMatch);
-                assertThat(other.host().box().poll()).isInstanceOf(BattleFrame.Started.class);
+                assertThat(other.host().box().poll()).isInstanceOf(BattleFrame.Running.class);
                 switch (change) {
                     case "ready" -> {
                         ready(lobby, lobby.guest(), false);
@@ -86,7 +86,7 @@ class RoomMatchStartTest {
             if (change.equals("same ready")) {
                 assertThat(start.get(5, TimeUnit.SECONDS)).isSameAs(rooms.currentMatch(lobby.id()));
                 assertThat(scheduler.registrations.getFirst().cancellations().get()).isZero();
-                assertThat(lobby.host().box().poll()).isInstanceOf(BattleFrame.Started.class);
+                assertThat(lobby.host().box().poll()).isInstanceOf(BattleFrame.Running.class);
             } else {
                 assertThatThrownBy(() -> start.get(5, TimeUnit.SECONDS))
                         .isInstanceOfSatisfying(ExecutionException.class, rejected -> {
@@ -138,7 +138,7 @@ class RoomMatchStartTest {
                 assertThat(winner.state).isEqualTo(RoomMatch.State.ACTIVE);
                 assertThat(winner.loop.isStopped()).isFalse();
             }
-            assertThat(lobby.host().box().poll()).isEqualTo(new BattleFrame.Started(lobby.id(), winner.loop.matchId));
+            assertThat(lobby.host().box().poll()).isEqualTo(rooms.runningFrame(winner, true));
             assertThat(scheduler.registrations).hasSize(2);
             var winnerTask = (MatchTestSupport.Registration) winner.task;
             var loser = scheduler.registrations.stream().filter(task -> task != winnerTask).findFirst().orElseThrow();
@@ -150,7 +150,7 @@ class RoomMatchStartTest {
 
             nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(40));
             winnerTask.step().run();
-            assertThat(lobby.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Snapshot.class, event -> {
+            assertThat(lobby.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Running.class, event -> {
                 assertThat(event.tick()).isOne();
                 assertThat(event.world().getPlayers()).extracting(player -> player.getPlayerId())
                         .containsExactly(lobby.host().id(), lobby.guest().id());
