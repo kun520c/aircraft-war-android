@@ -382,6 +382,80 @@ class BattleNetworkConcurrencyTest {
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
     }
 
+    @Test
+    void queuedEndKeepsItsOriginalRoomAndPrecedesNextBattleOnTheSameSocket() throws Exception {
+        Lobby first = lobby();
+        RoomMatch previous = start(first);
+        step(previous); dispatchNext(); idle(first.host); idle(first.guest);
+        Gate blocked = block(first.host, "PONG");
+        RoomMatch next;
+        String nextRoom;
+        try {
+            send(first.host, "PING", null, "{}"); blocked.entered();
+            send(first.guest, "LEAVE_ROOM", first.id, "{}");
+            assertThat(previous.result.reason()).isEqualTo(MatchEvent.EndReason.CANCELLED);
+            send(first.guest, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}"); idle(first.guest);
+            nextRoom = first.guest.messages.getLast().required("roomId").asText();
+            send(first.host, "JOIN_ROOM", nextRoom, "{}");
+            send(first.host, "READY", nextRoom, "{\"ready\":true}");
+            send(first.guest, "READY", nextRoom, "{\"ready\":true}");
+            send(first.guest, "START_GAME", nextRoom, "{}");
+            next = rooms.currentMatch(nextRoom);
+            assertThat(next).isNotNull();
+            assertThat(next.loop.matchId).isNotEqualTo(previous.loop.matchId);
+            step(next);
+            dispatchNext(); dispatchNext(); dispatchNext(); idle(first.guest);
+            assertThat(first.guest.messages.getLast().required("payload").required("matchId").asText()).isEqualTo(next.loop.matchId);
+        } finally { blocked.open(); }
+        idle(first.host);
+        for (Peer peer : List.of(first.host, first.guest)) {
+            var battleFrames = peer.messages.stream().filter(frame ->
+                    List.of("GAME_STARTED", "SNAPSHOT", "GAME_ENDED").contains(type(frame))).toList();
+            assertThat(battleFrames).extracting(this::type)
+                    .containsExactly("GAME_STARTED", "SNAPSHOT", "GAME_ENDED", "GAME_STARTED", "SNAPSHOT");
+            assertThat(battleFrames).extracting(frame -> frame.required("roomId").asText())
+                    .containsExactly(first.id, first.id, first.id, nextRoom, nextRoom);
+            assertThat(battleFrames).extracting(frame -> frame.required("payload").required("matchId").asText())
+                    .containsExactly(previous.loop.matchId, previous.loop.matchId, previous.loop.matchId, next.loop.matchId, next.loop.matchId);
+            var ended = battleFrames.get(2).required("payload");
+            assertThat(ended.required("finalTick").asLong()).isEqualTo(previous.result.finalTick());
+            assertThat(ended.required("reason").asText()).isEqualTo(previous.result.reason().name());
+        }
+    }
+
+    @Test
+    void writeFailureAfterTakeoverCannotDetachReplacementOrInterruptItsInputs() throws Exception {
+        Lobby lobby = lobby();
+        RoomMatch match = start(lobby);
+        Gate writing = new Gate();
+        doAnswer(call -> {
+            noLocks(); writing.pause(); throw new IOException("retired socket write");
+        }).when(lobby.guest.session).sendMessage(any());
+        Peer replacement;
+        try {
+            step(match); dispatchNext(); writing.entered();
+            replacement = peer(lobby.guest.player); idle(replacement);
+            assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
+            assertThat(replacement.messages.getLast().required("tick").asLong()).isEqualTo(1);
+        } finally { writing.open(); }
+        idle(lobby.guest);
+        assertThat(lobby.guest.closed).containsExactly(CloseStatus.SERVER_ERROR);
+        assertThat(registry.find(lobby.guest.player.playerId())).isSameAs(replacement.session);
+        var before = match.settledWorld.getPlayers().stream()
+                .filter(player -> player.getPlayerId().equals(replacement.player.playerId())).findFirst().orElseThrow();
+        send(replacement, "MOVE_INPUT", lobby.id, axes(match, 1));
+        step(match); dispatchNext(); idle(replacement); idle(lobby.host);
+        assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
+        var after = match.settledWorld.getPlayers().stream()
+                .filter(player -> player.getPlayerId().equals(before.getPlayerId())).findFirst().orElseThrow();
+        assertThat(after.getX()).isGreaterThan(before.getX());
+        var latest = replacement.messages.getLast();
+        assertThat(type(latest)).isEqualTo("SNAPSHOT");
+        assertThat(latest.required("tick").asLong()).isEqualTo(2);
+        assertThat(latest.required("payload")).isEqualTo(lobby.host.messages.getLast().required("payload"));
+        assertThat(replacement.closed).isEmpty();
+    }
+
     private Lobby lobby() throws Exception {
         Peer host = peer(null), guest = peer(null);
         String id = rooms.create(host.player, "EASY").roomId();
