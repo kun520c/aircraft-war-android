@@ -1,8 +1,8 @@
 # Git 集成跟踪与历史收据
 
-**当前交付（2026-11-19）**　R3 分支为 `refactor/r3-auto-resume`，直接基线为 R2 的 `0e33918e6562df4554fcd1d64dc990904dd03743`。[R2 Draft #31](https://github.com/kun520c/aircraft-war-android/pull/31) 以 R1 为 base。
+**当前交付（2026-11-19）**　[R4-A Draft #33](https://github.com/kun520c/aircraft-war-android/pull/33) 以 [R3 Draft #32](https://github.com/kun520c/aircraft-war-android/pull/32) 的分支为 base，只交付设计和测试。生产投递链与 WebSocket v1 未改变。
 
-最新收据见 [R3 握手自动恢复](#r3-integration)。R1、R2 和 B09 各节记录对应提交的规则及验收结果。
+最新收据见 [R4-A 投递安全基线](#r4-a-integration)；[R3 握手自动恢复](#r3-integration)及更早历史仍按各自提交解读。
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -150,3 +150,25 @@ B10 成绩与排行榜尚未开发，Android 双真机尚未验收。
 - **真实双 WebSocket。** 两个新账号经 HTTP 登录、建房、准备、开局、移动并共同击败 Boss，再次开局。普通和困难分别比对 157、211 份双端快照，在 tick 158、212 结束。实际 Boss 伤害分别为 180、250，两局队伍总分均为 150。传输断开在 tick 87、心跳静默在 tick 117 自动接回同一世界，均于 tick 156 获胜。独立测试还校验了原大厅席位恢复、撤销立即释放，以及队友在玩家离线时获胜后重连首帧交付完整相同的结果。[双人主链](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java) · [自动恢复网络测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RecoveryNetworkIntegrationTest.java)
 - **并发边界。** `RunningRecoveryTest` 26 项、`BattleNetworkConcurrencyTest` 16 项。可控时钟、游戏步门闩与阻塞发送器覆盖最后一击和恢复同时发生、旧输入和迟到快照、同 Token 双握手、慢端与终局、拒绝操作不得延长原有期限，以及初始投递失败后下一条连接仍能接回原局。Android 双真机尚待移动端验收。[恢复竞争](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RunningRecoveryTest.java) · [发送竞争](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkConcurrencyTest.java)
 - **R3 文档校验。** 14 份变更 Markdown 的本地路径、锚点与引用均可解析；39 个 JSON 代码块解析成功。7 条自动恢复样例另外使用本轮编译的 Java 类核验了房间字段、首帧顺序、原世界 tick 0 投影、回中输入及终局内容。
+
+<a id="r4-a-integration"></a>
+
+## 2026-11-19 R4-A 设计与安全基线（未重构）
+
+- **Git 边界。** 开工时核实 #32 为 open/draft，head `refactor/r3-auto-resume` = `632bc39ec5138b0b0f968511686abe29f03d4a45`，base `refactor/r2-single-token-auth`；本地 R3 HEAD 和远端 head 相同。从该提交建立独立工作树与 `refactor/r4-delivery-simplification`。本轮 [Draft #33](https://github.com/kun520c/aircraft-war-android/pull/33) 只指向 R3，不修改 #32、main 或旧工作树。保护测试提交：`404ed53c47d6b8d287d91b8434529fb1672faccc`。
+- **隔离环境。** 实测 macOS 26.7.1 arm64、Temurin 21.0.13、仓库 Gradle Wrapper 8.14.3、Docker Desktop Engine 29.9.2；Server 使用 Testcontainers `mysql:8.4.7` 临时库、真实 HTTP 和 Java WebSocket 客户端。没有使用开发库、已有数据卷或 Android 客户端，未提交日志/构建产物。
+- **复现。** 在独立工作树的 `game-core/`、`game-server/` 中分别运行 `./gradlew clean test build --offline --no-daemon --console=plain`。先跑完全未改的 R3，再对新测试定向运行 `./gradlew test --tests '*BattleNetworkConcurrencyTest.queuedEndKeepsItsOriginalRoomAndPrecedesNextBattleOnTheSameSocket' --tests '*BattleNetworkConcurrencyTest.writeFailureAfterTakeoverCannotDetachReplacementOrInterruptItsInputs' --offline --no-daemon --console=plain`（Server 目录），最后全量重跑 Server 和 Core。
+
+| 代码与范围 | 套件 | 实际执行 / 通过 | 失败 / 错误 / 跳过 |
+|---|---:|---:|---:|
+| 原始 R3 Core | 41 | 465 / 465 | 0 / 0 / 0 |
+| 原始 R3 Server | 41 | 491 / 491 | 0 / 0 / 0 |
+| A 新增的两个门闩用例，定向 | 1 | 2 / 2 | 0 / 0 / 0 |
+| A 交付态 Core | 41 | 465 / 465 | 0 / 0 / 0 |
+| A 交付态 Server | 41 | 493 / 493 | 0 / 0 / 0 |
+
+两个阶段的完整构建均成功。数量来自各模块 `build/test-results/test/TEST-*.xml`，逐项数 `<testcase>` 并与套件统计核对；定向 2 项已包含在 493 内。`BattleNetworkConcurrencyTest` 16→18 项，`RunningRecoveryTest` 仍为 26 项。交付态真实双 WebSocket 的 MEDIUM/HARD 分别比对 157/211 份同 tick 快照，终局 tick 158/212，Boss 总伤害 180/250，两场总分各 150。门闩慢写和迟到 IOException 是受控 transport 测试，不等于真实弱网测量。
+
+文档验证：6 份变更 Markdown 的本地链接与锚点已核对；9 个 JSON 样例均可解析且无重复键。用本轮编译的 Java 类生成完整实体投影，比对 RUNNING tick 21 的全部玩家、敌机、子弹和 Boss，以及同轨迹 tick 223 的结束原因、比分和 Boss 伤害。另穷举五个生命周期动作的局部顺序，明确区分「R3 允许」与「B 要排除」的交错；不把该有限模型当成目标系统的压力测试。
+
+[架构、锁图与保护矩阵](R4-A_消息投递安全基线.md) · [v2 草案和真实实体样例](R4-A_STATE_v2草案.md)。R4-B/C 均未开始：上述数字只证明 R3 现行语义可重跑；没有测试尚不存在的直接 outbox、v2 服务端、Android 双真机、多慢端压力或生产性能。B 准入 `CONDITIONAL_GO`，不是合并或提前切协议的授权。

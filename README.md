@@ -4,7 +4,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-**当前进度（2026-11-19）**　本分支 `refactor/r3-auto-resume` 基于 R2 的单 Token 内存会话。用原有效 Token 重新握手即可回到原大厅、继续控制原飞机，或直接收到原局自然结算。没有可恢复内容时收到 `IDLE`。后端沿用 WebSocket v1，Android 双真机、R4/R5 和 B10 仍待完成。[R3 源码指南](docs/server/R3_握手自动恢复.md) · [协议与样例](docs/PROTOCOL.md#r3-auto-recovery) · [测试收据](docs/server/GIT_INTEGRATION_TRACKER.md#r3-integration)
+**当前进度（2026-11-19）**　R4-A 只提交[投递设计与安全基线](docs/server/R4-A_消息投递安全基线.md)和回归测试，生产实现仍为 R3：[原 Token 握手恢复](docs/server/R3_握手自动恢复.md)、[WebSocket v1](docs/PROTOCOL.md#r3-auto-recovery)。R4-B 直接 outbox、R4-C 协议切换均未开始；R5、B10 和 Android 双真机仍待验收。[v2 草案（不能联调）](docs/server/R4-A_STATE_v2草案.md) · [本轮测试收据](docs/server/GIT_INTEGRATION_TRACKER.md#r4-a-integration)
 
 **R1 移动规则**　R1 已在 `refactor/r1-movement-recovery` 实现，直接基线为 B09 的 `59b07c1`。游戏步采纳的 MOVE 持续生效，松杆回中后停车。掉线会清除待处理操作，飞机继续沿最后已生效的方向移动。见 [R1 Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
 
