@@ -57,6 +57,10 @@ class MatchScheduler implements AutoCloseable {
         executor.shutdown();
     }
 
+    boolean awaitStopped(long deadline) throws InterruptedException {
+        return executor.awaitTermination(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+    }
+
     interface Task {
         void cancel();
     }

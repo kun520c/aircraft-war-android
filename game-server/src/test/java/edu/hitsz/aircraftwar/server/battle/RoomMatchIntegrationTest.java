@@ -5,7 +5,7 @@ import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthFailure;
 import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.auth.OnlineAuthorizationSupport;
-import edu.hitsz.aircraftwar.server.battle.MatchEvent.EndReason;
+import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -32,9 +32,6 @@ import static org.awaitility.Awaitility.await;
 class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
     private static final String START_THREAD = "r2-final-admission";
     private static final String READY = "{\"ready\":true}";
-    // This suite owns the internal FIFO; the separate network suite runs the real Spring consumer.
-    @org.springframework.test.context.bean.override.mockito.MockitoBean
-    private MatchEventDispatcher internalConsumer;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean private RoomManager rooms;
     @Autowired private RoomMatchService matches;
     @Autowired private SessionRegistry auth;
@@ -46,9 +43,6 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
             RoomMatch match = rooms.currentMatch(testRoom);
             if (match != null) matches.cancel(match);
         }
-        while (MatchTestSupport.poll(rooms) != null) {
-            // Every test has the same single internal consumer and no retained results.
-        }
     }
 
     @Test
@@ -56,31 +50,34 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         var lobby = readyLobby(account("match_host"), account("match_guest"));
         RoomMatch match = matches.start(lobby.id(), lobby.host().socket());
         assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
-        assertThat(nextEvent()).isEqualTo(new MatchEvent.Started(lobby.id(), match.loop.matchId, "HARD",
-                List.of(lobby.host().id(), lobby.guest().id())));
-        var first = (MatchEvent.Snapshot) nextEvent();
-        assertThat(first.tick()).isOne();
-        assertThat(first.world().getMatchId()).isEqualTo(match.loop.matchId);
-        assertThat(first.world().getPlayers()).extracting(pilot -> pilot.getPlayerId())
-                .containsExactly(lobby.host().id(), lobby.guest().id());
-        assertThat(((MatchEvent.Snapshot) nextEvent()).tick()).isGreaterThan(first.tick());
+        var hostClient = lobby.host().client();
+        assertThat(receive(hostClient).path("type").asText()).isEqualTo("GAME_STARTED");
+        var first = receive(hostClient);
+        assertThat(first.path("type").asText()).isEqualTo("SNAPSHOT");
+        assertThat(first.path("payload").path("matchId").asText()).isEqualTo(match.loop.matchId);
+        assertThat(first.path("payload").path("players")).extracting(player -> player.path("playerId").asText())
+                .containsExactly(lobby.host().id().toString(), lobby.guest().id().toString());
+        assertThat(receive(hostClient).path("tick").asLong()).isGreaterThan(first.path("tick").asLong());
 
         Client host = lobby.host().client();
         String id = lobby.id();
-        var rejected = exchange(host, command("START_GAME", id, 3, "{}"));
+        host.socket().sendText(command("START_GAME", id, 3, "{}"), true).join();
+        var rejected = through(host, "ERROR");
         assertThat(rejected.path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
         host.socket().sendText(command("MOVE_INPUT", id, 4,
                 "{\"matchId\":\"" + match.loop.matchId + "\",\"axisX\":1,\"axisY\":0}"), true).get(5, TimeUnit.SECONDS);
         host.socket().sendText(command("ACTION_INPUT", id, 5,
                 "{\"matchId\":\"" + match.loop.matchId + "\",\"action\":\"DASH\"}"), true).get(5, TimeUnit.SECONDS);
-        assertThat(exchange(host, ping(6)).path("type").asText()).isEqualTo("PONG");
+        host.socket().sendText(ping(6), true).join();
+        assertThat(through(host, "PONG").path("payload").path("requestSeq").asLong()).isEqualTo(6);
 
         assertThat(matches.finish(match)).isTrue();
         assertThat(matches.finish(match)).isFalse();
-        assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.COMPLETED);
+        assertThat(through(host, "GAME_ENDED").path("payload").path("reason").asText()).isEqualTo("COMPLETED");
+        assertThat(through(lobby.guest().client(), "GAME_ENDED").path("payload").path("finalTick").asLong()).isEqualTo(match.result.finalTick());
         assertThat(rooms.currentMatch(id)).isNull();
         assertThat(match.loop.isStopped()).isTrue();
-        assertThat(MatchTestSupport.poll(rooms)).isNull();
+        assertThat(rooms.currentMatch(lobby.id())).isNull();
         assertRoom(exchange(host, command("CREATE_ROOM", null, 7, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
         assertRoom(exchange(lobby.guest().client(), command("CREATE_ROOM", null, 3, "{\"difficulty\":\"EASY\"}")),
                 "WAITING", 1);
@@ -92,7 +89,6 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
             throws Exception {
         var lobby = readyLobby(account("match_host"), account("match_guest"));
         var match = matches.start(lobby.id(), lobby.host().socket());
-        assertThat(nextEvent()).isInstanceOf(MatchEvent.Started.class);
         if (closeFirst) {
             lobby.guest().client().socket().sendClose(1000, "test disconnect").get(5, TimeUnit.SECONDS);
             await().atMost(Duration.ofSeconds(5)).until(() -> registry.find(lobby.guest().id()) == null);
@@ -105,7 +101,8 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         var current = registry.find(lobby.guest().id());
         handler.afterConnectionClosed(lobby.guest().socket(), CloseStatus.NORMAL);
         assertThat(registry.find(lobby.guest().id())).isSameAs(current);
-        assertThat(exchange(replacement, ping(1)).path("type").asText()).isEqualTo("PONG");
+        replacement.socket().sendText(ping(1), true).join();
+        assertThat(through(replacement, "PONG").path("payload").path("requestSeq").asLong()).isOne();
     }
 
     @ParameterizedTest
@@ -161,8 +158,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         } finally { publishing.open(); }
         RoomMatch published = start.result();
         logout.result();
-        assertThat(nextEvent()).isInstanceOf(MatchEvent.Started.class);
-        assertThat(readThroughEnd(published).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+        assertThat(published.result.reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
         assertThat(rooms.currentMatch(lobby.id())).isNull();
         assertThat(scheduler.registrations.getFirst().cancellations().get()).isOne();
     }
@@ -172,15 +168,13 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         var lobby = readyLobby(account("resume_host"), account("resume_guest"));
         var fixture = manualService((id, players) -> SharedWorld.create(id, players, 900));
         var match = fixture.start(lobby);
-        assertThat(nextEvent()).isInstanceOf(MatchEvent.Started.class);
         var principal = auth.authenticate(value(lobby.host().tokens(), "accessToken"));
         var recovering = new Gate();
         org.mockito.Mockito.doAnswer(call -> {
             Object recovered = call.callRealMethod();
-            recovering.pause(); // Same commit still owns connections through Flight/outbox installation.
+            recovering.pause(); // Same commit still owns connections through baseline admission.
             return recovered;
-        }).when(rooms).connected(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(),
-                org.mockito.ArgumentMatchers.any());
+        }).when(rooms).connected(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean());
         var resume = startWorker("r3-handshake", () -> openSocket(lobby.host().tokens(), ""));
         Work<Void> logout;
         try {
@@ -191,7 +185,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         resume.result();
         logout.result();
         var replacement = registry.find(lobby.host().id());
-        assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+        assertThat(match.result.reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
         assertThat(registry.battleAccess(lobby.host().id(), replacement, clock.instant())).isNull();
         assertThat(rooms.currentMatch(lobby.id())).isNull();
         assertThat(match.loop.pendingInputs()).isZero();
@@ -210,7 +204,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         } else assertThat(rejected).hasCauseInstanceOf(cause);
         assertThat(service.scheduler().registrations).hasSize(1);
         assertThat(service.scheduler().registrations.getFirst().cancellations().get()).isOne();
-        assertThat(MatchTestSupport.poll(rooms)).isNull();
+        assertThat(rooms.currentMatch(lobby.id())).isNull();
     }
 
     private void assertLobbyAfterRevocation(Lobby lobby, String mutation) {
@@ -252,27 +246,13 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         return new Pilot(tokens, client, id, registry.find(id));
     }
 
-    private MatchEvent nextEvent() throws Exception {
-        MatchEvent event = rooms.nextMatchEvent(5, TimeUnit.SECONDS);
-        assertThat(event).isNotNull();
-        return event;
-    }
-
-    private MatchEvent.Ended readThroughEnd(RoomMatch match) throws Exception {
-        long latest = 0;
-        for (int i = 0; i < RoomManager.MATCH_EVENT_CAPACITY; i++) {
-            var event = nextEvent();
-            assertThat(event.matchId()).isEqualTo(match.loop.matchId);
-            if (event instanceof MatchEvent.Ended ended) {
-                assertThat(ended.finalTick()).isGreaterThanOrEqualTo(latest);
-                return ended;
-            }
-            assertThat(event).isInstanceOf(MatchEvent.Snapshot.class);
-            long tick = ((MatchEvent.Snapshot) event).tick();
-            assertThat(tick).isGreaterThan(latest);
-            latest = tick;
+    private JsonNode through(Client client, String type) throws Exception {
+        for (int i = 0; i < 256; i++) {
+            var frame = receive(client);
+            if (frame.path("type").asText().equals(type)) return frame;
+            assertThat(frame.path("type").asText()).isIn("GAME_STARTED", "SNAPSHOT");
         }
-        throw new AssertionError("Missing terminal event");
+        throw new AssertionError("Missing " + type);
     }
 
     private TestService pausedService(Gate gate) {

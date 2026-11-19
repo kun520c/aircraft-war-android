@@ -49,9 +49,8 @@ class BattleNetworkConcurrencyTest {
     private final RoomMatchService matches = spy(new RoomMatchService(registry, rooms, auth, scheduler, nanos::get,
             (id, ids) -> worlds.apply(id, ids)));
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
-    private final MatchEventDispatcher dispatcher = new MatchEventDispatcher(rooms, matches, handler, json);
 
-    @AfterEach void closeWorkers() { dispatcher.stop(); }
+    @AfterEach void closeWorkers() { handler.close(); }
 
     @Test
     void blockedSnapshotDoesNotBlockTicksHealthyPeerOrAnotherRoomAndEndPurgesBacklog() throws Exception {
@@ -61,21 +60,21 @@ class BattleNetworkConcurrencyTest {
         RoomMatch match = start(first);
         Gate gate = block(first.guest, "SNAPSHOT");
         try {
-            step(match); dispatchNext(); gate.entered();
+            step(match); gate.entered();
             idle(first.host);
-            for (int i = 0; i < 300; i++) { step(match); dispatchNext(); }
+            for (int i = 0; i < 300; i++) { step(match); }
             assertThat(match.settledWorld.getTick()).isEqualTo(301);
             assertThat(handler.pendingMessages(first.guest.session)).isLessThanOrEqualTo(255);
-            assertThat(handler.pendingSendTasks()).isLessThanOrEqualTo(BattleWebSocketHandler.MAX_CONNECTIONS);
+            assertThat(handler.writerCount()).isLessThanOrEqualTo(BattleWebSocketHandler.MAX_CONNECTIONS);
             assertThat(first.host.messages).anyMatch(message -> type(message).equals("SNAPSHOT"));
             Lobby second = lobby();
             RoomMatch other = start(second);
-            step(other); dispatchNext(); idle(second.host); idle(second.guest);
+            step(other); idle(second.host); idle(second.guest);
             assertThat(second.host.messages).anyMatch(message -> type(message).equals("SNAPSHOT"));
 
             send(first.guest, "LEAVE_ROOM", first.id, "{}"); // Must return while its own send remains blocked.
             assertThat(rooms.currentMatch(first.id)).isNull();
-            dispatchNext(); idle(first.host);
+            idle(first.host);
             assertThat(types(first.host)).endsWith("GAME_ENDED");
             assertThat(handler.pendingMessages(first.guest.session)).isEqualTo(1); // Only the reserved terminal message.
         } finally { gate.open(); }
@@ -86,60 +85,36 @@ class BattleNetworkConcurrencyTest {
     }
 
     @Test
-    void dequeuedSnapshotCannotEnterOutboxAfterInternalEndEvenBeforeTerminalDispatch() throws Exception {
-        Lobby lobby = lobby(); RoomMatch match = start(lobby);
-        step(match);
-        MatchEvent stale = poll();
-        RoomManager.MatchDelivery context = rooms.delivery(match.loop.matchId);
-        assertThat(matches.cancel(match)).isTrue();
-        assertThat(context.ended).isTrue();
-        handler.deliver(context, stale, BattleNetworkDto.from(stale, json));
-        idle(lobby.host); idle(lobby.guest); // Terminal has not been dispatched: isolate the internal end fence.
-        dispatchNext(); idle(lobby.host); idle(lobby.guest);
-        assertThat(types(lobby.host)).containsExactly("IDLE", "GAME_STARTED", "GAME_ENDED");
-        dispatcher.dispatch(stale);
-        idle(lobby.host);
-        assertThat(types(lobby.host)).containsExactly("IDLE", "GAME_STARTED", "GAME_ENDED");
-        assertThat(rooms.pendingDeliveries()).isZero();
-    }
-
-    @Test
     void queuedSnapshotsCannotPrecedeStartOrFollowEndAndTickMustIncrease() throws Exception {
         Lobby lobby = lobby();
-        send(lobby.host, "START_GAME", lobby.id, "{}");
-        RoomMatch match = rooms.currentMatch(lobby.id);
-        MatchEvent started = poll();
-        step(match); MatchEvent first = poll();
-        RoomManager.MatchDelivery context = rooms.delivery(match.loop.matchId);
-        dispatcher.dispatch(first); // Snapshot without network start has no send entitlement.
-        assertThat(handler.pendingMessages(lobby.host.session)).isZero();
-        dispatcher.dispatch(started);
-        dispatcher.dispatch(first);
-        step(match); MatchEvent second = poll(); dispatcher.dispatch(second);
-        dispatcher.dispatch(first); // A late lower tick is rejected.
+        RoomMatch match = start(lobby);
+        step(match); idle(lobby.host);
+        var old = match.settledWorld;
+        step(match); idle(lobby.host);
+        var stale = new RoomGameLoop.TickResult(RoomGameLoop.Status.ADVANCED, old.getTick(), List.of(), 0, 0, old);
+        synchronized (registry) { assertThat(rooms.publishSnapshot(match, stale)).isFalse(); }
+        assertThat(matches.cancel(match)).isTrue();
+        synchronized (registry) { assertThat(rooms.publishSnapshot(match, stale)).isFalse(); }
         idle(lobby.host);
-        assertThat(types(lobby.host)).containsExactly("IDLE", "GAME_STARTED", "SNAPSHOT", "SNAPSHOT");
-        assertThat(matches.cancel(match)).isTrue(); dispatchNext(); idle(lobby.host);
-        handler.deliver(context, second, BattleNetworkDto.from(second, json));
         assertStream(lobby.host, match.loop.matchId);
     }
 
     @Test
     void delayedOldEventsAndOldCallbacksCannotReachOrRemoveReplacement() throws Exception {
         Lobby lobby = lobby(); RoomMatch match = start(lobby);
-        step(match); MatchEvent delayed = poll();
+        step(match);
         Peer replacement = peer(lobby.guest.player);
         handler.afterConnectionClosed(lobby.guest.session, CloseStatus.NORMAL);
         assertThat(registry.find(lobby.guest.player.playerId())).isSameAs(replacement.session);
         step(match); // Replacement detaches control but preserves the same world.
-        dispatcher.dispatch(delayed); dispatchNext();
+
         send(replacement, "PING", null, "{}"); idle(replacement); idle(lobby.host);
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "SNAPSHOT", "PONG");
         assertThat(replacement.messages.getFirst().path("seq").asLong()).isOne();
         assertThat(types(lobby.host)).endsWith("SNAPSHOT");
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
         handler.afterConnectionClosed(replacement.session, CloseStatus.NORMAL);
-        clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
+        clock.advance(Duration.ofSeconds(30)); step(match); idle(lobby.host);
         assertThat(types(lobby.host)).endsWith("GAME_ENDED");
         assertThat(rooms.currentMatch(lobby.id)).isNull();
     }
@@ -151,10 +126,10 @@ class BattleNetworkConcurrencyTest {
         try {
             send(lobby.host, "PING", null, "{}"); gate.entered();
             for (int i = 0; i < BattleWebSocketHandler.MAX_PENDING_MESSAGES; i++) send(lobby.host, "PING", null, "{}");
-            assertThat(handler.pendingMessages(lobby.host.session)).isEqualTo(256);
-            matches.cancel(match); dispatchNext(); idle(lobby.guest);
+            assertThat(registry.battleAccess(lobby.host.player.playerId(), lobby.host.session, clock.instant())).isNull();
+            matches.cancel(match); idle(lobby.guest);
             assertThat(types(lobby.guest)).endsWith("GAME_ENDED");
-            assertThat(handler.pendingMessages(lobby.host.session)).isOne();
+            assertThat(handler.pendingMessages(lobby.host.session)).isZero();
         } finally { gate.open(); }
         idle(lobby.host);
         assertThat(lobby.host.closed).containsExactly(new CloseStatus(1013, "Send queue full"));
@@ -163,33 +138,63 @@ class BattleNetworkConcurrencyTest {
     }
 
     @Test
-    void globalTasksAreBoundedAndRepeatedEnqueuesDoNotCreateDuplicatePendingTasks() throws Exception {
-        CountDownLatch allSending = new CountDownLatch(BattleWebSocketHandler.SEND_WORKERS);
-        CountDownLatch release = new CountDownLatch(1);
-        List<Peer> peers = new ArrayList<>();
+    void eightBlockedWritersCannotDelayNinthAndRetiredWriterStillOccupiesSlot() throws Exception {
+        List<Lobby> games = new ArrayList<>();
+        List<RoomMatch> active = new ArrayList<>();
+        for (int i = 0; i < 64; i++) {
+            Lobby game = lobby();
+            games.add(game);
+            active.add(start(game));
+        }
+        var release = new CountDownLatch(1);
+        var entered = new CountDownLatch(8);
+        List<Long> stepTimes = new ArrayList<>();
         try {
-            for (int i = 0; i < BattleWebSocketHandler.MAX_CONNECTIONS; i++) {
-                Peer peer = transport(null); peers.add(peer);
-                doAnswer(call -> {
-                    noLocks(); allSending.countDown();
-                    assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
-                    return null;
-                }).when(peer.session).sendMessage(any());
-                handler.afterConnectionEstablished(peer.session);
+            for (var game : games.subList(0, 4)) {
+                for (Peer peer : List.of(game.host, game.guest)) {
+                    doAnswer(call -> { noLocks(); entered.countDown(); MatchTestSupport.await(release); return null; })
+                            .when(peer.session).sendMessage(any());
+                    send(peer, "PING", null, "{}");
+                }
             }
-            assertThat(allSending.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(handler.activeSendTasks()).isEqualTo(8);
-            assertThat(handler.pendingSendTasks()).isEqualTo(120);
-            for (Peer peer : peers) for (int i = 0; i < 4; i++) send(peer, "PING", null, "{}");
-            assertThat(handler.pendingSendTasks()).isEqualTo(120);
+            MatchTestSupport.await(entered);
+            long begin = System.nanoTime();
+            step(active.get(4));
+            idle(games.get(4).host);
+            long healthyMicros = (System.nanoTime() - begin) / 1000;
+            assertThat(games.get(4).host.messages.getLast().path("tick").asLong()).isOne();
+            for (int round = 0; round < 5; round++) {
+                for (RoomMatch match : active) {
+                    long before = System.nanoTime();
+                    step(match);
+                    stepTimes.add(System.nanoTime() - before);
+                }
+            }
+            assertThat(active).allMatch(match -> match.settledWorld.getTick() >= 5);
+            assertThat(handler.writerCount()).isEqualTo(128);
+            long liveWriters = Thread.getAllStackTraces().keySet().stream()
+                    .filter(thread -> thread.getName().startsWith("battle-writer-")).count();
+            assertThat(liveWriters).isGreaterThanOrEqualTo(128);
+            var slow = games.getFirst().host;
+            var box = registry.binding(slow.player.playerId()).outbox();
+            assertThat(box.size()).isOne();
+            assertThat(box.skipped()).isGreaterThanOrEqualTo(4);
+            stepTimes.sort(Long::compareTo);
+            System.out.printf("R4 capacity rooms=64 writers=%d healthyObservedUs=%d stepN=%d stepP95Us=%d stepP99Us=%d heapUsed=%d slowPending=%d slowSkipped=%d%n",
+                    handler.peakWriters(), healthyMicros, stepTimes.size(), stepTimes.get(303) / 1000,
+                    stepTimes.get(316) / 1000, Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory(),
+                    box.size(), box.skipped());
+            handler.afterConnectionClosed(slow.session, CloseStatus.NORMAL);
             Peer rejected = peer(null);
-            assertThat(rejected.closed).containsExactly(new CloseStatus(1013, "Send queue full"));
-            assertThat(registry.find(rejected.player.playerId())).isNull();
+            assertThat(rejected.closed).containsExactly(ConnectionOutbox.OVERLOADED);
+            assertThat(handler.writerCount()).isEqualTo(128);
         } finally { release.countDown(); }
+        idle(games.getFirst().host);
+        assertThat(peer(null).closed).isEmpty();
         handler.close();
-        assertThat(handler.sendersTerminated()).isTrue();
-        assertThat(handler.pendingSendTasks()).isZero();
-        assertThat(handler.activeSendTasks()).isZero();
+        assertThat(handler.writerCount()).isZero();
+        assertThat(handler.peakWriters()).isEqualTo(128);
+        assertThat(scheduler.registrations).allMatch(task -> task.cancellations().get() == 1);
     }
 
     @Test
@@ -212,7 +217,7 @@ class BattleNetworkConcurrencyTest {
         RoomMatch match = rooms.currentMatch(lobby.id);
         assertThat(scheduler.registrations).hasSize(2);
         assertThat(scheduler.registrations.stream().mapToInt(item -> item.cancellations().get()).sum()).isOne();
-        dispatchNext(); assertThat(MatchTestSupport.poll(rooms)).isNull(); idle(lobby.host);
+        idle(lobby.host);
         assertThat(types(lobby.host)).containsExactlyInAnyOrder("IDLE", "ERROR", "GAME_STARTED");
         assertThat(lobby.host.messages.stream().filter(msg -> type(msg).equals("ERROR")).findFirst().orElseThrow()
                 .path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
@@ -245,42 +250,48 @@ class BattleNetworkConcurrencyTest {
     }
 
     @Test
-    void projectionFailureEndsOnlyAffectedMatchAndTheRealConsumerContinues() throws Exception {
-        ObjectMapper projection = spy(new ObjectMapper());
-        AtomicBoolean fail = new AtomicBoolean(true);
-        doAnswer(call -> {
-            if (call.getArgument(0).getClass().getSimpleName().equals("Snapshot") && fail.compareAndSet(true, false))
-                throw new IllegalStateException("controlled projection failure");
-            return call.callRealMethod();
-        }).when(projection).valueToTree(any());
-        MatchEventDispatcher actualConsumer = new MatchEventDispatcher(rooms, matches, handler, projection);
-        actualConsumer.start();
-        try {
-            Lobby first = lobby(); send(first.host, "START_GAME", first.id, "{}");
-            RoomMatch match = rooms.currentMatch(first.id);
-            await().atMost(Duration.ofSeconds(5)).until(() -> types(first.host).contains("GAME_STARTED"));
-            step(match);
-            await().atMost(Duration.ofSeconds(5)).until(() -> rooms.currentMatch(first.id) == null);
-            await().atMost(Duration.ofSeconds(5)).until(() -> rooms.pendingDeliveries() == 0);
-            assertThat(actualConsumer.isRunning()).isTrue();
-            Lobby next = lobby(); send(next.host, "START_GAME", next.id, "{}");
-            step(rooms.currentMatch(next.id));
-            await().atMost(Duration.ofSeconds(5)).until(() -> types(next.host).contains("SNAPSHOT"));
-        } finally { actualConsumer.stop(); }
-        assertThat(handler.sendersTerminated()).isTrue();
-        assertThat(rooms.pendingDeliveries()).isZero();
+    void projectionFailureEndsOnlyItsCurrentMatchAndLateReportCannotCancelSuccessor() throws Exception {
+        Lobby bad = lobby(), healthy = lobby();
+        worlds = (id, ids) -> {
+            var world = SharedWorld.create(id, ids, 900);
+            if (!ids.contains(bad.host.player.playerId())) return world;
+            var observed = spy(world);
+            doAnswer(call -> {
+                var view = (edu.hitsz.aircraftwar.core.world.SharedWorldView) call.callRealMethod();
+                if (view.getTick() == 0) return view;
+                var corrupt = spy(view);
+                org.mockito.Mockito.doThrow(new IllegalStateException("unprojectable enemies")).when(corrupt).getEnemies();
+                return corrupt;
+            }).when(observed).snapshot();
+            return observed;
+        };
+        RoomMatch broken = start(bad), other = start(healthy);
+        step(broken);
+        await().atMost(Duration.ofSeconds(3)).until(() -> rooms.currentMatch(bad.id) == null);
+        idle(bad.host); idle(bad.guest);
+        assertThat(broken.result.reason()).isEqualTo(MatchResult.EndReason.RESULT_FAILED);
+        assertThat(types(bad.host)).endsWith("GAME_ENDED");
+        step(other); idle(healthy.host);
+        assertThat(types(healthy.host)).endsWith("SNAPSHOT");
+        String id = rooms.create(bad.host.player, "MEDIUM").roomId();
+        rooms.join(bad.guest.player, id);
+        rooms.ready(bad.host.player.playerId(), bad.host.session, id, true);
+        rooms.ready(bad.guest.player.playerId(), bad.guest.session, id, true);
+        RoomMatch next = matches.start(id, bad.host.session);
+        matches.projectionFailed(registry.binding(bad.host.player.playerId()), bad.id, broken.loop.matchId);
+        assertThat(rooms.currentMatch(id)).isSameAs(next);
     }
 
     @Test
     void sendFailureDetachesOnlyItsPlayerAndLateCallbackLeavesOtherConnectionsUntouched() throws Exception {
         Lobby lobby = lobby(); RoomMatch match = start(lobby);
         doAnswer(call -> { noLocks(); throw new IOException("controlled write failure"); }).when(lobby.guest.session).sendMessage(any());
-        step(match); dispatchNext(); idle(lobby.guest);
+        step(match); idle(lobby.guest);
         assertThat(registry.find(lobby.guest.player.playerId())).isNull();
-        step(match); dispatchNext(); idle(lobby.host);
+        step(match); idle(lobby.host);
         assertThat(types(lobby.host)).endsWith("SNAPSHOT");
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
-        clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
+        clock.advance(Duration.ofSeconds(30)); step(match); idle(lobby.host);
         assertThat(types(lobby.host)).endsWith("GAME_ENDED");
         assertThat(registry.find(lobby.host.player.playerId())).isSameAs(lobby.host.session);
         assertThat(lobby.guest.closed).containsExactly(CloseStatus.SERVER_ERROR);
@@ -288,17 +299,13 @@ class BattleNetworkConcurrencyTest {
 
     @Test
     void shutdownDrainsRealTerminalEventsAndTerminatesWorkersWithoutLeakedTasks() throws Exception {
-        dispatcher.start();
         Lobby lobby = lobby(); send(lobby.host, "START_GAME", lobby.id, "{}");
         await().atMost(Duration.ofSeconds(5)).until(() -> types(lobby.host).contains("GAME_STARTED"));
-        dispatcher.stop();
+        handler.close();
         assertThat(types(lobby.host)).endsWith("GAME_ENDED");
         assertThat(lobby.host.messages.getLast().path("payload").path("reason").asText()).isEqualTo("SHUTDOWN");
         assertThat(rooms.currentMatch(lobby.id)).isNull();
-        assertThat(rooms.pendingDeliveries()).isZero();
-        assertThat(handler.sendersTerminated()).isTrue();
-        assertThat(handler.pendingSendTasks()).isZero();
-        assertThat(dispatcher.isRunning()).isFalse();
+        assertThat(handler.writerCount()).isZero();
     }
 
     @Test
@@ -312,10 +319,10 @@ class BattleNetworkConcurrencyTest {
         };
         Lobby failed = lobby(); RoomMatch broken = start(failed);
         Lobby healthy = lobby(); RoomMatch other = start(healthy);
-        step(broken); dispatchNext(); idle(failed.host);
+        step(broken); idle(failed.host);
         assertThat(failed.host.messages.getLast().path("payload").path("reason").asText()).isEqualTo("STEP_FAILED");
         assertThat(failed.host.messages.getLast().path("payload").path("ranked").asBoolean()).isFalse();
-        step(other); dispatchNext(); idle(healthy.host);
+        step(other); idle(healthy.host);
         assertThat(types(healthy.host)).endsWith("SNAPSHOT");
     }
 
@@ -336,32 +343,47 @@ class BattleNetworkConcurrencyTest {
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
         idle(lobby.guest);
         assertThat(lobby.guest.messages.getLast().path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
-        step(match); dispatchNext(); idle(lobby.host);
+        step(match); idle(lobby.host);
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
         assertThat(types(lobby.host)).endsWith("SNAPSHOT");
         if (rebindSameSession) {
-            // The original LEAVE and Flight are fenced, but the registry still has a current transport.
+            // The original LEAVE and writer are fenced, but the registry still has a current transport.
             assertThat(registry.binding(lobby.guest.player.playerId()).session()).isSameAs(lobby.guest.session);
+            registry.remove(lobby.guest.player.playerId(), lobby.guest.session);
             handler.afterConnectionClosed(lobby.guest.session, CloseStatus.NORMAL);
+            step(match);
         }
-        clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
+        clock.advance(Duration.ofSeconds(30)); step(match); idle(lobby.host);
         assertThat(lobby.host.messages.getLast().path("payload").path("reason").asText()).isEqualTo("RECONNECT_TIMEOUT");
         assertThat(types(lobby.guest)).doesNotContain("GAME_ENDED");
         if (rebindSameSession) assertThat(lobby.guest.closed).isEmpty();
     }
 
     @Test
-    void unexpectedConsumerFailureFailsClosedWithNoRestartSpinOrRetainedContexts() throws Exception {
-        Lobby lobby = lobby(); start(lobby);
-        org.mockito.Mockito.doThrow(new IllegalStateException("controlled queue consumer failure"))
-                .when(rooms).nextMatchEvent(org.mockito.ArgumentMatchers.anyLong(), any());
-        dispatcher.start();
-        await().atMost(Duration.ofSeconds(5)).until(() -> !dispatcher.isRunning());
-        assertThat(rooms.currentMatch(lobby.id)).isNull();
-        assertThat(rooms.pendingDeliveries()).isZero();
-        assertThat(handler.sendersTerminated()).isTrue();
-        dispatcher.start();
-        assertThat(dispatcher.isRunning()).isFalse();
+    void shutdownUnblocksStalledWriteAndPreservesHealthyTerminalWithinOneBudget() throws Exception {
+        Lobby lobby = lobby(); RoomMatch game = start(lobby);
+        var entered = new CountDownLatch(1);
+        var closed = new CountDownLatch(1);
+        doAnswer(call -> {
+            noLocks(); entered.countDown();
+            while (closed.getCount() != 0) {
+                try { closed.await(); } catch (InterruptedException ignored) { /* mock waits for socket close */ }
+            }
+            return null;
+        }).when(lobby.guest.session).sendMessage(any());
+        doAnswer(call -> { noLocks(); lobby.guest.open.set(false); closed.countDown(); return null; })
+                .when(lobby.guest.session).close(any());
+        step(game); MatchTestSupport.await(entered);
+        long begin = System.nanoTime();
+        try { handler.close(); } finally { closed.countDown(); }
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin);
+        assertThat(elapsed).isLessThan(6000);
+        assertThat(handler.writerCount()).isZero();
+        assertThat(types(lobby.host)).endsWith("GAME_ENDED");
+        assertThat(game.result.reason()).isEqualTo(MatchResult.EndReason.SHUTDOWN);
+        assertThat(peer(null).closed).containsExactly(ConnectionOutbox.OVERLOADED);
+        assertThat(scheduler.registrations.getFirst().cancellations().get()).isOne();
+        System.out.printf("R4 shutdown elapsedMs=%d writersAfter=%d%n", elapsed, handler.writerCount());
     }
 
     @Test void failedInitialDeliveryRetiresBindingAndNextHandshakeRecoversSameMatch() throws Exception {
@@ -372,7 +394,7 @@ class BattleNetworkConcurrencyTest {
             Object update = call.callRealMethod();
             if (failOnce.getAndSet(false)) throw new IllegalStateException("initial state unavailable");
             return update;
-        }).when(rooms).connected(any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        }).when(rooms).connected(any(), org.mockito.ArgumentMatchers.anyBoolean());
         Peer failed = peer(lobby.host.player); idle(failed);
         assertThat(failed.closed).containsExactly(CloseStatus.SERVER_ERROR);
         assertThat(registry.find(failed.player.playerId())).isNull();
@@ -386,14 +408,14 @@ class BattleNetworkConcurrencyTest {
     void queuedEndKeepsItsOriginalRoomAndPrecedesNextBattleOnTheSameSocket() throws Exception {
         Lobby first = lobby();
         RoomMatch previous = start(first);
-        step(previous); dispatchNext(); idle(first.host); idle(first.guest);
+        step(previous); idle(first.host); idle(first.guest);
         Gate blocked = block(first.host, "PONG");
         RoomMatch next;
         String nextRoom;
         try {
             send(first.host, "PING", null, "{}"); blocked.entered();
             send(first.guest, "LEAVE_ROOM", first.id, "{}");
-            assertThat(previous.result.reason()).isEqualTo(MatchEvent.EndReason.CANCELLED);
+            assertThat(previous.result.reason()).isEqualTo(MatchResult.EndReason.CANCELLED);
             send(first.guest, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}"); idle(first.guest);
             nextRoom = first.guest.messages.getLast().required("roomId").asText();
             send(first.host, "JOIN_ROOM", nextRoom, "{}");
@@ -404,7 +426,7 @@ class BattleNetworkConcurrencyTest {
             assertThat(next).isNotNull();
             assertThat(next.loop.matchId).isNotEqualTo(previous.loop.matchId);
             step(next);
-            dispatchNext(); dispatchNext(); dispatchNext(); idle(first.guest);
+               idle(first.guest);
             assertThat(first.guest.messages.getLast().required("payload").required("matchId").asText()).isEqualTo(next.loop.matchId);
         } finally { blocked.open(); }
         idle(first.host);
@@ -417,10 +439,70 @@ class BattleNetworkConcurrencyTest {
                     .containsExactly(first.id, first.id, first.id, nextRoom, nextRoom);
             assertThat(battleFrames).extracting(frame -> frame.required("payload").required("matchId").asText())
                     .containsExactly(previous.loop.matchId, previous.loop.matchId, previous.loop.matchId, next.loop.matchId, next.loop.matchId);
+            var newLobby = peer.messages.stream().filter(frame -> type(frame).equals("ROOM_STATE")
+                    && frame.path("roomId").asText().equals(nextRoom)).findFirst().orElseThrow();
+            assertThat(peer.messages.indexOf(battleFrames.get(2))).isLessThan(peer.messages.indexOf(newLobby));
             var ended = battleFrames.get(2).required("payload");
             assertThat(ended.required("finalTick").asLong()).isEqualTo(previous.result.finalTick());
             assertThat(ended.required("reason").asText()).isEqualTo(previous.result.reason().name());
         }
+    }
+
+    @Test
+    void severalUnsentEndsPrecedeEveryFollowingLobbyOnTheSameSlowSocket() throws Exception {
+        Lobby first = lobby();
+        RoomMatch current = start(first);
+        Gate slow = block(first.host, "PONG");
+        List<RoomMatch> ended = new ArrayList<>();
+        try {
+            send(first.host, "PING", null, "{}"); slow.entered();
+            for (int i = 0; i < 3; i++) {
+                step(current);
+                send(first.guest, "LEAVE_ROOM", current.room.roomId, "{}");
+                ended.add(current);
+                send(first.guest, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}"); idle(first.guest);
+                String room = first.guest.messages.getLast().required("roomId").asText();
+                send(first.host, "JOIN_ROOM", room, "{}");
+                send(first.host, "READY", room, "{\"ready\":true}");
+                send(first.guest, "READY", room, "{\"ready\":true}");
+                send(first.guest, "START_GAME", room, "{}");
+                current = rooms.currentMatch(room);
+                assertThat(current).isNotNull();
+            }
+        } finally { slow.open(); }
+        for (var peer : List.of(first.host, first.guest)) {
+            idle(peer);
+            var terminals = peer.messages.stream().filter(msg -> type(msg).equals("GAME_ENDED")).toList();
+            assertThat(terminals).hasSize(3);
+            for (int i = 0; i < ended.size(); i++) {
+                var frame = terminals.get(i);
+                assertThat(frame.path("payload").path("matchId").asText()).isEqualTo(ended.get(i).loop.matchId);
+                assertThat(frame.path("payload").path("reason").asText()).isEqualTo("CANCELLED");
+                String nextRoom = i + 1 < ended.size() ? ended.get(i + 1).room.roomId : current.room.roomId;
+                var waiting = peer.messages.stream().filter(msg -> type(msg).equals("ROOM_STATE")
+                        && msg.path("roomId").asText().equals(nextRoom)).findFirst().orElseThrow();
+                assertThat(peer.messages.indexOf(frame)).isLessThan(peer.messages.indexOf(waiting));
+            }
+        }
+    }
+
+    @Test
+    void secondSocketOneSlotShortFailsStartForBothAndSameReadyPlayersCanRetry() throws Exception {
+        Lobby game = lobby();
+        var slow = block(game.guest, "PONG");
+        try {
+            send(game.guest, "PING", null, "{}"); slow.entered();
+            for (int i = 0; i < 255; i++) send(game.guest, "PING", null, "{}");
+            assertThat(handler.pendingMessages(game.guest.session)).isEqualTo(255);
+            send(game.host, "START_GAME", game.id, "{}"); idle(game.host);
+            assertThat(game.host.messages.getLast().path("payload").path("code").asText()).isEqualTo("SERVER_BUSY");
+            assertThat(rooms.currentMatch(game.id)).isNull();
+            assertThat(scheduler.registrations.getFirst().cancellations().get()).isOne();
+        } finally { slow.open(); }
+        idle(game.guest);
+        for (var peer : List.of(game.host, game.guest)) assertThat(types(peer)).doesNotContain("GAME_STARTED");
+        assertThat(start(game)).isNotNull();
+        for (var peer : List.of(game.host, game.guest)) assertThat(types(peer)).endsWith("GAME_STARTED");
     }
 
     @Test
@@ -433,7 +515,7 @@ class BattleNetworkConcurrencyTest {
         }).when(lobby.guest.session).sendMessage(any());
         Peer replacement;
         try {
-            step(match); dispatchNext(); writing.entered();
+            step(match); writing.entered();
             replacement = peer(lobby.guest.player); idle(replacement);
             assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
             assertThat(replacement.messages.getLast().required("tick").asLong()).isEqualTo(1);
@@ -444,7 +526,7 @@ class BattleNetworkConcurrencyTest {
         var before = match.settledWorld.getPlayers().stream()
                 .filter(player -> player.getPlayerId().equals(replacement.player.playerId())).findFirst().orElseThrow();
         send(replacement, "MOVE_INPUT", lobby.id, axes(match, 1));
-        step(match); dispatchNext(); idle(replacement); idle(lobby.host);
+        step(match); idle(replacement); idle(lobby.host);
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
         var after = match.settledWorld.getPlayers().stream()
                 .filter(player -> player.getPlayerId().equals(before.getPlayerId())).findFirst().orElseThrow();
@@ -466,16 +548,14 @@ class BattleNetworkConcurrencyTest {
         return new Lobby(id, host, guest);
     }
     private RoomMatch start(Lobby lobby) {
-        send(lobby.host, "START_GAME", lobby.id, "{}"); dispatchNext(); idle(lobby.host); idle(lobby.guest);
+        send(lobby.host, "START_GAME", lobby.id, "{}"); idle(lobby.host); idle(lobby.guest);
         return rooms.currentMatch(lobby.id);
     }
     private void step(RoomMatch match) {
         nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(40));
         scheduler.registrations.stream().filter(task -> task == match.task).findFirst().orElseThrow().step().run();
     }
-    private MatchEvent poll() { MatchEvent event = MatchTestSupport.poll(rooms); assertThat(event).isNotNull(); return event; }
-    private void dispatchNext() { dispatcher.dispatch(poll()); }
-    private void idle(Peer peer) { await().atMost(Duration.ofSeconds(5)).until(() -> handler.senderIdle(peer.session)); }
+    private void idle(Peer peer) { await().pollInterval(Duration.ofMillis(2)).atMost(Duration.ofSeconds(5)).until(() -> handler.senderIdle(peer.session)); }
     private List<String> types(Peer peer) { return peer.messages.stream().map(this::type).toList(); }
     private String type(JsonNode message) { return message.path("type").asText(); }
     private String axes(RoomMatch match, double x) { return "{\"matchId\":\"" + match.loop.matchId + "\",\"axisX\":" + x + ",\"axisY\":0}"; }

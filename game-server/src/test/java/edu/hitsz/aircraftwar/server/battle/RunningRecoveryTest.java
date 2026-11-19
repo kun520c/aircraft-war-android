@@ -38,9 +38,8 @@ class RunningRecoveryTest {
     private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth, scheduler, nanos::get,
             (id, ids, difficulty) -> worlds.create(id, ids, difficulty));
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
-    private final MatchEventDispatcher dispatcher = new MatchEventDispatcher(rooms, matches, handler, json);
 
-    @AfterEach void stop() { matches.close(); dispatch(); handler.close(); }
+    @AfterEach void stop() { matches.close(); handler.close(); }
 
     @Test void legalPingRenewsActivityButDetectionStartsAnIndependentWaitingGrace() throws Exception {
         Peer a = peer(null);
@@ -85,7 +84,7 @@ class RunningRecoveryTest {
         assertThat(battle.a.open).isFalse(); assertThat(battle.b.open).isTrue();
         assertThat(battle.match.loop.pendingInputs()).isZero();
         send(battle.b, "MOVE_INPUT", battle.room, axes(battle.match, -1, 0));
-        advance(battle.match); dispatch(); idle();
+        advance(battle.match); idle();
         assertThat(battle.match.settledWorld.getPlayers().get(0).getX()).isEqualTo(170);
         assertThat(battle.match.settledWorld.getPlayers().get(1).getX()).isCloseTo(331.4, within(1e-8));
         assertThat(rooms.currentMatch(battle.room)).isSameAs(battle.match);
@@ -97,7 +96,7 @@ class RunningRecoveryTest {
         Battle battle = battle();
         var oldBinding = registry.binding(battle.a.player.playerId());
         send(battle.a, "MOVE_INPUT", battle.room, axes(battle.match, 0, -1));
-        advance(battle.match); MatchEvent delayed = poll(rooms);
+        advance(battle.match); var oldView = battle.match.settledWorld;
         send(battle.a, "MOVE_INPUT", battle.room, axes(battle.match, 1, 0));
         send(battle.a, "ACTION_INPUT", battle.room, "{\"matchId\":\"" + battle.match.loop.matchId + "\",\"action\":\"DASH\"}");
         assertThat(battle.match.loop.pendingInputs()).isEqualTo(2);
@@ -113,10 +112,12 @@ class RunningRecoveryTest {
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
         JsonNode full = replacement.messages.getLast();
         assertThat(full.path("tick").asLong()).isEqualTo(23);
-        assertThat(full.path("payload")).isEqualTo(json.readTree(BattleNetworkDto.from(
-                new MatchEvent.Snapshot(battle.room, battle.match.loop.matchId, 23, accepted), json).payload().toString()));
+        assertThat(full.path("payload")).isEqualTo(json.readTree(json.writeValueAsBytes(
+                BattleNetworkDto.project(new BattleFrame.Snapshot(battle.room, accepted, true)).payload())));
         assertThat(registry.find(battle.a.player.playerId())).isSameAs(replacement.socket);
-        dispatcher.dispatch(delayed); dispatch(); idle();
+        var stale = new RoomGameLoop.TickResult(RoomGameLoop.Status.ADVANCED, oldView.getTick(), List.of(), 0, 0, oldView);
+        synchronized (registry) { assertThat(rooms.publishSnapshot(battle.match, stale)).isFalse(); }
+        idle();
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
         send(replacement, "MOVE_INPUT", battle.room, axes(battle.match, -1, 0));
         assertThatThrownBy(() -> battle.match.loop.submit(PlayerInput.move(battle.room, battle.match.loop.matchId,
@@ -126,7 +127,7 @@ class RunningRecoveryTest {
                 oldBinding, 100))).isInstanceOfSatisfying(RoomManager.RoomException.class,
                         failure -> assertThat(failure.code).isEqualTo("INVALID_STATE"));
         handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
-        advance(battle.match); dispatch(); idle();
+        advance(battle.match); idle();
         assertThat(replacement.messages.getLast().path("tick").asLong()).isEqualTo(24);
         var resumed = battle.match.settledWorld.getPlayers().get(0);
         assertThat(resumed.getX()).isCloseTo(160.4, within(1e-8));
@@ -164,8 +165,8 @@ class RunningRecoveryTest {
         clock.advance(Duration.ofSeconds(10));
         Peer second = peer(battle.a.player); idle();
         assertThat(types(second)).containsExactly("IDLE");
-        advance(battle.match); dispatch(); idle();
-        assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.RECONNECT_TIMEOUT);
+        advance(battle.match); idle();
+        assertThat(battle.match.result.reason()).isEqualTo(MatchResult.EndReason.RECONNECT_TIMEOUT);
         assertThat(battle.match.result.outcome()).isEqualTo(MatchResult.Outcome.ABORTED);
         assertThat(battle.match.result.leaderboardEligible()).isFalse();
         MatchResult result = battle.match.result;
@@ -173,7 +174,6 @@ class RunningRecoveryTest {
         assertThat(matches.cancel(battle.match)).isFalse();
         assertThat(battle.match.result).isSameAs(result);
         assertThat(types(battle.b).stream().filter("GAME_ENDED"::equals)).hasSize(1);
-        assertThat(rooms.pendingDeliveries()).isZero();
         assertThat(((Registration) battle.match.task).cancellations().get()).isOne();
         rooms.create(second.player, "EASY"); rooms.create(battle.b.player, "EASY");
     }
@@ -185,8 +185,8 @@ class RunningRecoveryTest {
                 UUID.randomUUID(), old.expiresAt(), old.createdAt());
         Peer replacement = peer(other); idle();
         assertThat(types(replacement)).containsExactly("IDLE");
-        advance(battle.match); dispatch();
-        assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
+        advance(battle.match);
+        assertThat(battle.match.result.reason()).isEqualTo(MatchResult.EndReason.PARTICIPANT_INELIGIBLE);
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -216,8 +216,8 @@ class RunningRecoveryTest {
                 assertThat(battle.match.settledWorld.getTick()).isZero();
             } finally { release.countDown(); }
             if (calculated == null) calculated = tick.get(5, TimeUnit.SECONDS);
-            rooms.completeStep(battle.match, calculated);
-            dispatch(); idle();
+            synchronized (registry) { rooms.completeStep(battle.match, calculated); }
+            idle();
             assertThat(replacement.messages.getLast().path("tick").asLong()).isOne();
             assertThat(battle.match.settledWorld.getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-8));
             advance(battle.match);
@@ -229,8 +229,8 @@ class RunningRecoveryTest {
         worlds = (id, ids, difficulty) -> SharedWorld.create(id, ids, Difficulty.EASY, 2, 500, 1);
         Battle battle = battle();
         handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
-        advance(battle.match); dispatch(); idle();
-        assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.TIME_LIMIT);
+        advance(battle.match); idle();
+        assertThat(battle.match.result.reason()).isEqualTo(MatchResult.EndReason.TIME_LIMIT);
         Peer replacement = peer(battle.a.player); idle();
         assertThat(types(replacement)).containsExactly("GAME_ENDED");
         assertThat(replacement.messages.getFirst().path("payload")).isEqualTo(battle.b.messages.getLast().path("payload"));
@@ -258,8 +258,8 @@ class RunningRecoveryTest {
         try {
             handler.afterConnectionEstablished(replacement.socket); await(sending);
             advance(battle.match);
-            if (replaceAgain) finalConnection = peer(battle.a.player); // End committed, global Ended still queued.
-            dispatch();
+            if (replaceAgain) finalConnection = peer(battle.a.player); // End committed, END queued on the original socket.
+
             assertThat(types(battle.b)).as("healthy peer may drain independently").doesNotContain("ERROR");
         } finally { release.countDown(); }
         idle();
@@ -276,8 +276,8 @@ class RunningRecoveryTest {
     @Test void originalSessionDeadlineCannotBecomeAnotherRecoverableAccessExpiry() throws Exception {
         Battle battle = battle();
         clock.set(battle.a.player.expiresAt());
-        advance(battle.match); dispatch(); idle();
-        assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
+        advance(battle.match); idle();
+        assertThat(battle.match.result.reason()).isEqualTo(MatchResult.EndReason.PARTICIPANT_INELIGIBLE);
         assertThat(battle.match.result.outcome()).isEqualTo(MatchResult.Outcome.ABORTED);
         assertThat(rooms.retainedResultCount()).isZero();
     }
@@ -291,14 +291,14 @@ class RunningRecoveryTest {
             last = lobby;
             RoomMatch match = matches.start(lobby.id(), lobby.host().socket());
             advance(match);
-            while (poll(rooms) != null) { }
-            rooms.releaseDelivery(match.loop.matchId);
         }
         assertThat(rooms.retainedResultCount()).isEqualTo(RoomManager.RESULT_CAPACITY);
         Lobby evicted = first;
         assertThat(rooms.retainedEnd(evicted.host().player())).isNull();
-        assertThat(rooms.retainedEnd(last.host().player()).reason()).isEqualTo(MatchEvent.EndReason.TIME_LIMIT);
-        rooms.sessionRevoked(last.host().id()).run();
+        assertThat(rooms.retainedEnd(last.host().player()).result().reason()).isEqualTo(MatchResult.EndReason.TIME_LIMIT);
+        Runnable cancel;
+        synchronized (registry) { cancel = rooms.sessionRevoked(last.host().id()); }
+        cancel.run();
         Lobby revoked = last;
         assertThat(rooms.retainedEnd(revoked.host().player())).isNull();
         clock.advance(Duration.ofSeconds(30)); rooms.expireDisconnected();
@@ -333,10 +333,10 @@ class RunningRecoveryTest {
             } finally { commit.countDown(); }
             steps.get(5, TimeUnit.SECONDS);
         }
-        dispatch(); idle();
+        idle();
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "GAME_ENDED");
         assertThat(replacement.messages.getLast().path("payload")).isEqualTo(battle.b.messages.getLast().path("payload"));
-        assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.BOSS_DEFEATED);
+        assertThat(battle.match.result.reason()).isEqualTo(MatchResult.EndReason.BOSS_DEFEATED);
         assertThat(rooms.retainedEnd(replacement.player).result()).isSameAs(battle.match.result);
         assertThat(((Registration) battle.match.task).cancellations().get()).isOne();
     }
@@ -419,7 +419,7 @@ class RunningRecoveryTest {
         String room = rooms.create(a.player, "MEDIUM").roomId();
         rooms.join(b.player, room);
         rooms.ready(a.player.playerId(), a.socket, room, true); rooms.ready(b.player.playerId(), b.socket, room, true);
-        RoomMatch match = matches.start(room, a.socket); dispatch(); idle();
+        RoomMatch match = matches.start(room, a.socket); idle();
         return new Battle(room, a, b, match);
     }
 
@@ -440,12 +440,14 @@ class RunningRecoveryTest {
             peer.messages.add(json.readTree(((TextMessage) call.getArgument(0)).getPayload())); return null;
         }).when(peer.socket).sendMessage(any());
         doAnswer(call -> { peer.open.set(false); return null; }).when(peer.socket).close(any());
+        peers.add(peer);
         return peer;
     }
 
     private void advance(RoomMatch match) { nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(40)); ((Registration) match.task).step().run(); }
-    private void dispatch() { MatchEvent event; while ((event = poll(rooms)) != null) dispatcher.dispatch(event); }
-    private void idle() { handler.awaitDrained(5000); }
+    private final List<Peer> peers = new CopyOnWriteArrayList<>();
+    private void idle() { org.awaitility.Awaitility.await().pollInterval(Duration.ofMillis(5)).atMost(Duration.ofSeconds(5))
+            .until(() -> peers.stream().allMatch(peer -> handler.senderIdle(peer.socket))); }
     private List<String> types(Peer peer) { return peer.messages.stream().map(node -> node.path("type").asText()).toList(); }
     private void send(Peer peer, String type, String room, String payload) { handler.handleTextMessage(peer.socket, frame(type, room, ++peer.seq, payload)); }
     private TextMessage frame(String type, String room, long seq, String payload) {

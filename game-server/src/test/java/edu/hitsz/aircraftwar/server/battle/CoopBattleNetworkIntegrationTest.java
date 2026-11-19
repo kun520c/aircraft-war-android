@@ -125,13 +125,12 @@ class CoopBattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         }
         assertThat(damage).isEqualTo(difficulty == Difficulty.HARD ? 250 : 180);
         assertThat(totalScore).isGreaterThanOrEqualTo(100);
-        assertThat(runtime.result.reason()).isEqualTo(MatchEvent.EndReason.BOSS_DEFEATED);
+        assertThat(runtime.result.reason()).isEqualTo(MatchResult.EndReason.BOSS_DEFEATED);
         assertThat(runtime.result.finalTick()).isEqualTo(result.path("finalTick").asLong());
         assertThat(runtime.result.players().stream().mapToInt(MatchResult.PlayerResult::score).sum()).isEqualTo(totalScore);
         assertThat(runtime.settledWorld.getBoss().getEntity().getHp()).isZero();
         assertThat(rooms.currentMatch(room)).isNull();
         assertThat(matches.cancel(runtime)).isFalse();
-        await().atMost(Duration.ofSeconds(5)).until(() -> rooms.pendingDeliveries() == 0);
         // Barrier proves no old snapshot or second end is sent after the result.
         pingBarrier(host); pingBarrier(guest);
         String nextMatch = start(host, guest, difficulty);

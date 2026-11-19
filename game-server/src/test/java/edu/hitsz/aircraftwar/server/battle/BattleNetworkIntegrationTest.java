@@ -141,7 +141,6 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         assertEnd(lobby.host, id, "CANCELLED");
         assertEnd(lobby.guest, id, "CANCELLED");
         assertThat(rooms.currentMatch(testRoom)).isNull();
-        await().atMost(Duration.ofSeconds(5)).until(() -> rooms.pendingDeliveries() == 0);
         barrier(lobby.host);
         barrier(lobby.guest);
         createAndJoin(lobby);
@@ -323,7 +322,6 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
         }
         assertThat(rooms.currentMatch(testRoom)).isNull();
-        assertThat(rooms.pendingDeliveries()).isZero();
     }
 
     @ParameterizedTest

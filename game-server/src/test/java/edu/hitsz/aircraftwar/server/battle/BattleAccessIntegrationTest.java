@@ -24,9 +24,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class BattleAccessIntegrationTest extends AuthHttpTestSupport {
-    // This suite owns the internal FIFO; the separate network suite runs the real Spring consumer.
-    @org.springframework.test.context.bean.override.mockito.MockitoBean
-    private MatchEventDispatcher internalConsumer;
     @Autowired private SessionRegistry auth;
     @Autowired private BattleWebSocketHandler handler;
     @Autowired private ConnectionRegistry connections;
@@ -56,9 +53,8 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
             loop.submit(move(loop, guest, 1, 0, -1));
             nanos.set(TimeUnit.MILLISECONDS.toNanos(40));
             task.step().run();
-            assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Started.class);
-            assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, first ->
-                    assertThat(first.world().getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-9)));
+            assertThat(match.settledWorld.getTick()).isOne();
+            assertThat(match.settledWorld.getPlayers().getFirst().getX()).isCloseTo(179.6, within(1e-9));
             loop.submit(move(loop, host, 2, 0, -1));
 
             switch (mutation) {
@@ -75,11 +71,8 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
                             error -> assertThat(error.code).isEqualTo("INVALID_STATE"));
             nanos.set(TimeUnit.MILLISECONDS.toNanos(80));
             task.step().run();
-            assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
-                assertThat(ended.finalTick()).isEqualTo(1);
-                assertThat(ended.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
-            });
-            assertThat(MatchTestSupport.poll(rooms)).isNull();
+            assertThat(match.result.finalTick()).isOne();
+            assertThat(match.result.reason()).isEqualTo(MatchResult.EndReason.PARTICIPANT_INELIGIBLE);
             assertThat(loop.pendingInputs()).isZero();
             assertThat(loop.isStopped()).isTrue();
             assertThat(task.cancellations().get()).isOne();

@@ -2,7 +2,7 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
-import edu.hitsz.aircraftwar.server.battle.MatchEvent.EndReason;
+import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
 import edu.hitsz.aircraftwar.server.battle.MatchTestSupport.Registration;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,7 +59,7 @@ class RoomMatchLifecycleTest {
             return world;
         });
         RoomMatch match = service.start(lobby.id(), lobby.host().socket());
-        assertStarted(match);
+        assertStarted(lobby, match);
         var task = task(match);
 
         try (var executor = Executors.newFixedThreadPool(2)) {
@@ -72,7 +72,7 @@ class RoomMatchLifecycleTest {
                     else assertThat(service.finish(match)).isTrue();
                 });
                 ended.get(5, TimeUnit.SECONDS);
-                assertClosed(match, shutdown ? EndReason.SHUTDOWN : EndReason.COMPLETED, 0);
+                assertClosed(lobby, match, shutdown ? EndReason.SHUTDOWN : EndReason.COMPLETED, 0);
                 assertThat(inFlight.isDone()).isFalse();
                 assertThat(service.cancel(match)).isFalse();
                 assertBothCanCreate(lobby);
@@ -83,7 +83,7 @@ class RoomMatchLifecycleTest {
         }
         task.step().run();
         assertThat(task.cancellations().get()).isOne();
-        assertThat(poll(rooms)).isNull();
+        assertThat(lobby.host().box().poll()).isNull();
         assertThat(match.loop.tickOnce().tick()).isOne();
     }
 
@@ -92,7 +92,7 @@ class RoomMatchLifecycleTest {
         Lobby lobby = readyRoom(rooms, connections, clock, "EASY");
         var service = service(WORLDS);
         var match = service.start(lobby.id(), lobby.host().socket());
-        assertStarted(match);
+        assertStarted(lobby, match);
         CountDownLatch initialCheck = new CountDownLatch(1);
         CountDownLatch allowAdmission = new CountDownLatch(1);
         advance();
@@ -104,7 +104,7 @@ class RoomMatchLifecycleTest {
                 assertThat(rooms.isCurrentLoop(match.loop)).isTrue();
                 initialCheck.countDown();
                 await(allowAdmission);
-                return rooms.publishSnapshot(match, result);
+                synchronized (connections) { return rooms.publishSnapshot(match, result); }
             });
             try {
                 await(initialCheck);
@@ -114,8 +114,8 @@ class RoomMatchLifecycleTest {
             }
             assertThat(staleAdmission.get(5, TimeUnit.SECONDS)).isFalse();
         }
-        assertClosed(match, EndReason.COMPLETED, 0);
-        assertThat(poll(rooms)).isNull();
+        assertClosed(lobby, match, EndReason.COMPLETED, 0);
+        assertThat(lobby.host().box().poll()).isNull();
     }
 
     @Test
@@ -128,14 +128,16 @@ class RoomMatchLifecycleTest {
         advance();
         var two = match.loop.tickOnce();
 
-        assertThat(rooms.publishSnapshot(match, two)).isTrue();
-        assertThat(rooms.publishSnapshot(match, one)).isFalse();
+        synchronized (connections) {
+            assertThat(rooms.publishSnapshot(match, two)).isTrue();
+            assertThat(rooms.publishSnapshot(match, one)).isFalse();
+        }
         assertThat(service.finish(match)).isTrue();
-        assertThat(rooms.publishSnapshot(match, two)).isFalse();
-        assertStarted(match);
-        assertThat(poll(rooms)).isEqualTo(new MatchEvent.Snapshot(lobby.id(), match.loop.matchId, 2, two.snapshot()));
-        assertClosed(match, EndReason.COMPLETED, 2);
-        assertThat(poll(rooms)).isNull();
+        synchronized (connections) { assertThat(rooms.publishSnapshot(match, two)).isFalse(); }
+        assertStarted(lobby, match);
+        assertThat(match.settledWorld).isSameAs(two.snapshot());
+        assertClosed(lobby, match, EndReason.COMPLETED, 2);
+        assertThat(lobby.host().box().poll()).isNull();
 
         String newRoom = rooms.create(lobby.host().player(), "MEDIUM").roomId();
         rooms.join(lobby.guest().player(), newRoom);
@@ -154,7 +156,7 @@ class RoomMatchLifecycleTest {
         Lobby lobby = readyRoom(rooms, connections, clock, "EASY");
         var service = service(WORLDS);
         var match = service.start(lobby.id(), lobby.host().socket());
-        assertStarted(match);
+        assertStarted(lobby, match);
         var guest = lobby.guest();
         switch (fault) {
             case "remove" -> connections.remove(guest.id(), guest.socket());
@@ -169,24 +171,24 @@ class RoomMatchLifecycleTest {
         advance();
         task(match).step().run();
         if (fault.equals("expiry")) {
-            assertClosed(match, EndReason.PARTICIPANT_INELIGIBLE, 0);
-            assertThat(poll(rooms)).isNull();
+            assertClosed(lobby, match, EndReason.PARTICIPANT_INELIGIBLE, 0);
+            assertThat(lobby.host().box().poll()).isNull();
             assertBothCanCreate(lobby);
             return;
         }
         assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
-        assertThat(poll(rooms)).isInstanceOf(MatchEvent.Snapshot.class);
+        assertThat(lobby.host().box().poll()).isInstanceOf(BattleFrame.Snapshot.class);
         assertThat(match.settledWorld.getTick()).isOne();
         if (fault.equals("replace")) {
-            assertThat(rooms.connected(connections.binding(guest.id()), true, clock.instant()).state().matchId())
+            assertThat(rooms.connected(connections.binding(guest.id()), true).state().matchId())
                     .isEqualTo(match.loop.matchId);
             MatchTestSupport.disconnect(rooms, connections, guest.id(), connections.find(guest.id()));
         }
         clock.advance(java.time.Duration.ofSeconds(30));
         advance(); task(match).step().run();
-        assertClosed(match, EndReason.RECONNECT_TIMEOUT, 1);
+        assertClosed(lobby, match, EndReason.RECONNECT_TIMEOUT, 1);
         assertThat(match.result.leaderboardEligible()).isFalse();
-        assertThat(poll(rooms)).isNull();
+        assertThat(lobby.host().box().poll()).isNull();
         assertBothCanCreate(lobby);
     }
 
@@ -212,8 +214,8 @@ class RoomMatchLifecycleTest {
         });
         var failed = service.start(failing.id(), failing.host().socket());
         var other = service.start(healthy.id(), healthy.host().socket());
-        assertStarted(failed);
-        assertStarted(other);
+        assertStarted(failing, failed);
+        assertStarted(healthy, other);
         if (fault.equals("result")) {
             doThrow(new IllegalStateException("inlet failed")).when(rooms).publishSnapshot(org.mockito.Mockito.eq(failed), any());
         }
@@ -223,8 +225,8 @@ class RoomMatchLifecycleTest {
         advance();
         task(failed).step().run();
         task(other).step().run();
-        assertClosed(failed, fault.equals("result") ? EndReason.RESULT_FAILED : EndReason.STEP_FAILED, 0);
-        assertThat(poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, event -> {
+        assertClosed(failing, failed, fault.equals("result") ? EndReason.RESULT_FAILED : EndReason.STEP_FAILED, 0);
+        assertThat(healthy.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Snapshot.class, event -> {
             assertThat(event.roomId()).isEqualTo(healthy.id());
             assertThat(event.tick()).isOne();
         });
@@ -233,58 +235,29 @@ class RoomMatchLifecycleTest {
         advance();
         task(failed).step().run();
         task(other).step().run();
-        assertThat(poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, event ->
+        assertThat(healthy.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Snapshot.class, event ->
                 assertThat(event.tick()).isEqualTo(2));
-        assertThat(poll(rooms)).isNull();
+        assertThat(healthy.host().box().poll()).isNull();
     }
 
     @Test
-    void slowConsumerMayLoseSnapshotsButCannotConsumeTheReservedTerminalSlot() throws Exception {
+    void fullSecondOutboxRollsBackOpeningWithoutChangingEitherReadySeat() {
         Lobby lobby = readyRoom(rooms, connections, clock, "EASY");
-        Lobby blocked = readyRoom(rooms, connections, clock, "EASY");
-        var service = service((id, ids) -> SharedWorld.create(id, ids,
-                edu.hitsz.aircraftwar.core.Difficulty.EASY, 2));
-        var match = service.start(lobby.id(), lobby.host().socket());
-        int snapshotSlots = RoomManager.MATCH_EVENT_CAPACITY - 1;
-        CountDownLatch processing = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-
-        try (var executor = Executors.newFixedThreadPool(2)) {
-            var consumer = executor.submit(() -> {
-                assertStarted(match);
-                processing.countDown();
-                await(release);
-            });
-            try {
-                await(processing);
-                executor.submit(() -> {
-                    for (int i = 0; i < snapshotSlots + 10; i++) {
-                        advance();
-                        task(match).step().run();
-                    }
-                    assertThat(match.loop.tickOnce().tick()).isEqualTo(snapshotSlots + 10);
-                    assertThatThrownBy(() -> service.start(blocked.id(), blocked.host().socket()))
-                            .isInstanceOf(RejectedExecutionException.class);
-                    assertThat(rooms.currentMatch(blocked.id())).isNull();
-                    assertThat(scheduler.registrations.getLast().cancellations().get()).isOne();
-                    assertThat(service.cancel(match)).isTrue();
-                }).get(5, TimeUnit.SECONDS);
-            } finally {
-                release.countDown();
-            }
-            consumer.get(5, TimeUnit.SECONDS);
-        }
-
-        List<Long> ticks = new ArrayList<>();
-        for (int i = 0; i < snapshotSlots; i++) {
-            var event = poll(rooms);
-            assertThat(event).isInstanceOf(MatchEvent.Snapshot.class);
-            ticks.add(((MatchEvent.Snapshot) event).tick());
-        }
-        assertThat(ticks).containsExactlyElementsOf(java.util.stream.LongStream.rangeClosed(1, snapshotSlots).boxed().toList());
-        assertClosed(match, EndReason.CANCELLED, snapshotSlots + 10);
-        assertThat(poll(rooms)).isNull();
-        assertThat(service.start(blocked.id(), blocked.host().socket())).isNotNull();
+        var service = service(WORLDS);
+        var guest = lobby.guest().box();
+        var barrier = new BattleFrame.Control("PONG", null, java.util.Map.of());
+        for (int i = 0; i < ConnectionOutbox.CAPACITY - 1; i++) guest.offer(barrier);
+        assertThatThrownBy(() -> service.start(lobby.id(), lobby.host().socket()))
+                .isInstanceOf(RejectedExecutionException.class);
+        assertThat(lobby.host().box().size()).isZero();
+        assertThat(guest.size()).isEqualTo(255);
+        assertThat(rooms.currentMatch(lobby.id())).isNull();
+        assertThat(rooms.captureStart(lobby.id(), lobby.host().socket()).participants()).hasSize(2);
+        assertThat(scheduler.registrations.getFirst().cancellations().get()).isOne();
+        for (int i = 0; i < 255; i++) assertThat(guest.poll()).isSameAs(barrier);
+        var retry = service.start(lobby.id(), lobby.host().socket());
+        assertStarted(lobby, retry);
+        assertThat(guest.poll()).isEqualTo(new BattleFrame.Started(lobby.id(), retry.loop.matchId));
     }
 
     @Test
@@ -296,17 +269,17 @@ class RoomMatchLifecycleTest {
         try (var service = new RoomMatchService(connections, rooms, activeAuthorization(), actual,
                 nanos::get, WORLDS)) {
             var match = service.start(first.id(), first.host().socket());
-            assertStarted(match);
+            assertStarted(first, match);
             assertThatThrownBy(() -> service.start(next.id(), next.host().socket()))
                     .isInstanceOf(RejectedExecutionException.class).hasMessageContaining("task capacity");
             assertThat(rooms.currentMatch(next.id())).isNull();
             assertThat(service.cancel(match)).isTrue();
-            assertThat(poll(rooms)).isInstanceOf(MatchEvent.Ended.class);
+            assertThat(first.host().box().poll()).isInstanceOf(BattleFrame.Ended.class);
             var newer = service.start(next.id(), next.host().socket());
-            assertStarted(newer);
+            assertStarted(next, newer);
             advance();
-            var step = rooms.nextMatchEvent(5, TimeUnit.SECONDS);
-            assertThat(step).isInstanceOfSatisfying(MatchEvent.Snapshot.class, event ->
+            var step = next(next.host());
+            assertThat(step).isInstanceOfSatisfying(BattleFrame.Snapshot.class, event ->
                     assertThat(event.tick()).isOne());
             service.close();
             assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
@@ -314,8 +287,8 @@ class RoomMatchLifecycleTest {
             assertThat(pool.getActiveCount()).isZero();
             assertThat(rooms.currentMatch(next.id())).isNull();
             assertThat(newer.loop.isStopped()).isTrue();
-            assertThat(poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, event ->
-                    assertThat(event.reason()).isEqualTo(EndReason.SHUTDOWN));
+            assertThat(next.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Ended.class, event ->
+                    assertThat(event.result().reason()).isEqualTo(EndReason.SHUTDOWN));
         }
     }
 
@@ -342,22 +315,22 @@ class RoomMatchLifecycleTest {
             try {
                 var first = service.start(failing.id(), failing.host().socket());
                 var second = service.start(healthy.id(), healthy.host().socket());
-                assertStarted(first);
-                assertStarted(second);
+                assertStarted(failing, first);
+                assertStarted(healthy, second);
                 advance();
                 await(copying);
-                assertThat(rooms.nextMatchEvent(5, TimeUnit.SECONDS))
-                        .isInstanceOfSatisfying(MatchEvent.Snapshot.class, event -> {
+                assertThat(next(healthy.host()))
+                        .isInstanceOfSatisfying(BattleFrame.Snapshot.class, event -> {
                             assertThat(event.roomId()).isEqualTo(healthy.id());
                             assertThat(event.tick()).isOne();
                         });
                 release.countDown();
-                assertThat(rooms.nextMatchEvent(5, TimeUnit.SECONDS))
-                        .isEqualTo(new MatchEvent.Ended(failing.id(), first.loop.matchId, 0, EndReason.STEP_FAILED, first.result));
+                assertThat(next(failing.host()))
+                        .isEqualTo(new BattleFrame.Ended(failing.id(), first.result));
                 assertThat(rooms.currentMatch(failing.id())).isNull();
                 advance();
-                assertThat(rooms.nextMatchEvent(5, TimeUnit.SECONDS))
-                        .isInstanceOfSatisfying(MatchEvent.Snapshot.class, event -> {
+                assertThat(next(healthy.host()))
+                        .isInstanceOfSatisfying(BattleFrame.Snapshot.class, event -> {
                             assertThat(event.roomId()).isEqualTo(healthy.id());
                             assertThat(event.tick()).isEqualTo(2);
                         });
@@ -371,14 +344,17 @@ class RoomMatchLifecycleTest {
         return new RoomMatchService(connections, rooms, activeAuthorization(), scheduler, nanos::get, worlds);
     }
 
-    private void assertStarted(RoomMatch match) {
-        assertThat(poll(rooms)).isInstanceOfSatisfying(MatchEvent.Started.class, event ->
+    private void assertStarted(Lobby lobby, RoomMatch match) {
+        assertThat(lobby.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Started.class, event ->
                 assertThat(event.matchId()).isEqualTo(match.loop.matchId));
     }
 
-    private void assertClosed(RoomMatch match, EndReason reason, long lastPublishedTick) {
-        assertThat(poll(rooms)).isEqualTo(new MatchEvent.Ended(match.loop.roomId, match.loop.matchId,
-                lastPublishedTick, reason, match.result));
+    private void assertClosed(Lobby lobby, RoomMatch match, EndReason reason, long lastPublishedTick) {
+        assertThat(match.result.finalTick()).isEqualTo(lastPublishedTick);
+        assertThat(match.result.reason()).isEqualTo(reason);
+        if (clock.instant().isBefore(lobby.host().player().expiresAt())) {
+            assertThat(lobby.host().box().poll()).isEqualTo(new BattleFrame.Ended(match.loop.roomId, match.result));
+        }
         assertThat(rooms.currentMatch(match.loop.roomId)).isNull();
         assertThat(match.room.phase()).isEqualTo(RoomPhase.CLOSED);
         assertThat(match.loop.isStopped()).isTrue();

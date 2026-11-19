@@ -412,7 +412,7 @@ class RoomGameLoopTest {
             assertThat(host.session().isOpen()).isTrue();
             rejected("INVALID_STATE", () -> room.loop().submit(move(room, host, 2)));
             var binding = connections.binding(host.id());
-            rooms.connected(binding, true, clock.instant());
+            rooms.connected(binding, true);
             room.loop().submit(PlayerInput.move(room.id(), room.loop().matchId, binding, 1, 0, -1));
         });
         assertThat(result.status()).isEqualTo(Status.ADVANCED);
@@ -639,12 +639,9 @@ class RoomGameLoopTest {
         assertThat(stopped.status()).isEqualTo(Status.STOPPED);
         assertThat(stopped.tick()).isEqualTo(expectedTick + 1);
         assertThat(stopped.snapshot()).isNull();
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Started.class);
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Snapshot.class);
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, event -> {
-            assertThat(event.reason()).isEqualTo(MatchEvent.EndReason.RECONNECT_TIMEOUT);
-            assertThat(event.result().leaderboardEligible()).isFalse();
-        });
+        assertThat(room.match().result.reason()).isEqualTo(MatchResult.EndReason.RECONNECT_TIMEOUT);
+        assertThat(room.match().result.leaderboardEligible()).isFalse();
+        assertThat(room.match().result.finalTick()).isEqualTo(expectedTick + 1);
     }
 
     private String readyRoom(Pilot host, Pilot guest) {

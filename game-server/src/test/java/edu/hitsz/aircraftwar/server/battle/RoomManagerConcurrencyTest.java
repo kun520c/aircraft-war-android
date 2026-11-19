@@ -110,9 +110,9 @@ class RoomManagerConcurrencyTest {
                 () -> matches.start(id, hostSession));
 
         assertThat(results).containsExactlyInAnyOrder("OK", "INVALID_STATE");
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Started.class, started ->
+        assertThat(connections.binding(host.playerId()).outbox().poll()).isInstanceOfSatisfying(BattleFrame.Started.class, started ->
                 assertOwnedRoom(id, RoomPhase.RUNNING, started.matchId()));
-        assertThat(MatchTestSupport.poll(rooms)).isNull();
+        assertThat(connections.binding(host.playerId()).outbox().poll()).isNull();
     }
 
     @ParameterizedTest
@@ -177,7 +177,7 @@ class RoomManagerConcurrencyTest {
                 assertThat((Map<?, ?>) ReflectionTestUtils.getField(rooms, "rooms")).isEmpty();
                 assertThat((Map<?, ?>) ReflectionTestUtils.getField(rooms, "playerRooms")).isEmpty();
             }
-            assertThat(rooms.connected(connections.binding(host.playerId()), true, clock.instant())).isNull();
+            assertThat(rooms.connected(connections.binding(host.playerId()), true)).isNull();
             assertThat(attempt(() -> rooms.join(guest, id))).isEqualTo("INVALID_STATE");
             rooms.create(host, "EASY");
             rooms.create(guest, "HARD");

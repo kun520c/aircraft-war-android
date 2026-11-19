@@ -66,8 +66,8 @@ class CoopMatchLifecycleTest {
         }
         var result = match.result;
         if (revocation && !leaveFirst) revoke(lobby.host().id());
-        assertThat(result.reason()).isEqualTo(leaveFirst ? (revocation ? MatchEvent.EndReason.PARTICIPANT_INELIGIBLE : MatchEvent.EndReason.CANCELLED)
-                : MatchEvent.EndReason.BOSS_DEFEATED);
+        assertThat(result.reason()).isEqualTo(leaveFirst ? (revocation ? MatchResult.EndReason.PARTICIPANT_INELIGIBLE : MatchResult.EndReason.CANCELLED)
+                : MatchResult.EndReason.BOSS_DEFEATED);
         assertThat(result.leaderboardEligible()).isEqualTo(!leaveFirst);
         if (leaveFirst) {
             assertThat(result.finalTick()).isLessThan(winningStep.get().getTick());
@@ -83,9 +83,9 @@ class CoopMatchLifecycleTest {
         assertThat(match.result).isSameAs(result);
         assertThat(match.loop.isStopped()).isTrue();
         assertThat(((Registration) match.task).cancellations().get()).isOne();
-        List<MatchEvent> events = drain();
-        assertThat(events.stream().filter(event -> event instanceof MatchEvent.Ended)).hasSize(1);
-        assertThat(events.getLast()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> assertThat(ended.result()).isSameAs(result));
+        List<BattleFrame> events = drain(lobby.guest().box());
+        assertThat(events.stream().filter(event -> event instanceof BattleFrame.Ended)).hasSize(1);
+        assertThat(events.getLast()).isInstanceOfSatisfying(BattleFrame.Ended.class, ended -> assertThat(ended.result()).isSameAs(result));
         assertThat(rooms.currentMatch(lobby.id())).isNull();
         rooms.create(lobby.host().player(), "EASY");
         rooms.create(lobby.guest().player(), "EASY");
@@ -96,6 +96,9 @@ class CoopMatchLifecycleTest {
         var service = new RoomMatchService(connections, rooms, activeAuthorization(), scheduler, nanos::get,
                 (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty, 2));
         RoomMatch match = service.start(lobby.id(), lobby.host().socket());
+        for (var box : List.of(lobby.host().box(), lobby.guest().box())) {
+            while (box.size() < ConnectionOutbox.CAPACITY - 1) box.offer(new BattleFrame.Control("PONG", null, java.util.Map.of()));
+        }
         long[] seq = {0, 0};
         for (int i = 0; i < 500 && match.state == RoomMatch.State.ACTIVE; i++) {
             if (match.settledWorld != null) {
@@ -115,18 +118,18 @@ class CoopMatchLifecycleTest {
             }
             advance(match);
         }
-        assertThat(match.result.reason()).isEqualTo(MatchEvent.EndReason.BOSS_DEFEATED);
+        assertThat(match.result.reason()).isEqualTo(MatchResult.EndReason.BOSS_DEFEATED);
         assertThat(match.result.players().stream().mapToInt(MatchResult.PlayerResult::score).sum()).isGreaterThanOrEqualTo(100);
         assertThat(match.result.players().stream().mapToInt(MatchResult.PlayerResult::bossDamage).sum()).isEqualTo(180);
         assertThatThrownBy(() -> match.result.players().clear()).isInstanceOf(UnsupportedOperationException.class);
         assertThat(rooms.currentMatch(lobby.id())).isNull();
-        List<MatchEvent> events = drain();
-        assertThat(events).hasSize(RoomManager.MATCH_EVENT_CAPACITY);
-        long lastQueuedTick = events.stream().filter(MatchEvent.Snapshot.class::isInstance)
-                .map(MatchEvent.Snapshot.class::cast).mapToLong(MatchEvent.Snapshot::tick).max().orElseThrow();
-        assertThat(match.result.finalTick()).isGreaterThan(lastQueuedTick);
-        assertThat(events.getLast()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> assertThat(ended.result()).isSameAs(match.result));
-        assertThat(events.stream().filter(event -> event instanceof MatchEvent.Ended)).hasSize(1);
+        List<BattleFrame> events = drain(lobby.guest().box());
+        assertThat(events).hasSize(ConnectionOutbox.CAPACITY);
+        assertThat(events).noneMatch(item -> item instanceof BattleFrame.Snapshot);
+        assertThat(lobby.host().box().skipped()).isEqualTo(match.result.finalTick());
+        assertThat(drain(lobby.host().box()).getLast()).isEqualTo(events.getLast());
+        assertThat(events.getLast()).isInstanceOfSatisfying(BattleFrame.Ended.class, ended -> assertThat(ended.result()).isSameAs(match.result));
+        assertThat(events.stream().filter(event -> event instanceof BattleFrame.Ended)).hasSize(1);
     }
 
     private void revoke(java.util.UUID player) {
@@ -142,10 +145,10 @@ class CoopMatchLifecycleTest {
         nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(40));
         ((Registration) match.task).step().run();
     }
-    private List<MatchEvent> drain() {
-        List<MatchEvent> events = new ArrayList<>();
-        MatchEvent event;
-        while ((event = poll(rooms)) != null) events.add(event);
+    private List<BattleFrame> drain(ConnectionOutbox box) {
+        List<BattleFrame> events = new ArrayList<>();
+        BattleFrame event;
+        while ((event = box.poll()) != null) events.add(event);
         return events;
     }
 }

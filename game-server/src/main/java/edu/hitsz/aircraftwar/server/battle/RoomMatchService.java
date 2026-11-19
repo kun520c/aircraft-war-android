@@ -3,7 +3,7 @@ package edu.hitsz.aircraftwar.server.battle;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
-import edu.hitsz.aircraftwar.server.battle.MatchEvent.EndReason;
+import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
 import jakarta.annotation.PreDestroy;
 import java.util.List;
 import java.util.Objects;
@@ -97,9 +97,18 @@ final class RoomMatchService implements AutoCloseable {
         return end(match, EndReason.CANCELLED);
     }
 
-    void deliveryFailed(RoomManager.MatchDelivery context) {
-        RoomMatch match = rooms.currentMatch(context.roomId());
-        if (match != null && match.loop.matchId.equals(context.matchId())) end(match, EndReason.RESULT_FAILED);
+    void projectionFailed(ConnectionRegistry.Binding reporter, String roomId, String matchId) {
+        MatchScheduler.Task task = null;
+        synchronized (connections) {
+            synchronized (rooms) {
+                RoomMatch match = rooms.currentMatch(roomId);
+                if (match != null && match.loop.matchId.equals(matchId)
+                        && rooms.acceptsControl(match.loop, reporter, rooms.controlTime())) {
+                    task = rooms.endMatch(match, EndReason.RESULT_FAILED);
+                }
+            }
+        }
+        if (task != null) task.cancel();
     }
 
     void cancelParticipant(RoomMatch match, ConnectionRegistry.Binding requester) {
@@ -116,7 +125,8 @@ final class RoomMatchService implements AutoCloseable {
 
     private boolean end(RoomMatch match, EndReason reason) {
         requireOutsideMonitors();
-        MatchScheduler.Task task = rooms.endMatch(match, reason);
+        MatchScheduler.Task task;
+        synchronized (connections) { task = rooms.endMatch(match, reason); }
         if (task == null) {
             return false;
         }
@@ -139,7 +149,8 @@ final class RoomMatchService implements AutoCloseable {
         try {
             switch (result.status()) {
                 case ADVANCED -> {
-                    MatchScheduler.Task completed = rooms.completeStep(match, result);
+                    MatchScheduler.Task completed;
+                    synchronized (connections) { completed = rooms.completeStep(match, result); }
                     if (completed != null) completed.cancel();
                 }
                 case INELIGIBLE -> end(match, match.ineligibleReason);
@@ -165,13 +176,17 @@ final class RoomMatchService implements AutoCloseable {
     public void close() {
         requireOutsideMonitors();
         try {
-            for (MatchScheduler.Task task : rooms.endMatchesForShutdown()) {
+            List<MatchScheduler.Task> tasks;
+            synchronized (connections) { tasks = rooms.endMatchesForShutdown(); }
+            for (MatchScheduler.Task task : tasks) {
                 task.cancel();
             }
         } finally {
             scheduler.close();
         }
     }
+
+    boolean awaitStopped(long deadline) throws InterruptedException { return scheduler.awaitStopped(deadline); }
 
     private void requireOutsideMonitors() {
         if (Thread.holdsLock(connections) || Thread.holdsLock(rooms)) {

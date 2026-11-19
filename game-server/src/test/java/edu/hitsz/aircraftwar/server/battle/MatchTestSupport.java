@@ -68,7 +68,7 @@ final class MatchTestSupport {
                 now.plusSeconds(900), now);
         var session = openSocket();
         register(connections, player, session);
-        return new Pilot(player, session);
+        return new Pilot(player, session, connections.binding(player.playerId()).outbox());
     }
 
     static WebSocketSession openSocket() {
@@ -79,19 +79,15 @@ final class MatchTestSupport {
 
     record Lobby(String id, Pilot host, Pilot guest) { }
 
-    record Pilot(AuthenticatedPlayer player, WebSocketSession socket) {
+    record Pilot(AuthenticatedPlayer player, WebSocketSession socket, ConnectionOutbox box) {
         UUID id() {
             return player.playerId();
         }
     }
 
-    static MatchEvent poll(RoomManager rooms) {
-        try {
-            return rooms.nextMatchEvent(0, TimeUnit.NANOSECONDS);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError(interrupted);
-        }
+    static BattleFrame next(Pilot pilot) {
+        org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> pilot.box().size() > 0);
+        return pilot.box().poll();
     }
 
     static void await(CountDownLatch gate) {

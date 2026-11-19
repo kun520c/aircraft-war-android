@@ -1,7 +1,5 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import edu.hitsz.aircraftwar.core.LogicField;
 import edu.hitsz.aircraftwar.core.world.SharedEntityView;
 import java.util.List;
@@ -11,12 +9,11 @@ import java.util.UUID;
 final class BattleNetworkDto {
     private BattleNetworkDto() { }
 
-    static Frame from(MatchEvent event, ObjectMapper json) {
+    static Frame project(BattleFrame event) {
         return switch (event) {
-            case MatchEvent.Started started -> new Frame("GAME_STARTED", null, json.valueToTree(
-                    new Started(started.matchId(), LogicField.WIDTH, LogicField.HEIGHT, RoomGameLoop.TICK_MILLIS)));
-            case MatchEvent.Snapshot snapshot -> new Frame("SNAPSHOT", snapshot.tick(), json.valueToTree(
-                    new Snapshot(snapshot.matchId(), snapshot.world().getPlayers().stream().map(player -> {
+            case BattleFrame.Control control -> new Frame(control.type(), null, control.payload());
+            case BattleFrame.Started started -> new Frame("GAME_STARTED", null, new Started(started.matchId(), LogicField.WIDTH, LogicField.HEIGHT, RoomGameLoop.TICK_MILLIS));
+            case BattleFrame.Snapshot snapshot -> new Frame("SNAPSHOT", snapshot.tick(), new Snapshot(snapshot.matchId(), snapshot.world().getPlayers().stream().map(player -> {
                         var aircraft = player.getAircraft();
                         return new Player(player.getPlayerId(), player.getEntityId(), player.getX(), player.getY(),
                                 aircraft.getWidth(), aircraft.getHeight(), aircraft.getHp(), aircraft.getMaxHp(),
@@ -24,14 +21,14 @@ final class BattleNetworkDto {
                                 player.getInvincibleTicks(), player.getCooldownTicks(), player.isInvincible());
                     }).toList(), snapshot.world().getEnemies().stream().map(BattleNetworkDto::entity).toList(),
                             snapshot.world().getBullets().stream().map(BattleNetworkDto::entity).toList(),
-                            List.of(), entity(snapshot.world().getBoss()))));
-            case MatchEvent.Ended ended -> {
+                            List.of(), entity(snapshot.world().getBoss())));
+            case BattleFrame.Ended ended -> {
                 MatchResult result = ended.result();
-                yield new Frame("GAME_ENDED", result.finalTick(), json.valueToTree(new Ended(result.matchId(),
+                yield new Frame("GAME_ENDED", result.finalTick(), new Ended(result.matchId(),
                         result.reason().name(), false, result.players().stream().map(player -> new PlayerResult(
                                 player.playerId(), player.score(), player.bossDamage())).toList(), result.difficulty(),
                         result.outcome().name(), result.leaderboardEligible(), result.finalTick(),
-                        result.endedAt().toEpochMilli(), result.bossKillerPlayerId())));
+                        result.endedAt().toEpochMilli(), result.bossKillerPlayerId()));
             }
         };
     }
@@ -44,7 +41,7 @@ final class BattleNetworkDto {
                 value.getHp(), value.getMaxHp(), value.getPower(), value.isValid());
     }
 
-    record Frame(String type, Long tick, ObjectNode payload) { }
+    record Frame(String type, Long tick, Object payload) { }
     private record Started(String matchId, int worldWidth, int worldHeight, int tickMs) { }
     private record Player(UUID playerId, long entityId, double x, double y, int width, int height,
             Integer hp, Integer maxHp, boolean valid, int score, int bossDamage, int dashTicks,
