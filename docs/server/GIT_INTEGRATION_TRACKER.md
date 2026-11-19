@@ -125,6 +125,6 @@
 ## 2026-11-19 R1 移动与断线规则
 
 - 直接基线为 `59b07c1bfbe732d46f4bba8075c82c4198607693`。R1 使用独立 worktree，回看原规则可直接检出该提交。
-- 新规则的测试提交为 `ece7d8d`，共享飞机与房间循环的实现为 `e993951`。网络并发测试收据对应 `f4df323`。
+- 提交顺序为规则测试 `ece7d8d`、实现 `e993951`、网络并发验证 `f4df323`、文档 `c504cf4`。R1 以 `feature/b09-running-recovery` 为目标分支交付。[Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
 - Temurin 21.0.13、Gradle 8.14.3，按 Core → Server 执行 `clean test build --offline --no-daemon --console=plain`。Core 41 套件、465 项，Server 42 套件、528 项。最终失败、错误、跳过均为 0。Server 使用 Testcontainers `mysql:8.4.7` 与真实 HTTP/WebSocket。
 - 普通、困难两个共享 Boss 均由两名玩家实际参战并统一结算。心跳、Refresh、Access 到期及双方轮换四种恢复场景也完成了 Boss 战。Android 双真机待验收。

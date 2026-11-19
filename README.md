@@ -4,7 +4,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-**当前进度（2026-11-19）**　R1 已在 `refactor/r1-movement-recovery` 实现，直接基线为 B09 Draft #29 的 `59b07c1`。游戏步采纳的 MOVE 持续生效，松杆回中后停车。掉线会清除待处理操作，飞机继续沿最后已生效的方向移动。
+**当前进度（2026-11-19）**　R1 已在 `refactor/r1-movement-recovery` 实现，直接基线为 B09 的 `59b07c1`。游戏步采纳的 MOVE 持续生效，松杆回中后停车。掉线会清除待处理操作，飞机继续沿最后已生效的方向移动。见 [R1 Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
 
 `main` 目前包含 B01～B06-A 与 G03。B06-B/C/D、B07、B09 和 R1 在草稿分支上审阅。R2～R5 尚未实施，当前仍使用 Access/Refresh 双令牌和 v1 协议。B08 暂缓，B10 排行榜及 Android 双真机验收待完成。
 
