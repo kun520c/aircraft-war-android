@@ -1,6 +1,6 @@
 # 架构与构建
 
-当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09 为未合并 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09 和 R1 位于未合并的 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 ## 模块与数据流
 
@@ -51,13 +51,20 @@ B06-D 交付时的 DTO 只有两架飞机和最小生命周期通知。B07 现�
 
 RoomGameLoop 原 CAS 覆盖输入应用、全部世界计算和不可变快照。RoomMatch.settledWorld 记录已被生命周期接纳的最新状态，独立于快照 FIFO 是否能排队；RoomManager.completeStep 同锁接纳与条件结束，endMatch 在资源清理前复制 MatchResult。退出先结束则丢弃整个迟到步，正常终局先结束则之后退出不能覆盖。结果只含值，不把实体、连接或凭据带入 DTO。更多顺序、范围与学习入口见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。
 
+<a id="r1-movement"></a>
+### R1 的方向和输入归属
+
+`RoomGameLoop.submit()` 校验连接、成员、房间、对局和序号后入队。`tickOnce()` 在固定步取出仍有资格且排队不足 1 秒的输入。按 FIFO 遇到 DASH 时记下当时的方向，后续 MOVE 仍可成为本步最后的普通方向。世界计算在房间执行权内、共享锁外完成。
+
+`SharedWorld.PlayerAircraft.moveDirection` 是普通方向的唯一持久状态，初始为 CENTER。`step()` 把本步采纳的方向写到飞机，`advancePlayer()` 优先推进已开始的 DASH，随后沿普通方向移动。`markOffline()` 撤销成员连接，`detach()` 清除待处理输入和连接计数。认证和离线回调均无需写游戏世界。
+
 ### B09 原会话恢复与授权续接
 
-一个房间仍只持有原 SharedWorld、loop 和 matchId。Member 保存原 sessionId/authVersion、绝对会话期限及首次离线截止点；Binding 表示当前 Access 与传输资格。正常 Refresh 的事务 beforeCommit 在 `connections → rooms` 下置 pending、离线/清控制并失效旧 Binding；afterCompletion 区分轮换/撤销，事务结果不明也不复活旧 Binding，恢复必须在玩家协调锁内重新查库。撤销提交直接条件结束原局，数据库永不进入 40 ms 游戏循环。
+一个房间仍只持有原 SharedWorld、loop 和 matchId。Member 保存原 sessionId/authVersion、绝对会话期限及首次离线截止点；Binding 表示当前 Access 与传输资格。正常 Refresh 的事务 beforeCommit 在 `connections → rooms` 下置 pending、标记离线、清除待处理输入并失效旧 Binding；afterCompletion 区分轮换/撤销，事务结果不明也不复活旧 Binding，恢复必须在玩家协调锁内重新查库。撤销提交直接条件结束原局，数据库永不进入 40 ms 游戏循环。
 
 RESUME 沿原低频认证边界，非阻塞 CAS 检查 loop 已计算 tick 与 settledWorld 一致；忙则 SERVER_BUSY，释放共享 Monitor 后由客户端新 seq 重试。同一恢复提交更新 Member、participants、MatchDelivery、Flight 与 outbox，按 ROOM_STATE → GAME_STARTED → 已接纳不可变全量 SNAPSHOT 排队。恢复的有限 DTO 投影在此短提交内完成；JSON 字符串序列化、网络 I/O 和世界计算均在共享 Monitor 外。不跨线程读取可变世界，不复制第二个战场。
 
-复用每秒扫描：合法活动静默满 30 秒即撤销连接输入资格，首次确认离线起保留 30 秒。离线飞机继续受伤、原子弹继续，停止新自动射击和控制。自然 MatchResult 最多缓存 512 个按账号/原会话隔离的条目，期限为结束后 30 秒与原离线截止的较早者；新建/加入房间和撤销清旧结果。详见 [B09 设计、竞态与证据](server/B09_运行中断线恢复与安全续战.md)。
+复用每秒扫描：合法活动静默满 30 秒即撤销连接输入资格，首次确认离线起保留 30 秒。离线飞机沿已采纳方向移动并正常承受伤害，自动射击暂停，已发子弹继续飞行和计分。自然 MatchResult 最多缓存 512 个按账号/原会话隔离的条目，期限为结束后 30 秒与原离线截止的较早者；新建/加入房间和撤销清旧结果。详见 [B09 设计、竞态与证据](server/B09_运行中断线恢复与安全续战.md)。
 
 B10 仍待开发：在循环外消费 MatchResult，按 matchId/playerId 幂等、双人成绩同事务。leaderboardEligible 只是业务资格，ranked 仍 false；短时恢复缓存不是可靠写库队列。没有成绩数据库、外部 MQ 或新生命周期框架；公共协议和多人规则仍待组员审核。
 

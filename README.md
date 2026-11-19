@@ -4,11 +4,11 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-**当前状态（2026-11-16，北京时间）。** B09 `DONE_DRAFT`，[Draft PR #29](https://github.com/kun520c/aircraft-war-android/pull/29)，分支 `feature/b09-running-recovery`；直接 base 为 B07 `feature/b07-shared-coop-battle` / `4de13ade736888c506dd02159f7c08b39eaf9043`。已验收代码 `966e9669636a4a9310af16bc1751aa27482dda62`，Core 464 / Server 527 项通过，失败、错误、跳过均为 0。支持静默心跳超时、原会话 RUNNING 恢复及正常 Refresh 安全续战；旧凭据及撤销仍受严格校验。
+**当前进度（2026-11-19）**　R1 已在 `refactor/r1-movement-recovery` 实现，直接基线为 B09 Draft #29 的 `59b07c1`。游戏步采纳的 MOVE 持续生效，松杆回中后停车。掉线会清除待处理操作，飞机继续沿最后已生效的方向移动。
 
-main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，包含 B01～B06-A 与 G03，尚无 Draft 战斗链。开放 Draft 依赖：main → #23（B06-B）→ #24（D01）→ #25（D02）→ #26（B06-C）→ #27（B06-D）→ #28（B07）→ #29（B09）。B08 `OPTIONAL`：用户暂缓，等待与 Android 组员商量；B10 `PLANNED`：下一后端阶段为 MySQL 战绩与在线排行榜。Android 联调及本人独立学习仍未验收，`NEEDS_LEARNING` 不变。
+`main` 目前包含 B01～B06-A 与 G03。B06-B/C/D、B07、B09 和 R1 在草稿分支上审阅。R2～R5 尚未实施，当前仍使用 Access/Refresh 双令牌和 v1 协议。B08 暂缓，B10 排行榜及 Android 双真机验收待完成。
 
-实际范围见 [B09 中文源码指南](docs/server/B09_运行中断线恢复与安全续战.md)，当前状态以[长期进度](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)和 [Git 收据](docs/server/GIT_INTEGRATION_TRACKER.md#b09-integration)为准。课程要求见[项目需求](docs/REQUIREMENTS.md)。
+从[移动与断线规则](docs/PROTOCOL.md#r1-movement)了解客户端行为，从[架构说明](docs/ARCHITECTURE.md#r1-movement)跟进源码。提交和完整测试结果见 [R1 Git 收据](docs/server/GIT_INTEGRATION_TRACKER.md#r1-integration)。
 
 ## 工程目录
 
@@ -21,7 +21,7 @@ main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，包含 B01～B06-A 与 
 
 使用 JDK 21 运行 Gradle。Android 工程还需 Android SDK Platform 36 与 Build Tools 35.0.0。以下命令从仓库根目录执行，服务端启动后可在另一个终端检查健康状态。
 
-B02-A1 分支统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 MyBatis Starter 为 3.0.5。服务端测试需要 Docker，会自动创建独立 MySQL 测试容器；`bootRun` 需要显式配置专用数据库与迁移账号。配置、实际验证、Mapper 源码学习和安全同步命令见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)。B02-A2/A3 正式账号注册、登录、刷新、退出及当前玩家的 Spring Security HTTP 闭环已合入 main。见 [认证设计与实现状态](docs/server/ACCOUNT_AUTH_REDESIGN.md) 和 [A2/A3 源码学习导航](docs/server/B02_A2_A3_AUTH_GUIDE.md)。main 已包含 [WebSocket 基础](docs/server/B02_2_A_WEBSOCKET_GUIDE.md)及 [WAITING 大厅](docs/server/B03_A_ROOM_LOBBY_GUIDE.md)；main 尚未包含 Draft 战斗链，需使用 `feature/b09-running-recovery` 分支运行共享战斗与恢复。READY 本身仍保持 WAITING，由房主明确发送 START_GAME 开局。
+B02-A1 分支统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 MyBatis Starter 为 3.0.5。服务端测试需要 Docker，会自动创建独立 MySQL 测试容器；`bootRun` 需要显式配置专用数据库与迁移账号。配置、实际验证、Mapper 源码学习和安全同步命令见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)。B02-A2/A3 正式账号注册、登录、刷新、退出及当前玩家的 Spring Security HTTP 闭环已合入 main。见 [认证设计与实现状态](docs/server/ACCOUNT_AUTH_REDESIGN.md) 和 [A2/A3 源码学习导航](docs/server/B02_A2_A3_AUTH_GUIDE.md)。main 已包含 [WebSocket 基础](docs/server/B02_2_A_WEBSOCKET_GUIDE.md)及 [WAITING 大厅](docs/server/B03_A_ROOM_LOBBY_GUIDE.md)；main 尚未包含 Draft 战斗链，使用 `refactor/r1-movement-recovery` 分支运行含 R1 移动规则的共享战斗与恢复。READY 本身仍保持 WAITING，由房主明确发送 START_GAME 开局。
 
 ```sh
 (cd game-core && ./gradlew build)
