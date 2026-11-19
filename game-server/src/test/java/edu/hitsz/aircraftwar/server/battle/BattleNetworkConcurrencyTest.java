@@ -40,7 +40,7 @@ import static org.awaitility.Awaitility.await;
 class BattleNetworkConcurrencyTest {
     private final MutableClock clock = new MutableClock();
     private final ConnectionRegistry registry = new ConnectionRegistry();
-    private final RoomManager rooms = spy(new RoomManager(clock));
+    private final RoomManager rooms = spy(new RoomManager(clock, registry, event -> { }));
     private final ObjectMapper json = new ObjectMapper();
     private final AtomicLong nanos = new AtomicLong();
     private final MatchTestSupport.ManualScheduler scheduler = new MatchTestSupport.ManualScheduler();
@@ -64,7 +64,7 @@ class BattleNetworkConcurrencyTest {
             step(match); dispatchNext(); gate.entered();
             idle(first.host);
             for (int i = 0; i < 300; i++) { step(match); dispatchNext(); }
-            assertThat(match.lastPublishedTick).isEqualTo(301);
+            assertThat(match.settledWorld.getTick()).isEqualTo(301);
             assertThat(handler.pendingMessages(first.guest.session)).isLessThanOrEqualTo(255);
             assertThat(handler.pendingSendTasks()).isLessThanOrEqualTo(BattleWebSocketHandler.MAX_CONNECTIONS);
             assertThat(first.host.messages).anyMatch(message -> type(message).equals("SNAPSHOT"));
@@ -80,7 +80,7 @@ class BattleNetworkConcurrencyTest {
             assertThat(handler.pendingMessages(first.guest.session)).isEqualTo(1); // Only the reserved terminal message.
         } finally { gate.open(); }
         idle(first.guest);
-        assertThat(types(first.guest)).containsExactly("GAME_STARTED", "SNAPSHOT", "GAME_ENDED");
+        assertThat(types(first.guest)).containsExactly("IDLE", "GAME_STARTED", "SNAPSHOT", "GAME_ENDED");
         assertStream(first.host, match.loop.matchId);
         assertStream(first.guest, match.loop.matchId);
     }
@@ -96,10 +96,10 @@ class BattleNetworkConcurrencyTest {
         handler.deliver(context, stale, BattleNetworkDto.from(stale, json));
         idle(lobby.host); idle(lobby.guest); // Terminal has not been dispatched: isolate the internal end fence.
         dispatchNext(); idle(lobby.host); idle(lobby.guest);
-        assertThat(types(lobby.host)).containsExactly("GAME_STARTED", "GAME_ENDED");
+        assertThat(types(lobby.host)).containsExactly("IDLE", "GAME_STARTED", "GAME_ENDED");
         dispatcher.dispatch(stale);
         idle(lobby.host);
-        assertThat(types(lobby.host)).containsExactly("GAME_STARTED", "GAME_ENDED");
+        assertThat(types(lobby.host)).containsExactly("IDLE", "GAME_STARTED", "GAME_ENDED");
         assertThat(rooms.pendingDeliveries()).isZero();
     }
 
@@ -118,7 +118,7 @@ class BattleNetworkConcurrencyTest {
         step(match); MatchEvent second = poll(); dispatcher.dispatch(second);
         dispatcher.dispatch(first); // A late lower tick is rejected.
         idle(lobby.host);
-        assertThat(types(lobby.host)).containsExactly("GAME_STARTED", "SNAPSHOT", "SNAPSHOT");
+        assertThat(types(lobby.host)).containsExactly("IDLE", "GAME_STARTED", "SNAPSHOT", "SNAPSHOT");
         assertThat(matches.cancel(match)).isTrue(); dispatchNext(); idle(lobby.host);
         handler.deliver(context, second, BattleNetworkDto.from(second, json));
         assertStream(lobby.host, match.loop.matchId);
@@ -134,10 +134,11 @@ class BattleNetworkConcurrencyTest {
         step(match); // Replacement detaches control but preserves the same world.
         dispatcher.dispatch(delayed); dispatchNext();
         send(replacement, "PING", null, "{}"); idle(replacement); idle(lobby.host);
-        assertThat(types(replacement)).containsExactly("PONG");
+        assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "SNAPSHOT", "PONG");
         assertThat(replacement.messages.getFirst().path("seq").asLong()).isOne();
         assertThat(types(lobby.host)).endsWith("SNAPSHOT");
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
+        handler.afterConnectionClosed(replacement.session, CloseStatus.NORMAL);
         clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
         assertThat(types(lobby.host)).endsWith("GAME_ENDED");
         assertThat(rooms.currentMatch(lobby.id)).isNull();
@@ -168,13 +169,13 @@ class BattleNetworkConcurrencyTest {
         List<Peer> peers = new ArrayList<>();
         try {
             for (int i = 0; i < BattleWebSocketHandler.MAX_CONNECTIONS; i++) {
-                Peer peer = peer(null); peers.add(peer);
+                Peer peer = transport(null); peers.add(peer);
                 doAnswer(call -> {
                     noLocks(); allSending.countDown();
                     assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
                     return null;
                 }).when(peer.session).sendMessage(any());
-                send(peer, "PING", null, "{}");
+                handler.afterConnectionEstablished(peer.session);
             }
             assertThat(allSending.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(handler.activeSendTasks()).isEqualTo(8);
@@ -212,7 +213,7 @@ class BattleNetworkConcurrencyTest {
         assertThat(scheduler.registrations).hasSize(2);
         assertThat(scheduler.registrations.stream().mapToInt(item -> item.cancellations().get()).sum()).isOne();
         dispatchNext(); assertThat(MatchTestSupport.poll(rooms)).isNull(); idle(lobby.host);
-        assertThat(types(lobby.host)).containsExactlyInAnyOrder("ERROR", "GAME_STARTED");
+        assertThat(types(lobby.host)).containsExactlyInAnyOrder("IDLE", "ERROR", "GAME_STARTED");
         assertThat(lobby.host.messages.stream().filter(msg -> type(msg).equals("ERROR")).findFirst().orElseThrow()
                 .path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
         assertThat(match.state).isEqualTo(RoomMatch.State.ACTIVE);
@@ -327,7 +328,7 @@ class BattleNetworkConcurrencyTest {
             var pending = executor.submit(() -> send(lobby.guest, "LEAVE_ROOM", lobby.id, "{}"));
             try {
                 gate.entered();
-                if (rebindSameSession) registry.replace(lobby.guest.player, lobby.guest.session);
+                if (rebindSameSession) registry.replace(new ConnectionRegistry.Binding(lobby.guest.session, lobby.guest.player));
                 else registry.invalidateBattleAccess(lobby.guest.player.playerId());
             } finally { gate.open(); }
             pending.get(5, TimeUnit.SECONDS);
@@ -338,6 +339,11 @@ class BattleNetworkConcurrencyTest {
         step(match); dispatchNext(); idle(lobby.host);
         assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
         assertThat(types(lobby.host)).endsWith("SNAPSHOT");
+        if (rebindSameSession) {
+            // The original LEAVE and Flight are fenced, but the registry still has a current transport.
+            assertThat(registry.binding(lobby.guest.player.playerId()).session()).isSameAs(lobby.guest.session);
+            handler.afterConnectionClosed(lobby.guest.session, CloseStatus.NORMAL);
+        }
         clock.advance(Duration.ofSeconds(30)); step(match); dispatchNext(); idle(lobby.host);
         assertThat(lobby.host.messages.getLast().path("payload").path("reason").asText()).isEqualTo("RECONNECT_TIMEOUT");
         assertThat(types(lobby.guest)).doesNotContain("GAME_ENDED");
@@ -358,12 +364,31 @@ class BattleNetworkConcurrencyTest {
         assertThat(dispatcher.isRunning()).isFalse();
     }
 
+    @Test void failedInitialDeliveryRetiresBindingAndNextHandshakeRecoversSameMatch() throws Exception {
+        Lobby lobby = lobby();
+        RoomMatch match = start(lobby);
+        var failOnce = new AtomicBoolean(true);
+        doAnswer(call -> {
+            Object update = call.callRealMethod();
+            if (failOnce.getAndSet(false)) throw new IllegalStateException("initial state unavailable");
+            return update;
+        }).when(rooms).connected(any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        Peer failed = peer(lobby.host.player); idle(failed);
+        assertThat(failed.closed).containsExactly(CloseStatus.SERVER_ERROR);
+        assertThat(registry.find(failed.player.playerId())).isNull();
+        assertThat(match.room.members.get(failed.player.playerId()).reconnectDeadline).isNotNull();
+        Peer current = peer(lobby.host.player); idle(current);
+        assertThat(types(current)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
+        assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
+    }
+
     private Lobby lobby() throws Exception {
         Peer host = peer(null), guest = peer(null);
-        String id = rooms.create(host.player, host.session, "EASY").roomId();
-        rooms.join(guest.player, guest.session, id);
+        String id = rooms.create(host.player, "EASY").roomId();
+        rooms.join(guest.player, id);
         rooms.ready(host.player.playerId(), host.session, id, true);
         rooms.ready(guest.player.playerId(), guest.session, id, true);
+        idle(host); idle(guest);
         return new Lobby(id, host, guest);
     }
     private RoomMatch start(Lobby lobby) {
@@ -387,6 +412,11 @@ class BattleNetworkConcurrencyTest {
                 + (room == null ? "null" : "\"" + room + "\"") + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}"));
     }
     private Peer peer(AuthenticatedPlayer existing) throws Exception {
+        Peer peer = transport(existing);
+        handler.afterConnectionEstablished(peer.session);
+        return peer;
+    }
+    private Peer transport(AuthenticatedPlayer existing) throws Exception {
         var player = existing != null ? existing : new AuthenticatedPlayer(UUID.randomUUID(), "pilot", "玩家", UUID.randomUUID(),
                 clock.instant().plusSeconds(900), clock.instant());
         WebSocketSession session = mock(WebSocketSession.class);
@@ -397,7 +427,6 @@ class BattleNetworkConcurrencyTest {
         doAnswer(call -> { noLocks(); peer.messages.add(json.readTree(((TextMessage) call.getArgument(0)).getPayload())); return null; })
                 .when(session).sendMessage(any());
         doAnswer(call -> { noLocks(); peer.closed.add(call.getArgument(0)); peer.open.set(false); return null; }).when(session).close(any());
-        handler.afterConnectionEstablished(session);
         return peer;
     }
     private Gate block(Peer peer, String type) throws Exception {

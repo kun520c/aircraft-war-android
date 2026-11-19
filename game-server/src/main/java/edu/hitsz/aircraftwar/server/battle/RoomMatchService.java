@@ -63,19 +63,19 @@ final class RoomMatchService implements AutoCloseable {
                 throw new edu.hitsz.aircraftwar.server.auth.AuthFailure(
                         edu.hitsz.aircraftwar.server.auth.AuthFailure.Code.UNAUTHENTICATED);
             }
-            candidate = rooms.captureStart(roomId, requester, connections);
+            candidate = rooms.captureStart(roomId, requester);
         }
 
         String matchId = UUID.randomUUID().toString();
         SharedWorld world = worlds.create(matchId, candidate.playerIds(), Difficulty.valueOf(candidate.room().difficulty));
         RoomGameLoop loop = new RoomGameLoop(rooms, connections, roomId, matchId, nanoTime, world);
-        RoomMatch match = new RoomMatch(candidate.room(), loop, candidate.participants());
+        RoomMatch match = new RoomMatch(candidate.room(), loop);
 
         try {
             match.task = Objects.requireNonNull(scheduler.register(() -> step(match)));
             synchronized (connections) {
                 for (var binding : candidate.participants()) authorization.requireCurrent(binding.player());
-                rooms.publishMatch(candidate, match, connections, nanoTime);
+                rooms.publishMatch(candidate, match, nanoTime);
             }
             return match;
         } finally {
@@ -107,7 +107,7 @@ final class RoomMatchService implements AutoCloseable {
         MatchScheduler.Task task;
         synchronized (connections) {
             synchronized (rooms) {
-                rooms.requireParticipant(match, requester, connections);
+                rooms.requireParticipant(match, requester);
                 task = rooms.endMatch(match, EndReason.CANCELLED);
             }
         }

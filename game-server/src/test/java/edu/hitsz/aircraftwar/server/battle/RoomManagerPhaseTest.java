@@ -17,8 +17,8 @@ import static org.mockito.Mockito.when;
 
 class RoomManagerPhaseTest {
     private final MutableClock clock = new MutableClock();
-    private final RoomManager rooms = new RoomManager(clock);
     private final ConnectionRegistry connections = new ConnectionRegistry();
+    private final RoomManager rooms = new RoomManager(clock, connections, event -> { });
     private final RoomMatchService matches = MatchTestSupport.manualService(connections, rooms);
     private final AuthenticatedPlayer host = player("房主");
     private final AuthenticatedPlayer guest = player("队友");
@@ -34,18 +34,17 @@ class RoomManagerPhaseTest {
         WebSocketSession outsiderSession = openSession();
         boolean originalReady = room.members.get(host.playerId()).ready;
 
-        rejected("INVALID_STATE", () -> rooms.join(outsider, outsiderSession, id));
+        rejected("INVALID_STATE", () -> rooms.join(outsider, id));
         rejected("INVALID_STATE", () -> rooms.ready(host.playerId(), hostSession, id, !originalReady));
         rejected("INVALID_STATE", () -> rooms.leave(host.playerId(), hostSession, id));
-        rejected("INVALID_STATE", () -> rooms.resume(guest.playerId(), guestSession, id));
 
         assertThat(room.phase()).isEqualTo(phase);
         assertThat(room.matchId()).isEqualTo(room.match.loop.matchId);
         assertThat(room.members).containsOnlyKeys(host.playerId(), guest.playerId());
         assertThat(room.members.get(host.playerId()).ready).isEqualTo(originalReady);
-        rejected("INVALID_STATE", () -> rooms.create(host, hostSession, "EASY"));
-        rejected("INVALID_STATE", () -> rooms.create(guest, guestSession, "EASY"));
-        assertThat(rooms.create(outsider, outsiderSession, "EASY").state().hostPlayerId())
+        rejected("INVALID_STATE", () -> rooms.create(host, "EASY"));
+        rejected("INVALID_STATE", () -> rooms.create(guest, "EASY"));
+        assertThat(rooms.create(outsider, "EASY").state().hostPlayerId())
                 .isEqualTo(outsider.playerId());
     }
 
@@ -55,28 +54,27 @@ class RoomManagerPhaseTest {
         String id = joinedRoom();
         GameRoom room = advanceRoomForTest(id, phase);
 
-        var disconnected = rooms.disconnected(host.playerId(), hostSession);
+        var disconnected = MatchTestSupport.disconnect(rooms, connections, host.playerId(), hostSession);
         if (phase == RoomPhase.RUNNING) {
             assertThat(disconnected.state().members().getFirst().connected()).isFalse();
-            assertThat(room.members.get(host.playerId()).session).isNull();
+            assertThat(rooms.transport(room.members.get(host.playerId()))).isNull();
             assertThat(room.members.get(host.playerId()).reconnectDeadline).isEqualTo(clock.instant().plusSeconds(30));
         } else {
             assertThat(disconnected).isNull();
-            assertThat(room.members.get(host.playerId()).session).isSameAs(hostSession);
+            assertThat(room.members.get(host.playerId()).reconnectDeadline).isNull();
         }
 
         synchronized (rooms) {
             // 构造恰好到期的房主，单独验证扫描不会套用 WAITING 的关闭规则。
             GameRoom.Member member = room.members.get(host.playerId());
-            member.session = null;
             member.reconnectDeadline = clock.instant();
         }
         assertThat(rooms.expireDisconnected()).isEmpty();
         assertThat(storedRoom(id)).isSameAs(room);
         assertThat(room.phase()).isEqualTo(phase);
         assertThat(room.members).containsOnlyKeys(host.playerId(), guest.playerId());
-        rejected("INVALID_STATE", () -> rooms.create(host, hostSession, "EASY"));
-        rejected("INVALID_STATE", () -> rooms.create(guest, guestSession, "EASY"));
+        rejected("INVALID_STATE", () -> rooms.create(host, "EASY"));
+        rejected("INVALID_STATE", () -> rooms.create(guest, "EASY"));
     }
 
     @Test
@@ -89,11 +87,9 @@ class RoomManagerPhaseTest {
         assertThat(closed.state().matchId()).isNull();
         assertThat(closed.state().members()).isEmpty();
         assertThat(closed.recipients()).containsExactly(hostSession, guestSession);
-        rejected("INVALID_STATE", () -> rooms.join(guest, guestSession, id));
-        rejected("RESUME_EXPIRED", () -> rooms.resume(host.playerId(), hostSession, id));
-        rejected("RESUME_EXPIRED", () -> rooms.resume(guest.playerId(), guestSession, id));
-        assertThat(rooms.create(host, hostSession, "EASY").state().hostPlayerId()).isEqualTo(host.playerId());
-        assertThat(rooms.create(guest, guestSession, "HARD").state().hostPlayerId()).isEqualTo(guest.playerId());
+        rejected("INVALID_STATE", () -> rooms.join(guest, id));
+        assertThat(rooms.create(host, "EASY").state().hostPlayerId()).isEqualTo(host.playerId());
+        assertThat(rooms.create(guest, "HARD").state().hostPlayerId()).isEqualTo(guest.playerId());
     }
 
     private GameRoom advanceRoomForTest(String roomId, RoomPhase phase) {
@@ -119,8 +115,8 @@ class RoomManagerPhaseTest {
     private String joinedRoom() {
         MatchTestSupport.register(connections, host, hostSession);
         MatchTestSupport.register(connections, guest, guestSession);
-        String id = rooms.create(host, hostSession, "MEDIUM").roomId();
-        rooms.join(guest, guestSession, id);
+        String id = rooms.create(host, "MEDIUM").roomId();
+        rooms.join(guest, id);
         return id;
     }
 

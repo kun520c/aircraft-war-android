@@ -79,13 +79,13 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         CompletableFuture<WebSocket> firstSend = first.socket.sendText(ping(1), true);
         CompletableFuture<WebSocket> secondSend = second.socket.sendText(ping(1), true);
         CompletableFuture.allOf(firstSend, secondSend).get(5, TimeUnit.SECONDS);
-        assertPong(receive(first), 1, 1);
-        assertPong(receive(second), 1, 1);
+        assertPong(receive(first), 1, 2);
+        assertPong(receive(second), 1, 2);
 
         first.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(5, TimeUnit.SECONDS);
         first.listener.closed.get(5, TimeUnit.SECONDS);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(registry.find(firstId)).isNull());
-        assertPong(exchange(second, ping(2)), 2, 2);
+        assertPong(exchange(second, ping(2)), 2, 3);
     }
 
     @Test
@@ -102,7 +102,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         rejected401("", "Authorization", "Bearer " + access, "Authorization", "Bearer " + access);
         // 失败的握手不建立注册关系，也不破坏仍有效的凭据。
         assertThat(registry.find(players.getFirst())).isNull();
-        assertPong(exchange(connect(login, ""), ping(1)), 1, 1);
+        assertPong(exchange(connect(login, ""), ping(1)), 1, 2);
     }
 
     @Test
@@ -133,33 +133,33 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         JsonNode login = account("ReconnectPilot");
         UUID id = players.getFirst();
         Client old = connect(login, "");
-        assertPong(exchange(old, ping(1)), 1, 1);
+        assertPong(exchange(old, ping(1)), 1, 2);
         WebSocketSession oldServerSession = registry.find(id);
 
         Client replacement = connect(login, "");
         assertThat(old.listener.closed.get(5, TimeUnit.SECONDS)).isEqualTo(1008);
-        assertPong(exchange(replacement, ping(1)), 1, 1);
+        assertPong(exchange(replacement, ping(1)), 1, 2);
         WebSocketSession newServerSession = registry.find(id);
         assertThat(newServerSession).isNotSameAs(oldServerSession);
 
         handler.afterConnectionClosed(oldServerSession, CloseStatus.NORMAL);
         handler.handleTransportError(oldServerSession, new java.io.IOException("delayed old error"));
         assertThat(registry.find(id)).isSameAs(newServerSession);
-        assertPong(exchange(replacement, ping(2)), 2, 2);
+        assertPong(exchange(replacement, ping(2)), 2, 3);
     }
 
     @Test
     void invalidStaleAndUnsupportedMessagesHaveExplicitSequencedErrors() throws Exception {
         Client client = connect(account("SequencePilot"), "");
-        assertError(exchange(client, ping(2)), "INVALID_INPUT", 2L, 1);
-        assertPong(exchange(client, ping(1)), 1, 2);
-        assertError(exchange(client, ping(1)), "STALE_SEQ", 1L, 3);
-        assertError(exchange(client, ping(2).replace("PING", "UNKNOWN")), "INVALID_INPUT", 2L, 4);
-        assertError(exchange(client, ping(2)), "STALE_SEQ", 2L, 5);
-        assertError(exchange(client, ping(3).replace("PING", "CREATE_ROOM")), "INVALID_INPUT", 3L, 6);
-        assertError(exchange(client, ping(4).replace("PING", "RESUME")), "INVALID_INPUT", 4L, 7);
-        assertPong(exchange(client, ping(9_007_199_254_740_991L)), 9_007_199_254_740_991L, 8);
-        assertError(exchange(client, ping(9_007_199_254_740_992L)), "INVALID_INPUT", null, 9);
+        assertError(exchange(client, ping(2)), "INVALID_INPUT", 2L, 2);
+        assertPong(exchange(client, ping(1)), 1, 3);
+        assertError(exchange(client, ping(1)), "STALE_SEQ", 1L, 4);
+        assertError(exchange(client, ping(2).replace("PING", "UNKNOWN")), "INVALID_INPUT", 2L, 5);
+        assertError(exchange(client, ping(2)), "STALE_SEQ", 2L, 6);
+        assertError(exchange(client, ping(3).replace("PING", "CREATE_ROOM")), "INVALID_INPUT", 3L, 7);
+        assertError(exchange(client, ping(4).replace("PING", "RESUME")), "INVALID_INPUT", 4L, 8);
+        assertPong(exchange(client, ping(9_007_199_254_740_991L)), 9_007_199_254_740_991L, 9);
+        assertError(exchange(client, ping(9_007_199_254_740_992L)), "INVALID_INPUT", null, 10);
     }
 
     @ParameterizedTest
@@ -169,10 +169,10 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         JsonNode error = exchange(client, request);
         assertThat(error.path("type").asText()).isEqualTo("ERROR");
         assertThat(error.path("payload").path("code").asText()).isEqualTo("INVALID_INPUT");
-        assertThat(error.path("seq").longValue()).isEqualTo(1);
+        assertThat(error.path("seq").longValue()).isEqualTo(2);
         // 某些合法信封会消耗 seq=1；先完成/重试 1，再用 2 验证恢复。
         exchange(client, ping(1));
-        assertPong(exchange(client, ping(2)), 2, 3);
+        assertPong(exchange(client, ping(2)), 2, 4);
     }
 
     static Stream<String> invalidMessages() {
@@ -202,7 +202,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
     void incompatibleVersionReturnsErrorThenCloses(String version) throws Exception {
         Client client = connect(account("VersionPilot"), "");
         assertError(exchange(client, ping(1).replace("\"version\":1", "\"version\":" + version)),
-                "UNSUPPORTED_VERSION", 1L, 1);
+                "UNSUPPORTED_VERSION", 1L, 2);
         assertThat(client.listener.closed.get(5, TimeUnit.SECONDS)).isEqualTo(1008);
     }
 
@@ -222,7 +222,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         String padded = ping + " ".repeat(BattleWebSocketHandler.MAX_TEXT_BYTES - ping.length());
         client.socket.sendText(padded.substring(0, 2000), false).get(5, TimeUnit.SECONDS);
         client.socket.sendText(padded.substring(2000), true).get(5, TimeUnit.SECONDS);
-        assertPong(receive(client), 1, 1);
+        assertPong(receive(client), 1, 2);
     }
 
     @Test
@@ -244,18 +244,18 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         assertThat(created.path("payload").path("members").get(0).path("nickname").asText()).isEqualTo("同名玩家");
         assertRoom(exchange(guest, command("JOIN_ROOM", room, 1, "{}")), "WAITING", 2);
         assertRoom(receive(host), "WAITING", 2);
-        assertError(exchange(third, command("JOIN_ROOM", room, 1, "{}")), "ROOM_FULL", 1L, 1);
-        assertError(exchange(third, command("READY", room, 2, "{\"ready\":true}")), "NOT_IN_ROOM", 2L, 2);
-        assertError(exchange(third, command("LEAVE_ROOM", room, 3, "{}")), "NOT_IN_ROOM", 3L, 3);
+        assertError(exchange(third, command("JOIN_ROOM", room, 1, "{}")), "ROOM_FULL", 1L, 2);
+        assertError(exchange(third, command("READY", room, 2, "{\"ready\":true}")), "NOT_IN_ROOM", 2L, 3);
+        assertError(exchange(third, command("LEAVE_ROOM", room, 3, "{}")), "NOT_IN_ROOM", 3L, 4);
         assertError(exchange(guest, command("CREATE_ROOM", null, 2, "{\"difficulty\":\"EASY\"}")),
-                "INVALID_STATE", 2L, 2);
+                "INVALID_STATE", 2L, 3);
         assertRoom(exchange(host, command("READY", room, 2, "{\"ready\":true}")), "WAITING", 2);
         receive(guest);
         JsonNode bothReady = exchange(guest, command("READY", room, 3, "{\"ready\":true}"));
         assertRoom(bothReady, "WAITING", 2);
         assertThat(bothReady.path("payload").path("members")).allMatch(member -> member.path("ready").asBoolean());
         assertRoom(receive(host), "WAITING", 2);
-        assertError(exchange(host, command("START_GAME", room, 3, "{\"extra\":true}")), "INVALID_INPUT", 3L, 5);
+        assertError(exchange(host, command("START_GAME", room, 3, "{\"extra\":true}")), "INVALID_INPUT", 3L, 6);
         assertRoom(exchange(guest, command("LEAVE_ROOM", room, 4, "{}")), "WAITING", 1);
         JsonNode hostAlone = receive(host);
         assertThat(hostAlone.path("payload").path("members").get(0).path("ready").asBoolean()).isFalse();
@@ -263,9 +263,9 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         receive(host);
         assertRoom(exchange(host, command("LEAVE_ROOM", room, 4, "{}")), "CLOSED", 0);
         assertRoom(receive(third), "CLOSED", 0);
-        assertError(exchange(third, command("JOIN_ROOM", room, 5, "{}")), "INVALID_STATE", 5L, 6);
+        assertError(exchange(third, command("JOIN_ROOM", room, 5, "{}")), "INVALID_STATE", 5L, 7);
         assertRoom(exchange(third, command("CREATE_ROOM", null, 6, "{\"difficulty\":\"HARD\"}")), "WAITING", 1);
-        assertPong(exchange(guest, ping(5)), 5, 6);
+        assertPong(exchange(guest, ping(5)), 5, 7);
     }
 
     @Test
@@ -283,23 +283,23 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         guest.listener.closed.get(5, TimeUnit.SECONDS);
         JsonNode offline = receive(host);
         assertThat(offline.path("payload").path("members").get(1).path("connected").asBoolean()).isFalse();
-        assertPong(exchange(host, ping(2)), 2, 4);
-        Client replacement = connect(guestLogin, "");
-        JsonNode resumed = exchange(replacement, command("RESUME", room, 1, "{}"));
+        assertPong(exchange(host, ping(2)), 2, 5);
+        Client replacement = openSocket(guestLogin, "");
+        JsonNode resumed = receive(replacement);
         assertRoom(resumed, "WAITING", 2);
         assertThat(resumed.path("seq").asLong()).isEqualTo(1);
         assertThat(resumed.path("payload").path("members")).allMatch(member -> member.path("connected").asBoolean());
         receive(host);
         handler.afterConnectionClosed(old, CloseStatus.NORMAL);
         handler.handleTransportError(old, new java.io.IOException("delayed"));
-        assertRoom(exchange(replacement, command("READY", room, 2, "{\"ready\":true}")), "WAITING", 2);
+        assertRoom(exchange(replacement, command("READY", room, 1, "{\"ready\":true}")), "WAITING", 2);
         JsonNode ready = receive(host);
         assertThat(ready.path("payload").path("members").get(1).path("connected").asBoolean()).isTrue();
-        assertPong(exchange(replacement, ping(3)), 3, 3);
+        assertPong(exchange(replacement, ping(2)), 2, 3);
     }
 
     @Test
-    void liveConnectionReplacementRequiresResumeAndOldMessageCannotChangeRoom() throws Exception {
+    void liveReplacementPreservesHostReadyAndPeerSeesNoOfflineTransition() throws Exception {
         JsonNode hostLogin = account("ReplaceHost");
         Client host = connect(hostLogin, "");
         Client guest = connect(account("ReplaceGuest"), "");
@@ -307,16 +307,18 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
                 .path("roomId").asText();
         exchange(guest, command("JOIN_ROOM", room, 1, "{}"));
         receive(host);
+        exchange(host, command("READY", room, 2, "{\"ready\":true}")); receive(guest);
         WebSocketSession old = registry.find(players.getFirst());
-        Client replacement = connect(hostLogin, "");
+        Client replacement = openSocket(hostLogin, "");
         assertThat(host.listener.closed.get(5, TimeUnit.SECONDS)).isEqualTo(1008);
-        assertThat(receive(guest).path("payload").path("members").get(0).path("connected").asBoolean()).isFalse();
-        assertError(exchange(replacement, command("READY", room, 1, "{\"ready\":true}")), "INVALID_STATE", 1L, 1);
-        assertRoom(exchange(replacement, command("RESUME", room, 2, "{}")), "WAITING", 2);
-        receive(guest);
+        JsonNode recovered = receive(replacement);
+        assertRoom(recovered, "WAITING", 2);
+        assertThat(recovered.path("payload").path("hostPlayerId").asText()).isEqualTo(value(hostLogin, "playerId"));
+        assertThat(recovered.path("payload").path("members").get(0).path("ready").asBoolean()).isTrue();
+        assertPong(exchange(guest, ping(2)), 2, 4);
         handler.handleMessage(old, new org.springframework.web.socket.TextMessage(command("LEAVE_ROOM", room, 2, "{}")));
         handler.afterConnectionClosed(old, CloseStatus.NORMAL);
-        assertRoom(exchange(guest, command("READY", room, 2, "{\"ready\":true}")), "WAITING", 2);
+        assertRoom(exchange(guest, command("READY", room, 3, "{\"ready\":true}")), "WAITING", 2);
         assertThat(receive(replacement).path("payload").path("members").get(0).path("connected").asBoolean()).isTrue();
     }
 
@@ -340,8 +342,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         assertRoom(expired, "WAITING", 1);
         assertThat(expired.path("payload").path("members").get(0).path("ready").asBoolean()).isFalse();
         Client replacement = connect(guestLogin, "");
-        assertError(exchange(replacement, command("RESUME", room, 1, "{}")), "RESUME_EXPIRED", 1L, 1);
-        assertRoom(exchange(replacement, command("JOIN_ROOM", room, 2, "{}")), "WAITING", 2);
+        assertRoom(exchange(replacement, command("JOIN_ROOM", room, 1, "{}")), "WAITING", 2);
         receive(host);
     }
 
@@ -362,7 +363,6 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         assertRoom(receive(guest), "CLOSED", 0);
         assertRoom(exchange(guest, command("CREATE_ROOM", null, 3, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
         Client replacement = connect(hostLogin, "");
-        assertError(exchange(replacement, command("RESUME", room, 1, "{}")), "RESUME_EXPIRED", 1L, 1);
     }
 
     @Test
@@ -373,12 +373,12 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         long seq = 2;
         for (String payload : List.of("{}", "{\"ready\":null}", "{\"ready\":\"true\"}",
                 "{\"ready\":1}", "{\"ready\":true,\"playerId\":\"forged\"}")) {
-            assertError(exchange(host, command("READY", room, seq, payload)), "INVALID_INPUT", seq, seq);
+            assertError(exchange(host, command("READY", room, seq, payload)), "INVALID_INPUT", seq, seq + 1);
             seq++;
         }
-        assertError(exchange(host, command("READY", "AAAAAAAAAAAA", seq, "{\"ready\":true}")), "NOT_IN_ROOM", seq, seq);
+        assertError(exchange(host, command("READY", "AAAAAAAAAAAA", seq, "{\"ready\":true}")), "NOT_IN_ROOM", seq, seq + 1);
         seq++;
-        assertError(exchange(host, command("JOIN_ROOM", room, seq, "{}")), "INVALID_STATE", seq, seq);
+        assertError(exchange(host, command("JOIN_ROOM", room, seq, "{}")), "INVALID_STATE", seq, seq + 1);
         seq++;
         assertRoom(exchange(host, command("READY", room, seq, "{\"ready\":true}")), "WAITING", 1);
     }
@@ -409,6 +409,16 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
     }
 
     private Client connect(JsonNode login, String query) throws Exception {
+        Client client = openSocket(login, query);
+        JsonNode idle = receive(client);
+        assertThat(idle.path("type").asText()).isEqualTo("IDLE");
+        assertThat(idle.path("seq").asLong()).isOne();
+        assertThat(idle.path("roomId").isNull()).isTrue();
+        assertThat(idle.path("payload").isObject() && idle.path("payload").isEmpty()).isTrue();
+        return client;
+    }
+
+    private Client openSocket(JsonNode login, String query) throws Exception {
         Inbox listener = new Inbox();
         WebSocket socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5))
                 .header("Authorization", "Bearer " + value(login, "accessToken"))

@@ -14,10 +14,8 @@ record MatchResult(String matchId, String difficulty, MatchEvent.EndReason reaso
 
     static MatchResult from(RoomMatch match, MatchEvent.EndReason reason, Instant endedAt) {
         var world = match.settledWorld;
-        List<PlayerResult> players = world == null
-                ? match.participants.stream().map(binding -> new PlayerResult(binding.player().playerId(), 0, 0)).toList()
-                : world.getPlayers().stream().map(player -> new PlayerResult(player.getPlayerId(),
-                        player.getScore(), player.getBossDamage())).toList();
+        List<PlayerResult> players = world.getPlayers().stream().map(player -> new PlayerResult(
+                player.getPlayerId(), player.getScore(), player.getBossDamage())).toList();
         Outcome outcome = switch (reason) {
             case BOSS_DEFEATED -> Outcome.VICTORY;
             case ALL_PLAYERS_DOWN -> Outcome.DEFEAT;
@@ -25,7 +23,7 @@ record MatchResult(String matchId, String difficulty, MatchEvent.EndReason reaso
             default -> Outcome.ABORTED;
         };
         return new MatchResult(match.loop.matchId, match.room.difficulty, reason, outcome,
-                world == null ? 0 : world.getTick(), endedAt, outcome != Outcome.ABORTED, players,
-                world == null ? null : world.getBossKillerPlayerId());
+                world.getTick(), endedAt, outcome != Outcome.ABORTED, players,
+                world.getBossKillerPlayerId());
     }
 }

@@ -19,25 +19,10 @@ public class ConnectionRegistry {
     private static final Logger log = LoggerFactory.getLogger(ConnectionRegistry.class);
     private final ConcurrentHashMap<UUID, Binding> connections = new ConcurrentHashMap<>();
 
-    public void register(UUID playerId, WebSocketSession session) {
-        WebSocketSession previous = replace(playerId, new Binding(Objects.requireNonNull(session), null));
-        // Map 替换是原子的；网络关闭放在 Map 操作之后，不占用它的内部锁。
-        if (previous != null && previous != session) {
-            close(previous, REPLACED);
-        }
-        if (!session.isOpen()) {
-            remove(playerId, session);
-        }
-    }
-
-    // Handler 在同一个短临界区内完成连接替换和旧房间成员离线，网络关闭由调用方在锁外执行。
-    WebSocketSession replace(AuthenticatedPlayer player, WebSocketSession session) {
-        return replace(player.playerId(), new Binding(Objects.requireNonNull(session),
-                Objects.requireNonNull(player)));
-    }
-
-    private synchronized WebSocketSession replace(UUID playerId, Binding binding) {
-        Binding previous = connections.put(playerId, binding);
+    // Only the handshake installs a new controller. Closing the old transport is the caller's job.
+    synchronized WebSocketSession replace(Binding binding) {
+        Objects.requireNonNull(binding.session());
+        Binding previous = connections.put(binding.player().playerId(), binding);
         return previous == null ? null : previous.session();
     }
 
@@ -62,13 +47,20 @@ public class ConnectionRegistry {
         invalidateBattleAccess(playerId, find(playerId));
     }
 
-    synchronized void invalidateBattleAccess(UUID playerId, WebSocketSession session) {
-        if (session != null && isCurrent(playerId, session)) {
-            connections.put(playerId, new Binding(session, null));
-        }
+    synchronized boolean invalidateBattleAccess(UUID playerId, WebSocketSession session) {
+        Binding current = binding(playerId);
+        if (current == null || current.session() != session || current.player() == null) return false;
+        connections.put(playerId, new Binding(session, null));
+        return true;
     }
 
-    synchronized Binding battleAccess(UUID playerId, WebSocketSession session, Instant now) {
+    // Read-only lookup also used under the room lock. Never acquire the connection monitor here.
+    WebSocketSession transport(AuthenticatedPlayer owner) {
+        Binding current = binding(owner.playerId());
+        return current != null && current.player() == owner && current.session().isOpen() ? current.session() : null;
+    }
+
+    Binding battleAccess(UUID playerId, WebSocketSession session, Instant now) {
         Binding binding = connections.get(playerId);
         if (binding == null || binding.session() != session || binding.player() == null || !session.isOpen()) return null;
         return now.isBefore(binding.player().expiresAt()) ? binding : null;

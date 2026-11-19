@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RoomMatchStartTest {
     private final MutableClock clock = new MutableClock();
     private final ConnectionRegistry connections = new ConnectionRegistry();
-    private final RoomManager rooms = new RoomManager(clock);
+    private final RoomManager rooms = new RoomManager(clock, connections, event -> { });
     private final SessionRegistry auth = activeAuthorization();
     private final AtomicLong nanos = new AtomicLong();
     private final ManualScheduler scheduler = new ManualScheduler();
@@ -62,16 +62,15 @@ class RoomMatchStartTest {
                     case "same ready" -> ready(lobby, lobby.guest(), true);
                     case "rejoin" -> {
                         rooms.leave(lobby.guest().id(), lobby.guest().socket(), lobby.id());
-                        rooms.join(lobby.guest().player(), lobby.guest().socket(), lobby.id());
+                        rooms.join(lobby.guest().player(), lobby.id());
                         ready(lobby, lobby.host(), true);
                         ready(lobby, lobby.guest(), true);
                     }
                     case "replace" -> {
                         var guest = lobby.guest();
                         var replacement = openSocket();
-                        connections.replace(guest.player(), replacement);
-                        rooms.disconnected(guest.id(), guest.socket());
-                        rooms.resume(guest.id(), replacement, lobby.id());
+                        connections.replace(new ConnectionRegistry.Binding(replacement, guest.player()));
+                        rooms.connected(connections.binding(guest.id()), true, clock.instant());
                         rooms.ready(guest.id(), replacement, lobby.id(), true);
                     }
                     case "new binding" -> register(connections, lobby.guest().player(), lobby.guest().socket());
@@ -243,7 +242,7 @@ class RoomMatchStartTest {
 
     private void assertWaiting(Lobby lobby) {
         assertThat(rooms.currentMatch(lobby.id())).isNull();
-        var snapshot = rooms.resume(lobby.host().id(), lobby.host().socket(), lobby.id()).state();
+        var snapshot = rooms.connected(connections.binding(lobby.host().id()), true, clock.instant()).state();
         assertThat(snapshot.state()).isEqualTo("WAITING");
         assertThat(snapshot.matchId()).isNull();
         assertThat(snapshot.members()).hasSize(2).allMatch(member -> member.ready() && member.connected());

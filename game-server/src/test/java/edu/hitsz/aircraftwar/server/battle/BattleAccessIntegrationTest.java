@@ -40,13 +40,13 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
         JsonNode tokens = login("battle_host");
         Pilot host = connect(tokens);
         Pilot guest = connect(login("battle_guest"));
-        String roomId = rooms.create(host.player(), host.socket(), "EASY").roomId();
+        String roomId = rooms.create(host.player(), "EASY").roomId();
         AtomicLong nanos = new AtomicLong();
         var scheduler = new MatchTestSupport.ManualScheduler();
         var service = new RoomMatchService(connections, rooms, auth, scheduler, nanos::get,
                 (id, players) -> SharedWorld.create(id, players, 900));
         try {
-            rooms.join(guest.player(), guest.socket(), roomId);
+            rooms.join(guest.player(), roomId);
             rooms.ready(host.player().playerId(), host.socket(), roomId, true);
             rooms.ready(guest.player().playerId(), guest.socket(), roomId, true);
             RoomMatch match = service.start(roomId, host.socket());
@@ -103,12 +103,12 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
         when(socket.isOpen()).thenReturn(true);
         handler.afterConnectionEstablished(socket);
         assertThat(connections.find(player.playerId())).isSameAs(socket);
-        return new Pilot(player, socket);
+        return new Pilot(player, socket, connections.binding(player.playerId()));
     }
 
     private static PlayerInput move(RoomGameLoop loop, Pilot pilot, long seq, double x, double y) {
-        return PlayerInput.move(loop.roomId, loop.matchId, pilot.player().playerId(), pilot.socket(), seq, x, y);
+        return PlayerInput.move(loop.roomId, loop.matchId, pilot.binding(), seq, x, y);
     }
 
-    private record Pilot(AuthenticatedPlayer player, WebSocketSession socket) { }
+    private record Pilot(AuthenticatedPlayer player, WebSocketSession socket, ConnectionRegistry.Binding binding) { }
 }

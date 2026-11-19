@@ -1,6 +1,5 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.world.SharedWorldView;
 import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
@@ -24,7 +23,7 @@ import static org.mockito.Mockito.*;
 class CoopMatchLifecycleTest {
     private final MutableClock clock = new MutableClock();
     private final ConnectionRegistry connections = new ConnectionRegistry();
-    private final RoomManager rooms = new RoomManager(clock);
+    private final RoomManager rooms = new RoomManager(clock, connections, event -> { });
     private final ManualScheduler scheduler = new ManualScheduler();
     private final AtomicLong nanos = new AtomicLong();
 
@@ -37,12 +36,7 @@ class CoopMatchLifecycleTest {
         AtomicReference<SharedWorldView> winningStep = new AtomicReference<>();
         var service = new RoomMatchService(connections, rooms, activeAuthorization(), scheduler, nanos::get,
                 (id, ids, difficulty) -> {
-                    SharedWorld world = SharedWorld.create(id, ids, difficulty, 2, 1, 1500);
-                    for (var player : ids) for (int i = 0; i < 45; i++) world.movePlayer(player, JoystickDirection.fromAxes(0, -1));
-                    for (int i = 0; i < 9; i++) {
-                        world.movePlayer(ids.get(0), JoystickDirection.fromAxes(1, 0));
-                        world.movePlayer(ids.get(1), JoystickDirection.fromAxes(-1, 0));
-                    }
+                    SharedWorld world = aimedAtBoss(id, ids, difficulty);
                     SharedWorld observed = spy(world);
                     doAnswer(call -> {
                         SharedWorldView snapshot = (SharedWorldView) call.callRealMethod();
@@ -65,7 +59,7 @@ class CoopMatchLifecycleTest {
                 assertThat(match.loop.tickOnce().status()).isEqualTo(RoomGameLoop.Status.BUSY);
                 if (leaveFirst) {
                     if (revocation) revoke(lobby.host().id());
-                    else service.cancelParticipant(match, match.participants.getFirst());
+                    else service.cancelParticipant(match, connections.binding(lobby.host().id()));
                 }
             } finally { release.countDown(); }
             running.get(5, TimeUnit.SECONDS);
@@ -81,7 +75,7 @@ class CoopMatchLifecycleTest {
         } else {
             assertThat(result.finalTick()).isEqualTo(winningStep.get().getTick());
             assertThat(result.players().stream().mapToInt(MatchResult.PlayerResult::bossDamage).sum()).isEqualTo(180);
-            assertThatThrownBy(() -> service.cancelParticipant(match, match.participants.getFirst()))
+            assertThatThrownBy(() -> service.cancelParticipant(match, connections.binding(lobby.host().id())))
                     .isInstanceOf(RoomManager.RoomException.class);
         }
         assertThat(service.cancel(match)).isFalse();
@@ -93,8 +87,8 @@ class CoopMatchLifecycleTest {
         assertThat(events.stream().filter(event -> event instanceof MatchEvent.Ended)).hasSize(1);
         assertThat(events.getLast()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> assertThat(ended.result()).isSameAs(result));
         assertThat(rooms.currentMatch(lobby.id())).isNull();
-        rooms.create(lobby.host().player(), lobby.host().socket(), "EASY");
-        rooms.create(lobby.guest().player(), lobby.guest().socket(), "EASY");
+        rooms.create(lobby.host().player(), "EASY");
+        rooms.create(lobby.guest().player(), "EASY");
     }
 
     @Test void saturatedSnapshotQueueRetainsActualBossScoresBeforeRoomCleanup() {
@@ -110,13 +104,10 @@ class CoopMatchLifecycleTest {
                     for (var enemy : match.settledWorld.getEnemies()) {
                         if (Math.abs(enemy.getEntity().getLocationX() - player.getX()) < 115
                                 && enemy.getEntity().getLocationY() > player.getY() - 150) {
-                            var binding = match.participants.get(p);
-                            match.loop.submit(PlayerInput.move(lobby.id(), match.loop.matchId, player.getPlayerId(),
-                                    binding.session(), ++seq[p], player.getX() < 256 ? 1 : -1, 0));
-                            match.loop.submit(PlayerInput.dash(lobby.id(), match.loop.matchId, player.getPlayerId(),
-                                    binding.session(), ++seq[p]));
-                            match.loop.submit(PlayerInput.move(lobby.id(), match.loop.matchId, player.getPlayerId(),
-                                    binding.session(), ++seq[p], 0, 0));
+                            var binding = connections.binding(player.getPlayerId());
+                            match.loop.submit(PlayerInput.move(lobby.id(), match.loop.matchId, binding, ++seq[p], player.getX() < 256 ? 1 : -1, 0));
+                            match.loop.submit(PlayerInput.dash(lobby.id(), match.loop.matchId, binding, ++seq[p]));
+                            match.loop.submit(PlayerInput.move(lobby.id(), match.loop.matchId, binding, ++seq[p], 0, 0));
                             break;
                         }
                     }
@@ -125,13 +116,15 @@ class CoopMatchLifecycleTest {
             advance(match);
         }
         assertThat(match.result.reason()).isEqualTo(MatchEvent.EndReason.BOSS_DEFEATED);
-        assertThat(match.result.finalTick()).isGreaterThan(match.lastPublishedTick);
         assertThat(match.result.players().stream().mapToInt(MatchResult.PlayerResult::score).sum()).isGreaterThanOrEqualTo(100);
         assertThat(match.result.players().stream().mapToInt(MatchResult.PlayerResult::bossDamage).sum()).isEqualTo(180);
         assertThatThrownBy(() -> match.result.players().clear()).isInstanceOf(UnsupportedOperationException.class);
         assertThat(rooms.currentMatch(lobby.id())).isNull();
         List<MatchEvent> events = drain();
         assertThat(events).hasSize(RoomManager.MATCH_EVENT_CAPACITY);
+        long lastQueuedTick = events.stream().filter(MatchEvent.Snapshot.class::isInstance)
+                .map(MatchEvent.Snapshot.class::cast).mapToLong(MatchEvent.Snapshot::tick).max().orElseThrow();
+        assertThat(match.result.finalTick()).isGreaterThan(lastQueuedTick);
         assertThat(events.getLast()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> assertThat(ended.result()).isSameAs(match.result));
         assertThat(events.stream().filter(event -> event instanceof MatchEvent.Ended)).hasSize(1);
     }

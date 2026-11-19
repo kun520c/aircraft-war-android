@@ -25,8 +25,8 @@ import static org.mockito.Mockito.when;
 // Exercise the production publication boundary with a manually driven test scheduler.
 class RoomManagerConcurrencyTest {
     private final MutableClock clock = new MutableClock();
-    private final RoomManager rooms = new RoomManager(clock);
     private final ConnectionRegistry connections = new ConnectionRegistry();
+    private final RoomManager rooms = new RoomManager(clock, connections, event -> { });
     private final RoomMatchService matches = MatchTestSupport.manualService(connections, rooms);
     private final AuthenticatedPlayer host = player("房主");
     private final AuthenticatedPlayer guest = player("队友");
@@ -50,7 +50,7 @@ class RoomManagerConcurrencyTest {
             });
             assertThat(cancel.get(5, TimeUnit.SECONDS).state().state()).isEqualTo("WAITING");
             assertThat(start.get(5, TimeUnit.SECONDS)).isEqualTo("INVALID_STATE");
-            var current = rooms.resume(host.playerId(), hostSession, id).state();
+            var current = cancel.get(5, TimeUnit.SECONDS).state();
             assertThat(current.state()).isEqualTo("WAITING");
             assertThat(current.matchId()).isNull();
             assertThat(current.members().get(1).ready()).isFalse();
@@ -177,14 +177,14 @@ class RoomManagerConcurrencyTest {
                 assertThat((Map<?, ?>) ReflectionTestUtils.getField(rooms, "rooms")).isEmpty();
                 assertThat((Map<?, ?>) ReflectionTestUtils.getField(rooms, "playerRooms")).isEmpty();
             }
-            assertThat(attempt(() -> rooms.resume(host.playerId(), hostSession, id))).isEqualTo("RESUME_EXPIRED");
-            assertThat(attempt(() -> rooms.join(guest, guestSession, id))).isEqualTo("INVALID_STATE");
-            rooms.create(host, hostSession, "EASY");
-            rooms.create(guest, guestSession, "HARD");
+            assertThat(rooms.connected(connections.binding(host.playerId()), true, clock.instant())).isNull();
+            assertThat(attempt(() -> rooms.join(guest, id))).isEqualTo("INVALID_STATE");
+            rooms.create(host, "EASY");
+            rooms.create(guest, "HARD");
         } else {
             assertOwnedRoom(id, RoomPhase.RUNNING, rooms.currentMatch(id).loop.matchId);
-            assertThat(attempt(() -> rooms.create(host, hostSession, "EASY"))).isEqualTo("INVALID_STATE");
-            assertThat(attempt(() -> rooms.create(guest, guestSession, "HARD"))).isEqualTo("INVALID_STATE");
+            assertThat(attempt(() -> rooms.create(host, "EASY"))).isEqualTo("INVALID_STATE");
+            assertThat(attempt(() -> rooms.create(guest, "HARD"))).isEqualTo("INVALID_STATE");
         }
     }
 
@@ -267,8 +267,8 @@ class RoomManagerConcurrencyTest {
     private String readyRoom() {
         MatchTestSupport.register(connections, host, hostSession);
         MatchTestSupport.register(connections, guest, guestSession);
-        String id = rooms.create(host, hostSession, "MEDIUM").roomId();
-        rooms.join(guest, guestSession, id);
+        String id = rooms.create(host, "MEDIUM").roomId();
+        rooms.join(guest, id);
         rooms.ready(host.playerId(), hostSession, id, true);
         rooms.ready(guest.playerId(), guestSession, id, true);
         return id;

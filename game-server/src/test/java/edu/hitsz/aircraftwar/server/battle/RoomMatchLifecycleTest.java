@@ -35,7 +35,7 @@ class RoomMatchLifecycleTest {
             (id, ids) -> SharedWorld.create(id, ids, 900);
     private final MutableClock clock = new MutableClock();
     private final ConnectionRegistry connections = new ConnectionRegistry();
-    private final RoomManager rooms = spy(new RoomManager(clock));
+    private final RoomManager rooms = spy(new RoomManager(clock, connections, event -> { }));
     private final AtomicLong nanos = new AtomicLong();
     private final ManualScheduler scheduler = new ManualScheduler();
 
@@ -137,8 +137,8 @@ class RoomMatchLifecycleTest {
         assertClosed(match, EndReason.COMPLETED, 2);
         assertThat(poll(rooms)).isNull();
 
-        String newRoom = rooms.create(lobby.host().player(), lobby.host().socket(), "MEDIUM").roomId();
-        rooms.join(lobby.guest().player(), lobby.guest().socket(), newRoom);
+        String newRoom = rooms.create(lobby.host().player(), "MEDIUM").roomId();
+        rooms.join(lobby.guest().player(), newRoom);
         rooms.ready(lobby.host().id(), lobby.host().socket(), newRoom, true);
         rooms.ready(lobby.guest().id(), lobby.guest().socket(), newRoom, true);
         var successor = service.start(newRoom, lobby.host().socket());
@@ -158,11 +158,11 @@ class RoomMatchLifecycleTest {
         var guest = lobby.guest();
         switch (fault) {
             case "remove" -> connections.remove(guest.id(), guest.socket());
-            case "replace" -> connections.replace(guest.player(), openSocket());
+            case "replace" -> connections.replace(new ConnectionRegistry.Binding(openSocket(), guest.player()));
             case "binding" -> connections.invalidateBattleAccess(guest.id());
             case "expiry" -> clock.set(guest.player().expiresAt());
             case "closed" -> when(guest.socket().isOpen()).thenReturn(false);
-            case "detached" -> rooms.disconnected(guest.id(), guest.socket());
+            case "detached" -> MatchTestSupport.disconnect(rooms, connections, guest.id(), guest.socket());
             default -> throw new AssertionError(fault);
         }
 
@@ -177,6 +177,11 @@ class RoomMatchLifecycleTest {
         assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
         assertThat(poll(rooms)).isInstanceOf(MatchEvent.Snapshot.class);
         assertThat(match.settledWorld.getTick()).isOne();
+        if (fault.equals("replace")) {
+            assertThat(rooms.connected(connections.binding(guest.id()), true, clock.instant()).state().matchId())
+                    .isEqualTo(match.loop.matchId);
+            MatchTestSupport.disconnect(rooms, connections, guest.id(), connections.find(guest.id()));
+        }
         clock.advance(java.time.Duration.ofSeconds(30));
         advance(); task(match).step().run();
         assertClosed(match, EndReason.RECONNECT_TIMEOUT, 1);
@@ -212,10 +217,8 @@ class RoomMatchLifecycleTest {
         if (fault.equals("result")) {
             doThrow(new IllegalStateException("inlet failed")).when(rooms).publishSnapshot(org.mockito.Mockito.eq(failed), any());
         }
-        failed.loop.submit(PlayerInput.move(failing.id(), failed.loop.matchId, failing.host().id(),
-                failing.host().socket(), 1, 1, 0));
-        failed.loop.submit(PlayerInput.dash(failing.id(), failed.loop.matchId, failing.guest().id(),
-                failing.guest().socket(), 1));
+        failed.loop.submit(PlayerInput.move(failing.id(), failed.loop.matchId, connections.binding(failing.host().id()), 1, 1, 0));
+        failed.loop.submit(PlayerInput.dash(failing.id(), failed.loop.matchId, connections.binding(failing.guest().id()), 1));
 
         advance();
         task(failed).step().run();
@@ -384,8 +387,8 @@ class RoomMatchLifecycleTest {
     }
 
     private void assertBothCanCreate(Lobby lobby) {
-        rooms.create(lobby.host().player(), lobby.host().socket(), "EASY");
-        rooms.create(lobby.guest().player(), lobby.guest().socket(), "EASY");
+        rooms.create(lobby.host().player(), "EASY");
+        rooms.create(lobby.guest().player(), "EASY");
     }
 
     private Registration task(RoomMatch match) {
