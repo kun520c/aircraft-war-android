@@ -1,5 +1,8 @@
 # Android 协作与协议交接
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](../../server/R2_单Token认证.md)。
+
+
 > **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [协议权威来源 PROTOCOL.md](../../PROTOCOL.md) · [Android 原指南](../../ANDROID_BACKEND_INTEGRATION_GUIDE.md) · [任务分工](../../WORK_SPLIT.md)。本页只导航和解释当前状态，不另造第二套协议；出现字段或错误顺序差异时以协议和对应生产源码为准。v1 是后端暂定基线，尚无 Android 同学已确认的证据。

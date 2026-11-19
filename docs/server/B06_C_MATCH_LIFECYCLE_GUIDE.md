@@ -1,5 +1,8 @@
 # B06-C｜双玩家授权、原子开局与内部调度
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](R2_单Token认证.md)。
+
+
 > **历史阶段记录：** 本文反映 B06-C 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
 
 本页保留 B06-C 交付时点及历史测试。B06-D 分支现已接入真实战斗网络、统一异步发送与最小终止；当前契约和新证据见 [B06-D 指南](B06_D_BATTLE_NETWORK_GUIDE.md)，下文“待接线”属于当时范围。
@@ -26,7 +29,7 @@
 
 登录、刷新、退出、重放撤销和应用内禁用继续在单玩家段锁内用 `TransactionTemplate` 完成实际 commit/rollback 和清理。段锁仍持有时，`beforeCommit` 先失效对应 Binding。回调前失败可保留原绑定。回调已经失效绑定后即使回滚、旧 Access 仍可查到，开局仍须用有效 Access 重新握手。该顺序保证适用于单 JVM 的受协调入口。
 
-[段锁](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/PlayerAuthorizationCoordinator.java) · [认证事务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java) · [授权 SQL](../../game-server/src/main/resources/mapper/auth/AuthMapper.xml)
+[段锁](https://github.com/kun520c/aircraft-war-android/blob/5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/PlayerAuthorizationCoordinator.java) · [认证事务](https://github.com/kun520c/aircraft-war-android/blob/5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java) · [授权 SQL](../../game-server/src/main/resources/mapper/auth/AuthMapper.xml)
 
 ## 候选版本与原子发布
 

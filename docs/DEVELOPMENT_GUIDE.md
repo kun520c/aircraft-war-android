@@ -1,6 +1,6 @@
 # 开发与两机联调指南
 
-[中文文档导航](文档导航.md) · [当前状态](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。需要 B09 共享战斗/恢复时使用 `feature/b09-running-recovery`（Draft #29），main 尚无 Draft 战斗链；先检查当前目录与 Git 状态，保留已有未提交内容。
+[中文文档导航](文档导航.md) · [当前状态](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。联调 R2 单 Token、共享战斗和显式恢复时使用 `refactor/r2-single-token-auth`，main 尚无 Draft 战斗链；先检查当前目录与 Git 状态，保留已有未提交内容。
 
 ## 获取代码与准备环境
 
@@ -60,7 +60,7 @@ cp -R "$LEGACY_DIR/src" "$LEGACY_TEST_DIR/src"
 
 ## 正式账号 HTTP 联调
 
-完整契约和 JSON 样例见 [认证设计](server/ACCOUNT_AUTH_REDESIGN.md#3-已实现-http-契约)。注册不自动登录；后登录替换旧会话；refresh 必须串行轮换，响应丢失后用密码登录恢复。同名昵称不能认领账号。
+R2 在注册成功后需要另行登录。同一账号密码登录会替换旧会话。Token 固定有效，默认两小时，过期后重新登录。样例字段和错误码见[正式账号 HTTP](PROTOCOL.md#r2-auth)。
 
 在已启动的本机专用开发库上，可以在交互式 Python 中粘贴以下代码，输入一个新的测试 username 和符合 15–64 码点规则的测试密码。凭据只保存在进程内，不出现在命令参数、终端输出或文件中。不要在公开/共享网络明文使用此样例；共享服务使用已配置证书的 HTTPS。
 
@@ -100,15 +100,14 @@ def call(method, path, payload=None, access=None, expected=200):
 player = call("POST", "/auth/register", {"username": username, "password": password, "nickname": nickname}, expected=201)
 tokens = call("POST", "/auth/login", {"username": username, "password": password})
 assert call("GET", "/me", access=tokens["accessToken"])["playerId"] == player["playerId"]
-tokens = call("POST", "/auth/refresh", {"refreshToken": tokens["refreshToken"]})
-call("POST", "/auth/logout", {"refreshToken": tokens["refreshToken"]}, expected=204)
+call("POST", "/auth/logout", access=tokens["accessToken"], expected=204)
 call("GET", "/me", access=tokens["accessToken"], expected=401)
 del password, tokens
 ```
 
 相同 username 重复注册为 409，换新测试名或单独用原密码登录；不要通过改 nickname 创建“同一个玩家”。该手工样例不替代自动化测试。本轮自动化实际使用随机端口嵌入式 Tomcat 与 MySQL 8.4.7 Testcontainers，详见导航中的测试结果。
 
-服务默认开启单进程 IP/账号失败/session 限流和密码运算队列。测试主闭环为隔离并发场景提高部分限额，但 `AuthRateLimitHttpTest` 使用全部默认限额验证真实 HTTP 429、Retry-After 和冷却边界。生产配置没有测试旁路。服务器只信任真实 TCP 对端地址，代理接入应另做明确设计。
+服务默认开启单进程 IP 和账号失败限流和密码运算队列。测试主闭环为隔离并发场景提高部分限额，但 `AuthRateLimitHttpTest` 使用全部默认限额验证真实 HTTP 429、Retry-After 和冷却边界。生产配置没有测试旁路。服务器只信任真实 TCP 对端地址，代理接入应另做明确设计。
 
 ## 分支与 Pull Request
 
@@ -139,24 +138,24 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-B07 分支已开放共享战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
+R2 分支包含 B07 共享战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
 
 1. A CREATE_ROOM，B 以返回 roomId JOIN_ROOM；双方分别 READY。上行 seq 各自从 1 开始并严格递增。
 2. A START_GAME，roomId 为当前房间，payload={}。双方核对 GAME_STARTED 的真实 matchId、512×768、40 ms。
-3. 两端各发 MOVE_INPUT，观察同局 SNAPSHOT 中两架飞机向各自方向移动；松杆发 (0,0)，单次方向超过 250 ms 后停止。比较同 tick 的完整两玩家状态。
+3. 两端各发 MOVE_INPUT，观察同局 SNAPSHOT 中两架飞机向各自方向移动；松杆发 (0,0)，持续保持最后已采纳方向，直到收到新方向或 CENTER。比较同 tick 的完整两玩家状态。
 4. ACTION_INPUT/DASH 触发真实位移、无敌和冷却；按快照显示。移动时双方自动射击，比对同 tick 的敌机、子弹和 Boss HP，确认两名玩家贡献均增长。
 5. 协作击败首个 Boss，双方收到相同 results 和 VICTORY；ranked=false、leaderboardEligible=true。另测主动 LEAVE_ROOM 为 ABORTED、无资格。封闭本局并停止操作，双方可重新建房；旧 matchId 拒绝。
-6. 验证 RUNNING 断线、替换及认证撤销会安全终止；失效连接按关闭收尾，健康同伴接结束。当前只有 WAITING 的 30 秒 RESUME，不支持战斗恢复。
+6. 临时断网后，以原有效 Token 在 30 秒窗口内建立新连接并显式 RESUME。另开一局验证 Logout 或重登中止原局，有效同伴收到 GAME_ENDED。
 
 自动化真实 HTTP/MySQL/双 WebSocket 的完整入口：在 `game-server/` 执行（依赖齐全可加 --offline）：
 
 ```sh
-./gradlew test --tests '*BattleNetworkIntegrationTest' --tests '*CoopBattleNetworkIntegrationTest' --no-daemon --console=plain
+./gradlew test --tests '*BattleNetworkIntegrationTest' --tests '*CoopBattleNetworkIntegrationTest' --tests '*RecoveryNetworkIntegrationTest' --no-daemon --console=plain
 ```
 
 测试自动创建隔离 Testcontainers MySQL，不需要启动个人数据库或 bootRun。`BattleNetworkConcurrencyTest` 是可控 Mock Session 与门闩实验，用于发送阻塞、队列上限、终止顺序及失败，不等同于真实慢 socket 性能测试。B06-C 的 `RoomMatchIntegrationTest` 保留内部授权/调度测试，测试中独占内部事件队列；生产和 B06-D 网络套件使用真实 Spring 消费者。完整日志、XML、源码 SHA 和未测项见 [B06-D 指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)。
 
-Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 后端验证见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)，B09 再验战斗恢复/正常 Refresh 续战，B10 再验榜单。
+Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 后端验证见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)，R2 验证原会话恢复和撤销，B10 再验榜单。
 
 ## 阶段完成的文档与证据门禁
 

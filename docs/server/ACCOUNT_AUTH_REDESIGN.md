@@ -1,5 +1,8 @@
 # 玩家账号与 Spring Security 认证设计及实现状态
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](R2_单Token认证.md)。
+
+
 > **范围说明（2026-11-15）**：以下“没有 WebSocket、房间”描述 B02-A2/A3 阶段，不是全项目现状。后续 B02.2-A、B03-A 与 G03-S1/S2 已合入 main；见 [D01 状态入口](DOCUMENTATION_ALIGNMENT_20261115.md)。
 
 日期：2026-11-11（Asia/Shanghai）。本文件以 [PR #11 设计提交 6110961](https://github.com/kun520c/aircraft-war-android/blob/61109615164f256e704b1f301e6326425ca68134/docs/server/ACCOUNT_AUTH_REDESIGN.md) 为依据，记录 B02-A2/A3 的实际实现。用户已授权单账号单会话、严格 refresh 重放撤销和正式账号 HTTP 闭环；公共协议仍待双方审核，#13 实现已合入 main。当时的实现分支基于 A1 `24b847f`，没有合并设计分支或改动旧 PR。

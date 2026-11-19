@@ -1,5 +1,8 @@
 # B07｜双人共享战斗、协作 Boss 与权威结算
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](R2_单Token认证.md)。
+
+
 > **历史阶段记录：** 本文反映 B07 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
 
 更新：2026-11-16（北京时间）。状态：`DONE_DRAFT`（[Draft PR #28](https://github.com/kun520c/aircraft-war-android/pull/28)，完整验收通过，未合并）。分支 `feature/b07-shared-coop-battle`，直接 base 为 [B06-D Draft #27](https://github.com/kun520c/aircraft-war-android/pull/27) / `02622ed659fda628c853c20e663bb1d02fa84107`。实现与测试提交为 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`。文档提交 `11423ccb07766210c787c8d876418e19f1383ac2`；回填 PR 后最终 HEAD 以 PR 与证据目录 `final-git-receipt.json` 为准，避免提交内自引用。
