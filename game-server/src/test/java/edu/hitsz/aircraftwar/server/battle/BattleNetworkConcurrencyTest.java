@@ -1,6 +1,10 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.SerializerProvider;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
@@ -305,6 +309,32 @@ class BattleNetworkConcurrencyTest {
     }
 
     @Test
+    void anEncodingErrorRetiresOnlyItsWriterAndTheSameWorldContinues() throws Exception {
+        long failingPong = 9999;
+        var module = new SimpleModule();
+        module.addSerializer(Long.class, new JsonSerializer<>() {
+            @Override public void serialize(Long value, JsonGenerator output, SerializerProvider serializers) throws IOException {
+                noLocks();
+                if (value == failingPong) throw new IOException("controlled encoding failure");
+                output.writeNumber(value);
+            }
+        });
+        json.registerModule(module);
+        Lobby lobby = lobby();
+        RoomMatch match = start(lobby);
+        send(lobby.guest, "PING", null, "{}");
+        idle(lobby.guest);
+        sendRaw(lobby.guest, "PING", null, failingPong, "{}");
+        idle(lobby.guest);
+        assertThat(lobby.guest.closed).containsExactly(CloseStatus.SERVER_ERROR);
+        assertThat(registry.find(lobby.guest.player.playerId())).isNull();
+        step(match);
+        idle(lobby.host);
+        assertThat(rooms.currentMatch(lobby.id)).isSameAs(match);
+        assertThat(lobby.host.messages.getLast().required("tick").longValue()).isOne();
+    }
+
+    @Test
     void sendFailureDetachesOnlyItsPlayerAndLateCallbackLeavesOtherConnectionsUntouched() throws Exception {
         Lobby lobby = lobby(); RoomMatch match = start(lobby);
         doAnswer(call -> { noLocks(); throw new IOException("controlled write failure"); }).when(lobby.guest.session).sendMessage(any());
@@ -448,13 +478,13 @@ class BattleNetworkConcurrencyTest {
             assertThat(next).isNotNull();
             assertThat(next.loop.matchId).isNotEqualTo(previous.loop.matchId);
             step(next);
-               idle(first.guest);
+            idle(first.guest);
             assertThat(first.guest.messages.getLast().required("matchId").asText()).isEqualTo(next.loop.matchId);
         } finally { blocked.open(); }
         idle(first.host);
         for (Peer peer : List.of(first.host, first.guest)) {
             var battleFrames = peer.messages.stream().filter(frame ->
-                    List.of("RUNNING", "RUNNING", "ENDED").contains(type(frame))).toList();
+                    List.of("RUNNING", "ENDED").contains(type(frame))).toList();
             assertThat(battleFrames).extracting(this::type)
                     .containsExactly("RUNNING", "RUNNING", "ENDED", "RUNNING", "RUNNING");
             assertThat(battleFrames).extracting(frame -> frame.required("roomId").asText())
