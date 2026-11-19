@@ -6,9 +6,9 @@
 
 **当前状态（2026-11-19）**　R1 移动与断线规则已实现，基线为 B09 Draft #29 的 `59b07c1`。当前学习入口是[普通方向的归属](../ARCHITECTURE.md#r1-movement)和[客户端移动契约](../PROTOCOL.md#r1-movement)。
 
-R2 基于 R1 Draft #30，账号会话已切为 JVM 单 Token。v1 战斗、显式 RESUME 和 R1 方向规则继续使用。R3～R5、B10 与 Android 双真机验收待完成。[当前认证与测试](R2_单Token认证.md)
+R3 基于 R2 Draft #31。相同有效会话自动恢复大厅或原局，离线期间自然结束可在期限内直接领取结果。R4/R5、B10 和 Android 双真机待验收。[R3 源码学习指南](R3_握手自动恢复.md)
 
-[中文文档导航](../文档导航.md) · [B09 指南与测试证据](B09_运行中断线恢复与安全续战.md) · [Git 当前收据](GIT_INTEGRATION_TRACKER.md#r2-integration)
+[中文文档导航](../文档导航.md) · [B09 指南与测试证据](B09_运行中断线恢复与安全续战.md) · [Git 当前收据](GIT_INTEGRATION_TRACKER.md#r3-integration)
 
 ## 1. 状态和证据口径
 
@@ -241,7 +241,7 @@ cd game-server
 
 ### R2 · 单 Token 会话（2026-11-19）
 
-默认两小时到期，单账号同时一个会话。账号仍经 MyBatis 事务访问 MySQL。握手、双人开局和恢复在内存中复核资格，应用内禁用、Logout、重登与到期终止原 RUNNING。R3～R5 的连接归属、自动恢复、全量 STATE 和投递简化待实施。下列 B 阶段条目保留当时的交付口径。[开局与撤销解释](R2_单Token认证.md)
+默认两小时到期，单账号同时一个会话。账号仍经 MyBatis 事务访问 MySQL。握手、双人开局和恢复在内存中复核资格，应用内禁用、Logout、重登与到期终止原 RUNNING。R2 当时仍用显式 RESUME。R3 已实现握手自动恢复，全量 STATE 和投递链简化留待后续。下列 B 阶段条目保留当时的交付口径。[开局与撤销解释](R2_单Token认证.md)
 
 ## 3. 后续任务和验收
 

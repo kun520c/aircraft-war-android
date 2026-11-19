@@ -1,6 +1,6 @@
 # 架构与构建
 
-当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09、R1 和 R2 位于未合并的 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09、R1、R2 和 R3 位于未合并的 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 ## 模块与数据流
 
@@ -19,7 +19,7 @@
 
 注册经有界 JSON Reader、用户名与昵称校验、Argon2id 编码后，通过 MyBatis 事务插入账号。登录由 Spring Security 的 AuthenticationManager 交给 PasswordLoginProvider。锁外验证密码，进入 SessionRegistry.login 的低频账号锁后以一条带账号状态和已验证密码散列条件的 UPDATE 记录登录。账号事务提交成功后发布内存会话。应用内禁用在同一把锁内先撤销会话再更新账号，即使数据库提交结果不明，旧会话也已失效。
 
-SessionRegistry 只保留 Token 的 SHA-256 摘要，按摘要和玩家 ID 索引同一个当前会话。Bearer 过滤器从内存取 principal。替换和退出与连接登记共享 ConnectionRegistry 的短临界区。Logout 在区内比较请求已认证的那一份 principal，随后令旧 Binding 失效并结束原 RUNNING。调度任务在业务锁外取消。账号锁仅用于登录最后复核和应用内禁用，游戏线程不会取得它。
+SessionRegistry 只保留 Token 的 SHA-256 摘要，按摘要和玩家 ID 索引同一个当前会话。Bearer 过滤器从内存取 principal。替换和退出与连接登记共享 ConnectionRegistry 的短临界区。Logout 在区内比较请求已认证的那一份 principal，随后令旧 Binding 失效，释放 WAITING 成员或结束原 RUNNING。调度任务在业务锁外取消。账号锁仅用于登录最后复核和应用内禁用，游戏线程不会取得它。
 
 默认 TTL 两小时，容量 1024，容量耗尽时先清过期项，仍满时允许现有账号换登，拒绝新账号占位。数据库保留账号、散列和状态，以及旧 Flyway 的历史表。服务重启须重新登录。外部 SQL 或其他实例修改账号不会推送本 JVM 撤销。[HTTP 契约](PROTOCOL.md#r2-auth)
 
@@ -37,9 +37,9 @@ B06-C 的 `RoomMatchService` 从真实 WAITING 房间捕获候选，在锁外准
 
 ### B06-D 投递与生命周期
 
-RoomManager 在原子开局时同时保存最小 MatchDelivery，固定原 matchId/roomId，保留当前双方 Binding；不保存世界，不按玩家 ID 自动转投新连接。B09 仅在通过原会话校验的显式 RESUME 提交中原子替换对应收件人。结束立即设置投递终止状态，防止已出队或未发送快照迟到；原房间索引仍立即清除。单一 Spring SmartLifecycle 消费者从容量 256 的 FIFO 读取，在 Monitor 外显式映射 DTO，再交每连接 outbox。处理 Ended 后释放上下文，最多保留 256 份。
+RoomManager 在原子开局时同时保存最小 MatchDelivery，固定原 matchId/roomId，保留当前双方 Binding；不保存世界，不按玩家 ID 自动转投新连接。R3 在新连接通过原会话核验、接回原局时替换这个玩家的投递 Binding。结束立即设置投递终止状态，防止已出队或未发送快照迟到；原房间索引仍立即清除。单一 Spring SmartLifecycle 消费者从容量 256 的 FIFO 读取，在 Monitor 外显式映射 DTO，再交每连接 outbox。处理 Ended 后释放上下文，最多保留 256 份。
 
-GAME_STARTED 必须先于本局快照；快照 tick 严格递增，关键结束入队时清掉本局积压的普通快照；B09 恢复全量基线保留在紧随其后的 GAME_ENDED 之前。在途发送可完成，串行发送器保证它不能越过 GAME_ENDED。每次入队和发送准入都复核原 Binding；撤销/到期连接关闭；新连接仅在 B09 显式恢复成功后取得本局投递资格，不能接收恢复基线之前的迟到快照。转换或投递异常关闭受影响连接、结束对应局并继续消费；消费者不可恢复故障停止战斗传输并记录日志。停机先停止开局和调度、排入保留结束事件，再排空消费者，限时等待发送，最后关闭连接与执行器。
+GAME_STARTED 必须先于本局快照；快照 tick 严格递增，关键结束入队时清掉本局积压的普通快照；B09 恢复全量基线保留在紧随其后的 GAME_ENDED 之前。在途发送可完成，串行发送器保证它不能越过 GAME_ENDED。每次入队和发送准入都复核原 Binding；撤销/到期连接关闭；新连接仅在 原会话握手恢复成功后取得本局投递资格，不能接收恢复基线之前的迟到快照。转换或投递异常关闭受影响连接、结束对应局并继续消费；消费者不可恢复故障停止战斗传输并记录日志。停机先停止开局和调度、排入保留结束事件，再排空消费者，限时等待发送，最后关闭连接与执行器。
 
 B06-D 交付时的 DTO 只有两架飞机和最小生命周期通知。B07 现已扩展为真实实体、个人分数、DASH 和统一结果，仍使用原消费者/outbox，真实 socket 主链与受控 Mock 反压分别验证。
 
@@ -52,17 +52,20 @@ RoomGameLoop 原 CAS 覆盖输入应用、全部世界计算和不可变快照�
 <a id="r1-movement"></a>
 ### R1 的方向和输入归属
 
+R1 交付时仍显式发送 RESUME。当前握手已自动恢复，以下持续方向和 DASH 规则沿用。
+
 `RoomGameLoop.submit()` 校验连接、成员、房间、对局和序号后入队。`tickOnce()` 在固定步取出仍有资格且排队不足 1 秒的输入。按 FIFO 遇到 DASH 时记下当时的方向，后续 MOVE 仍可成为本步最后的普通方向。世界计算在房间执行权内、共享锁外完成。
 
-`SharedWorld.PlayerAircraft.moveDirection` 是普通方向的唯一持久状态，初始为 CENTER。`step()` 把本步采纳的方向写到飞机，`advancePlayer()` 优先推进已开始的 DASH，随后沿普通方向移动。`markOffline()` 撤销成员连接，`detach()` 清除待处理输入和连接计数。认证和离线回调均无需写游戏世界。
+`SharedWorld.PlayerAircraft.moveDirection` 是普通方向的唯一持久状态，初始为 CENTER。`step()` 把本步采纳的方向写到飞机，`advancePlayer()` 优先推进已开始的 DASH，随后沿普通方向移动。`ConnectionRegistry` 先撤销当前 Binding，`markOffline()` 记录首次断线截止，`RoomGameLoop.detach()` 清除待处理输入和连接计数。认证和离线回调均无需写游戏世界。
 
-### B09 原会话恢复与授权续接
+<a id="b09-原会话恢复与授权续接"></a>
+### R3 原会话握手与恢复
 
-一个房间持有原 SharedWorld、loop 和 matchId。开局时保存两名成员的 sessionId 与到期时间。传输丢失时清旧输入并标记离线。会话被撤销时同步结束原局，到期则在下一步准入时中止，晚到的世界结果不能发布。
+SessionRegistry 持有当前登录资格。ConnectionRegistry 按玩家索引当前传输 Binding。GameRoom.Member 保存加入时的不可变登录身份、ready 和首次断线截止。RoomMatch 持有原房间、游戏循环、最近接纳的世界视图和唯一结算。开局候选对双方 Binding 的引用在开局提交后释放。
 
-RESUME 在现有连接锁、房间锁内校验原会话与 Binding，非阻塞 CAS 检查 loop 已计算 tick 与 settledWorld 一致；忙则 SERVER_BUSY，释放共享 Monitor 后由客户端新 seq 重试。同一恢复提交更新 Member、participants、MatchDelivery、Flight 与 outbox，按 ROOM_STATE → GAME_STARTED → 已接纳不可变全量 SNAPSHOT 排队。恢复的有限 DTO 投影在此短提交内完成；JSON 字符串序列化、网络 I/O 和世界计算均在共享 Monitor 外。不跨线程读取可变世界，不复制第二个战场。
+握手在 `connections → rooms` 内核验登录、登记新 Binding，按服务端 playerRooms 查成员。RUNNING 只在原 MatchDelivery 更新一个收件人，在新连接建立 Flight，以 settledWorld 的 tick 为下限排入三帧。游戏线程仍独占可变世界。若游戏步在外部计算，恢复先用上次接纳的视图，稍后接纳的结果按 tick 前进。自然结果与恢复使用同一房间锁排序。发送线程在业务锁外写网络。[源码与三个场景](server/R3_握手自动恢复.md)
 
-复用每秒扫描：合法活动静默满 30 秒即撤销连接输入资格，首次确认离线起保留 30 秒。离线飞机沿已采纳方向移动并正常承受伤害，自动射击暂停，已发子弹继续飞行和计分。自然 MatchResult 最多缓存 512 个按账号/原会话隔离的条目，期限为结束后 30 秒与原离线截止的较早者；新建/加入房间和撤销清旧结果。详见 [B09 设计、竞态与证据](server/B09_运行中断线恢复与安全续战.md)。
+真实断线从首次检测起保留 30 秒。在线接管保留 READY 和上次有效活动时间，队友不会看到离线和上线两次广播。静默、关闭和发送失败共用幂等解绑。原有断线截止在恢复后第一条合法活动时清除，单纯反复握手不能重置已开始的窗口。[Android 接入](ANDROID_BACKEND_INTEGRATION_GUIDE.md#r3-android)
 
 B10 仍待开发：在循环外消费 MatchResult，按 matchId/playerId 幂等、双人成绩同事务。leaderboardEligible 只是业务资格，ranked 仍 false；短时恢复缓存不是可靠写库队列。没有成绩数据库、外部 MQ 或新生命周期框架；公共协议和多人规则仍待组员审核。
 
