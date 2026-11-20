@@ -1,6 +1,6 @@
 # 架构与构建
 
-当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09、R1、R2、R3 和 R4 位于未合并的 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+当前联调分支为 `review/r5-final-acceptance`，以 R4 v2 为父基线。B06-B 至 R5 位于 Draft 依赖链，`main` 尚未包含完整实现。[中文文档导航](文档导航.md) · [R5 六条调用链](server/R5_最终验收与Java简洁性审查.md#r5-call-chains) · [长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)
 
 ## 模块与数据流
 
@@ -26,6 +26,8 @@ SessionRegistry 只保留 Token 的 SHA-256 摘要，按摘要和玩家 ID 索�
 ## 服务端房间所有权
 
 ConnectionRegistry 维护玩家当前有效 Binding。RoomManager 维护成员、房间索引、每局已接纳的不可变视图和唯一结算。每个实际 socket 只有一条出站队列和一个平台 writer。握手、游戏步和结算在同一连接与房间提交边界选择收件端，解锁后发送。普通帧可按同局合并，开局、接管基线及终局保序。每连接 256 格，全服最多 128 名 writer，建立中和退役中均计入。两名玩家共享同一次世界计算。[R4-B 锁序、资源和故障源码指南](server/R4-B_直接投递源码指南.md)
+
+`GameRoom.State` 是向 Handler 交付的内部房间快照，包含 `RoomPhase`、难度、房主和成员名单。`BattleNetworkDto` 将不可变帧转换为 v2 JSON，运行中比赛标识取自已接纳的 `SharedWorldView`，心跳与恢复期限由运行时维护。[v2 字段与样例](PROTOCOL.md#r4-state)
 
 <a id="r1-movement"></a>
 ### 方向、输入和世界

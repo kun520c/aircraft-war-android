@@ -4,7 +4,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-**当前进度（2026-11-20）**　R4-B、R4-C 已在 Draft #33 完成后端验收。每局只计算一次世界，两个连接各自排队、各自发送。Android 连接 `/ws/v2/battle`，首次收到一条 RUNNING 即可画出完整战场。正式 R4 评审与 R5 最终验收是下一步，双真机和 B10 排行榜另行验收。[Android 消息示例](docs/server/R4-C_WebSocket_v2_STATE与Android接入.md) · [源码指南](docs/server/R4-B_直接投递源码指南.md) · [测试收据](docs/server/R4_完整重构交付与测试收据.md)
+**当前进度（2026-11-20）**　Java 后端联调使用 `review/r5-final-acceptance`，基于 [R4 Draft #33](https://github.com/kun520c/aircraft-war-android/pull/33) 的 v2。R1 支持持续移动，R2 提供单 Token，R3 接通原登录自动恢复，R4 将同一局状态直接提交到两个连接各自的 outbox。Android 连接 `/ws/v2/battle`，一条 RUNNING 即可重建战场。`main` 尚未包含完整 Draft 链，Android 双真机、WSS 和校园弱网待验收，B10 排行榜未实现。[R5 验收与测试收据](docs/server/R5_最终验收与Java简洁性审查.md) · [v2 消息示例](docs/server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 **R1 移动规则**　R1 已在 `refactor/r1-movement-recovery` 实现，直接基线为 B09 的 `59b07c1`。游戏步采纳的 MOVE 持续生效，松杆回中后停车。掉线会清除待处理操作，飞机继续沿最后已生效的方向移动。见 [R1 Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
 
@@ -51,6 +51,6 @@ Windows 使用各模块的 `gradlew.bat`。请从整个仓库的 Clone 打开模
 - [课程任务书需求与验收范围](docs/REQUIREMENTS.md)
 - [架构与构建](docs/ARCHITECTURE.md)
 - [任务分工与验收](docs/WORK_SPLIT.md)
-- [联机与排行榜协议草案](docs/PROTOCOL.md)
+- [WebSocket v2 联机协议与排行榜规划](docs/PROTOCOL.md)
 - [桌面代码迁移计划](docs/MIGRATION_PLAN.md)
 - [开发与两机联调指南](docs/DEVELOPMENT_GUIDE.md)

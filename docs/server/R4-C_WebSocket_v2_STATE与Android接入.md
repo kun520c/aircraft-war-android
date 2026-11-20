@@ -1,13 +1,13 @@
 # R4-C · WebSocket v2 STATE 与 Android 接入
 
-R4 分支上，账号使用 HTTP v1，战场只在 `/ws/v2/battle` 提供服务。每条物理连接有独立的输入序号。开局、普通游戏步和接回原机均收到同一种完整 RUNNING。下面的 RUNNING 与 ENDED 取自同一场普通模式的 Java 客户端实收报文，保留所有实体。登录与操作消息是便于复现流程的示例，凭据使用占位文本。[协议字段与限制](../PROTOCOL.md#r4-state) · [完整双人测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
+R4 建立的 v2 协议继续用于 R5 联调。账号使用 HTTP v1，战场只在 `/ws/v2/battle` 提供服务。每条物理连接有独立的输入序号。开局、普通游戏步和接回原机均收到同一种完整 RUNNING。下面的 RUNNING 与 ENDED 取自 R4 同一场普通模式的 Java 客户端实收报文，保留所有实体。登录与操作消息是便于复现流程的示例，凭据使用占位文本。[协议字段与限制](../PROTOCOL.md#r4-state) · [R5 本轮实测](R5_最终验收与Java简洁性审查.md) · [完整双人测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
 
 ## 两个账号建立连接
 
 各自先注册，再以 `Content-Type: application/json` 向 `POST /api/v1/auth/login` 发送自己的账号密码。以下示例为房主 A。B 用自己的账号单独登录，两个账号可以使用相同昵称。
 
 ```json
-{"username":"coop_a_MEDIUM","password":"ExampleOnly_password_2026"}
+{"username":"coop_a_medium","password":"ExampleOnly_password_2026"}
 ```
 
 响应为 HTTP 200。实际运行时取服务端签发的 accessToken，expiresAt 是固定到期时间。
@@ -15,7 +15,7 @@ R4 分支上，账号使用 HTTP v1，战场只在 `/ws/v2/battle` 提供服务�
 ```json
 {
   "playerId": "a024859a-f105-4b48-9e83-5a30e83de545",
-  "username": "coop_a_MEDIUM",
+  "username": "coop_a_medium",
   "nickname": "同名玩家",
   "tokenType": "Bearer",
   "accessToken": "<A 登录响应中的 Token>",

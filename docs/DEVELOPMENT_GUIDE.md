@@ -1,6 +1,6 @@
 # 开发与两机联调指南
 
-[中文文档导航](文档导航.md) · [当前状态](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。联调原 Token 握手自动恢复时使用 `refactor/r3-auto-resume`，main 尚无 Draft 战斗链；先检查当前目录与 Git 状态，保留已有未提交内容。
+当前联调使用 `review/r5-final-acceptance`。父基线 `refactor/r4-delivery-simplification` 的固定提交为 `d92c14a5e4e61d832b4362907d851dedeb206582`，使用账号 HTTP v1 和战斗 WebSocket v2。`main` 尚未包含完整 Draft 链。先检查当前目录与 Git 状态，保留已有未提交内容。R3 的三帧恢复仅适用于历史 v1 分支。[中文文档导航](文档导航.md) · [R5 验收](server/R5_最终验收与Java简洁性审查.md)
 
 ## 获取代码与准备环境
 
@@ -24,7 +24,14 @@ cd aircraft-war-android
 
 从仓库根目录运行。服务端命令会保持运行，用另一终端发起健康检查。
 
-服务端测试通过 Testcontainers 自动创建临时 MySQL，不读取开发者业务库；没有 Docker 时测试应失败，不能以跳过或 H2 替代。执行 `bootRun` 前按 A1 导航完成 `ACCOUNT_DB_*` 配置。V1 保持不变，Flyway 追加 V2 创建认证表；应用 DML 账号需对三张业务表拥有 SELECT/INSERT/UPDATE/DELETE，迁移账号单独拥有 DDL 权限。不要对不明来源的业务库试运行。数据库可用时健康检查仍返回 200/UP，数据库不可用时返回 503/DOWN；数据库初始化失败则服务启动失败。
+服务端测试需要可用的 Docker，Testcontainers 自动创建隔离 MySQL。执行 `bootRun` 前按 A1 导航完成 `ACCOUNT_DB_*` 配置，使用明确的专用开发库。运行时账号业务只读写 `player_account`，应用账号需要 SELECT/INSERT/UPDATE 权限。迁移账号负责 Flyway 历史和 V1/V2 建表，V2 的旧认证表用于保留迁移历史。数据库可用时健康检查返回 200/UP，运行中数据库不可用时返回 503/DOWN。数据库初始化失败则服务启动失败。
+
+使用 Docker Desktop 时先运行 `docker version` 确认引擎可用。macOS 若缺少默认 socket，可在测试终端根据当前 Docker context 指定 `DOCKER_HOST`，并让容器内的 Ryuk 使用 Docker VM 的 socket。其他 Docker 环境沿用其正常配置。
+
+```sh
+export DOCKER_HOST="$(docker context inspect "$(docker context show)" --format '{{.Endpoints.docker.Host}}')"
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+```
 
 ```sh
 (cd game-core && ./gradlew clean build)
@@ -60,52 +67,13 @@ cp -R "$LEGACY_DIR/src" "$LEGACY_TEST_DIR/src"
 
 ## 正式账号 HTTP 联调
 
-R2 在注册成功后需要另行登录。同一账号密码登录会替换旧会话。Token 固定有效，默认两小时，过期后重新登录。样例字段和错误码见[正式账号 HTTP](PROTOCOL.md#r2-auth)。
+注册成功后需要另行登录。同一账号密码登录会替换旧会话。Token 默认有效两小时，过期后重新登录。手工联调使用专用开发库和测试账号，按 HTTP 样例依次注册、登录、查询 `/me`、退出并复查 401。相同 username 重复注册为 409，已有账号可直接登录。[正式账号 HTTP 样例](PROTOCOL.md#http-联调样例)
 
-在已启动的本机专用开发库上，可以在交互式 Python 中粘贴以下代码，输入一个新的测试 username 和符合 15–64 码点规则的测试密码。凭据只保存在进程内，不出现在命令参数、终端输出或文件中。不要在公开/共享网络明文使用此样例；共享服务使用已配置证书的 HTTPS。
+从仓库根目录运行账号闭环测试。Java 客户端访问随机端口的 Tomcat，账号在测试创建的 MySQL 8.4.7 容器中，Bearer 由测试进程持有。
 
-```python
-import getpass
-import json
-import urllib.error
-import urllib.request
-
-base = "http://127.0.0.1:8080/api/v1"
-username = input("新测试 username: ")
-nickname = input("nickname: ")
-password = getpass.getpass("测试密码（15–64 码点）: ")
-
-def call(method, path, payload=None, access=None, expected=200):
-    headers = {}
-    body = None
-    if payload is not None:
-        body = json.dumps(payload, ensure_ascii=True).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    if access is not None:
-        headers["Authorization"] = "Bearer " + access
-    request = urllib.request.Request(base + path, data=body, headers=headers, method=method)
-    try:
-        response = urllib.request.urlopen(request, timeout=10)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        content = response.read()
-        result = json.loads(content) if content else None
-        if response.status != expected:
-            code = result.get("code", "UNKNOWN") if isinstance(result, dict) else "UNKNOWN"
-            raise RuntimeError(f"HTTP {response.status}: {code}")
-        print(method, path, response.status)
-        return result
-
-player = call("POST", "/auth/register", {"username": username, "password": password, "nickname": nickname}, expected=201)
-tokens = call("POST", "/auth/login", {"username": username, "password": password})
-assert call("GET", "/me", access=tokens["accessToken"])["playerId"] == player["playerId"]
-call("POST", "/auth/logout", access=tokens["accessToken"], expected=204)
-call("GET", "/me", access=tokens["accessToken"], expected=401)
-del password, tokens
+```sh
+(cd game-server && ./gradlew test --tests '*AuthHttpIntegrationTest.registrationLoginMeAndBearerLogoutRoundTripKeepsIdentity' --no-daemon)
 ```
-
-相同 username 重复注册为 409，换新测试名或单独用原密码登录；不要通过改 nickname 创建“同一个玩家”。该手工样例不替代自动化测试。本轮自动化实际使用随机端口嵌入式 Tomcat 与 MySQL 8.4.7 Testcontainers，详见导航中的测试结果。
 
 服务默认开启单进程 IP 和账号失败限流和密码运算队列。测试主闭环为隔离并发场景提高部分限额，但 `AuthRateLimitHttpTest` 使用全部默认限额验证真实 HTTP 429、Retry-After 和冷却边界。生产配置没有测试旁路。服务器只信任真实 TCP 对端地址，代理接入应另做明确设计。
 
@@ -119,9 +87,9 @@ git switch -c feature/server-room-lifecycle
 git push -u origin HEAD
 ```
 
-本轮是明确授权的 stacked PR 例外：`feature/server-account-auth` 以 `feature/server-account-persistence` 为 base，避免重复 A1 差异；不自动合并或关闭 #11/#12。其他任务仍按下面的一般流程。
+上面的命令用于独立任务。依赖未合并功能的任务以已验证的父分支提交为起点，PR base 指向父分支。R5 的 base 为 R4，B06-B 至 R4 的历史依赖见 Git 跟踪。合并前刷新远端引用，确认 base 是 head 的祖先，再核对 `git log <base SHA>..HEAD` 与 PR 的改动范围。[当前集成顺序](server/GIT_INTEGRATION_TRACKER.md#r5-integration)
 
-Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 base 的 PR，填写任务编号、变更范围和实际测试结果，由另一位组员审核后合并。两位成员分别验证仓库访问权限。暂时无法访问私有仓库时，可在双方认可的私密渠道交接 Git bundle，保留各自提交与分支。合并后回到 `main` 执行 `git pull --ff-only origin main`，再开始下一项任务。长分支可在当前任务分支执行 `git fetch origin` 和 `git merge origin/main` 同步。
+PR 写明任务编号、改动和实际测试，由另一位组员审核。两位成员分别验证仓库访问权限。暂时无法访问私有仓库时，可在双方认可的私密渠道交接 Git bundle。独立任务合并后更新本地 `main`，依赖任务按 Git 跟踪记录顺序集成。
 
 当移动、碰撞、难度、输入或快照需要两端共用时，在 `game-core/` 修改并在 PR 中标明影响。公共接口及协议需双方审核，关联文档、测试和 JSON 样例一同提交。涉及本地 UI 或传输、持久化的改动留在各自模块。
 
@@ -138,7 +106,7 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-在 R4 分支启动服务。两个独立测试账号先各自登录，用各自的 Authorization 请求头连接 `ws://127.0.0.1:8080/ws/v2/battle`。A 发 CREATE，B 用返回的房间码 JOIN。双方 READY 后由房主 START。两端首先比较 tick 0 的完整世界，以各自的 seq 发送 MOVE 和 DASH。结束后校验相同 matchId、finalTick 和两人实际分数，再开下一局。断线使用原 Token 新握手，只读第一条 STATE 即能看到原世界或可领取的结算。[逐条可解析的消息](server/R4-C_WebSocket_v2_STATE与Android接入.md)
+在当前 R5 联调分支启动服务。两个独立测试账号先各自登录，用各自的 Authorization 请求头连接 `ws://127.0.0.1:8080/ws/v2/battle`。A 发 CREATE，B 用返回的房间码 JOIN。双方 READY 后由房主 START。两端首先比较 tick 0 的完整世界，以各自的 seq 发送 MOVE 和 DASH。结束后校验相同 matchId、finalTick 和两人实际分数，再开下一局。断线使用原 Token 新握手，第一条 STATE 给出当前场景，原对局仍在运行或自然结果可领取时返回 RUNNING 或 ENDED。[逐条可解析的消息](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 在 game-server 目录执行真实本机双端回归，需要 Docker Desktop 和已缓存的 Gradle 依赖。
 

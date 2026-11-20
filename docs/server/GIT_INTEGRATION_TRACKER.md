@@ -1,6 +1,6 @@
 # Git 集成跟踪与历史收据
 
-**当前交付（2026-11-20）**　R4-B 已保存可回退的 v1 提交。R4-C 和最终文档继续使用同一个 Draft，base 为 R3。[R4 提交与验证记录](#r4-integration) · [Draft PR #33](https://github.com/kun520c/aircraft-war-android/pull/33)
+**当前交付（2026-11-20）**　R5 分支 `review/r5-final-acceptance` 以 R4 Draft #33 为 base。R4-B 保存独立 v1 回退点，R4-C 建立当前 v2。历史测试按各阶段记录。[R5 集成顺序](#r5-integration) · [R4 提交与验证记录](#r4-integration)
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -184,3 +184,11 @@ R4 沿用 Draft #33，head 分支为 refactor/r4-delivery-simplification，base 
 - [7325ca0](https://github.com/kun520c/aircraft-war-android/commit/7325ca0aa7bdfa69662b28ea6dacfdd31695b5a6) 单独验证 Jackson 编码失败后另一端仍在原局。最后一个提交汇总协议、源码与收据，其完整 SHA 记录在 PR 正文和本地交付证据。
 
 [阶段与最终回归收据](R4_完整重构交付与测试收据.md) · [Draft PR #33](https://github.com/kun520c/aircraft-war-android/pull/33)
+
+<a id="r5-integration"></a>
+
+## 2026-11-20 R5 独立验收
+
+核对的远端 main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`。#23～#33 均为 Open / Draft，GitHub 对各自现有 base 报告可合并。每项 base SHA 都是其 head 的祖先，上一项 head 分支是下一项 base。依赖从 #23 顺序到 #33，再到 R5。#24/#25 虽然主要是文档，也处于 #26 的祖先链。
+
+R5 从 #33 的 `d92c14a5e4e61d832b4362907d851dedeb206582` 创建，普通提交可逐项审查。合并前应先取得双方对公共 Core 和 v2 约定的审核。按编号从主线端依次集成，每次用保留祖先的 merge commit，复核合并后的 `main`、后续 PR 的 base、差异和完整构建。遇到主线变动、冲突或审批缺失时，暂停对应 PR 并复核。现有分支与回退点继续保留。[各 PR 的 SHA、差异范围及门槛](R5_最终验收与Java简洁性审查.md#r5-git)

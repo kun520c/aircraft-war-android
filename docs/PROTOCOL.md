@@ -1,6 +1,6 @@
 # 联机协议与成绩 REST 规划
 
-R4 分支的账号接口使用 HTTP v1，战斗使用 WebSocket v2。Android 对接分支为 `refactor/r4-delivery-simplification`。旧战斗地址拒绝升级。[R4-C 完整消息示例与接入指南](server/R4-C_WebSocket_v2_STATE与Android接入.md)
+R4 建立账号 HTTP v1、战斗 WebSocket v2 基线。当前 Android 联调分支 `review/r5-final-acceptance` 沿用该契约，旧战斗地址拒绝升级。[完整消息示例与接入指南](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [R5 验收](server/R5_最终验收与Java简洁性审查.md)
 
 <a id="r2-auth"></a>
 ## 正式账号 HTTP
