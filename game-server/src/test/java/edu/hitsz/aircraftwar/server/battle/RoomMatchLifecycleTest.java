@@ -179,8 +179,11 @@ class RoomMatchLifecycleTest {
         assertThat(lobby.host().box().poll()).isInstanceOf(BattleFrame.Running.class);
         assertThat(match.settledWorld.getTick()).isOne();
         if (fault.equals("replace")) {
-            assertThat(rooms.connected(connections.binding(guest.id()), true).state().matchId())
-                    .isEqualTo(match.loop.matchId);
+            var resumed = rooms.connected(connections.binding(guest.id()), true);
+            assertThat(resumed.roomId()).isEqualTo(lobby.id());
+            assertThat(resumed.state().phase()).isEqualTo(RoomPhase.RUNNING);
+            assertThat(rooms.currentMatch(resumed.roomId())).isSameAs(match);
+            assertThat(resumed.recipients()).containsExactly(connections.find(guest.id()));
             MatchTestSupport.disconnect(rooms, connections, guest.id(), connections.find(guest.id()));
         }
         clock.advance(java.time.Duration.ofSeconds(30));

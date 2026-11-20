@@ -83,8 +83,8 @@ class RoomManagerPhaseTest {
         RoomManager.Update closed = rooms.leave(host.playerId(), hostSession, id);
 
         assertThat(closed.roomId()).isEqualTo(id);
-        assertThat(closed.state().state()).isEqualTo("CLOSED");
-        assertThat(closed.state().matchId()).isNull();
+        assertThat(closed.state().phase()).isEqualTo(RoomPhase.CLOSED);
+        assertThat(rooms.currentMatch(closed.roomId())).isNull();
         assertThat(closed.state().members()).isEmpty();
         assertThat(closed.recipients()).containsExactly(hostSession, guestSession);
         rejected("INVALID_STATE", () -> rooms.join(guest, id));

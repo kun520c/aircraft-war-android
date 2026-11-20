@@ -9,6 +9,7 @@ import java.net.http.WebSocketHandshakeException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -217,8 +218,13 @@ class BattleWebSocketIntegrationTest extends OnlineAuthorizationSupport {
         JsonNode created = exchange(host, command("CREATE", null, 1, "{\"difficulty\":\"MEDIUM\"}"));
         String room = created.path("roomId").asText();
         assertRoom(created, "WAITING", 1);
+        assertThat(created.properties()).extracting(Map.Entry::getKey)
+                .containsExactlyInAnyOrder("type", "phase", "roomId", "difficulty", "hostPlayerId", "members");
         assertThat(created.path("hostPlayerId").asText()).isEqualTo(players.getFirst().toString());
-        assertThat(created.path("members").get(0).path("nickname").asText()).isEqualTo("同名玩家");
+        JsonNode hostMember = created.required("members").get(0);
+        assertThat(hostMember.properties()).extracting(Map.Entry::getKey)
+                .containsExactlyInAnyOrder("playerId", "nickname", "ready", "online");
+        assertThat(hostMember.required("nickname").asText()).isEqualTo("同名玩家");
         assertRoom(exchange(guest, command("JOIN", room, 1, "{}")), "WAITING", 2);
         assertRoom(receive(host), "WAITING", 2);
         assertError(exchange(third, command("JOIN", room, 1, "{}")), "ROOM_FULL", 1L);

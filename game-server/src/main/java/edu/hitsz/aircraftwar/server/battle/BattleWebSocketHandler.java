@@ -169,53 +169,56 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             return;
         }
 
-        JsonNode request = null;
-        boolean oversized = message.getPayload().getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES;
-        if (!oversized) {
-            try { request = reader.readTree(message.getPayload()); }
-            catch (JsonProcessingException invalidJson) { /* handled as invalid envelope below */ }
-        }
-        JsonNode parsed = request;
-        if (connections.find(state.binding.player().playerId()) != session) {
-            requestClose(session, ConnectionRegistry.REPLACED);
-            return;
-        }
+        String payload = message.getPayload();
+        boolean oversized = payload.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES;
+        JsonNode request = oversized ? null : parseRequest(payload);
         try {
-            Deferred claimed = processCurrent(session, state, parsed, oversized);
-            if (claimed != null) executeDeferred(session, state, claimed);
+            Deferred claimed = processCurrent(session, state, request, oversized);
+            if (claimed != null) executeDeferred(state, claimed);
         } catch (AuthFailure invalid) {
-            rejectAuthorization(session, state, parsed, "UNAUTHENTICATED", CloseStatus.POLICY_VIOLATION);
+            rejectAuthorization(state, request);
         }
         if (!connections.isCurrent(state.binding.player().playerId(), session)) {
             requestClose(session, ConnectionRegistry.REPLACED);
         }
     }
 
+    private JsonNode parseRequest(String payload) {
+        try {
+            return reader.readTree(payload);
+        } catch (JsonProcessingException invalidJson) {
+            return null; // The normal envelope check sends INVALID_INPUT without echoing the payload.
+        }
+    }
+
     private Deferred processCurrent(WebSocketSession session, ConnectionState state, JsonNode request,
             boolean oversized) {
         synchronized (connections) {
-            if (connections.isCurrent(state.binding.player().playerId(), session) && !stopping && session.isOpen() && !state.box().closed()) {
-                expireRooms();
-                if (connections.battleAccess(state.binding.player().playerId(), session, clock.instant()) != state.binding) {
-                    throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
-                }
-                if (oversized) enqueueClose(state, CloseStatus.TOO_BIG_TO_PROCESS);
-                else return processMessage(session, state, request);
+            var playerId = state.binding.player().playerId();
+            if (!connections.isCurrent(playerId, session) || stopping || !session.isOpen() || state.box().closed()) {
+                return null;
             }
+            expireRooms();
+            if (connections.battleAccess(playerId, session, clock.instant()) != state.binding) {
+                throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            }
+            if (oversized) {
+                enqueueClose(state, CloseStatus.TOO_BIG_TO_PROCESS);
+                return null;
+            }
+            return processMessage(session, state, request);
         }
-        return null;
     }
 
-    private void requireUnexpired(java.time.Instant deadline) {
+    private void requireUnexpired(Instant deadline) {
         if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
     }
 
-    private void rejectAuthorization(WebSocketSession session, ConnectionState state, JsonNode request,
-            String code, CloseStatus closeStatus) {
+    private void rejectAuthorization(ConnectionState state, JsonNode request) {
         synchronized (connections) {
-            if (connections.isCurrent(state.binding.player().playerId(), session) && !state.box().closed()) {
-                sendError(state, code, "请重新认证并建立连接", safeSequence(request));
-                enqueueClose(state, closeStatus);
+            if (connections.isCurrent(state.binding.player().playerId(), state.binding.session()) && !state.box().closed()) {
+                sendError(state, "UNAUTHENTICATED", "请重新认证并建立连接", safeSequence(request));
+                enqueueClose(state, CloseStatus.POLICY_VIOLATION);
             }
         }
     }
@@ -258,11 +261,10 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     }
 
     private Deferred processBusiness(WebSocketSession session, ConnectionState state, JsonNode request, long requestSeq) {
-        String type = request.path("type").textValue();
         String roomId = request.path("roomId").textValue();
-        var binding = state.binding;
+        ConnectionRegistry.Binding binding = state.binding;
         var id = binding.player().playerId();
-        switch (type) {
+        switch (request.path("type").textValue()) {
             case "PING" -> {
                 fields(request);
                 enqueue(state, new BattleFrame.Pong(requestSeq, clock.millis()));
@@ -273,35 +275,43 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                 requireUnexpired(binding.player().expiresAt());
                 broadcast(rooms.create(binding.player(), request.get("difficulty").textValue()), session);
             }
-            case "JOIN", "READY", "START" -> {
+            case "JOIN" -> {
                 requireRoomId(roomId);
-                if (type.equals("READY")) {
-                    fields(request, "roomId", "ready");
-                    require(request.path("ready").isBoolean(), "ready 必须是布尔值");
-                } else fields(request, "roomId");
+                fields(request, "roomId");
                 requireUnexpired(binding.player().expiresAt());
-                if (type.equals("START")) return new Deferred(type, roomId, requestSeq, binding, null);
-                var update = type.equals("JOIN") ? rooms.join(binding.player(), roomId)
-                        : rooms.ready(id, session, roomId, request.get("ready").booleanValue());
-                broadcast(update, session);
+                broadcast(rooms.join(binding.player(), roomId), session);
             }
-            case "MOVE", "DASH" -> {
-                boolean move = type.equals("MOVE");
-                if (move) {
-                    fields(request, "matchId", "axisX", "axisY");
-                    require(request.path("axisX").isNumber() && request.path("axisY").isNumber(), "移动轴必须为数值");
-                } else fields(request, "matchId");
-                var match = rooms.controlledMatch(binding, matchId(request));
-                match.loop.submit(move ? PlayerInput.move(match.loop.roomId, match.loop.matchId, binding, requestSeq,
-                        request.get("axisX").doubleValue(), request.get("axisY").doubleValue())
-                        : PlayerInput.dash(match.loop.roomId, match.loop.matchId, binding, requestSeq));
+            case "READY" -> {
+                requireRoomId(roomId);
+                fields(request, "roomId", "ready");
+                require(request.path("ready").isBoolean(), "ready 必须是布尔值");
+                requireUnexpired(binding.player().expiresAt());
+                broadcast(rooms.ready(id, session, roomId, request.get("ready").booleanValue()), session);
+            }
+            case "START" -> {
+                requireRoomId(roomId);
+                fields(request, "roomId");
+                requireUnexpired(binding.player().expiresAt());
+                return new Deferred("START", roomId, requestSeq, null);
+            }
+            case "MOVE" -> {
+                fields(request, "matchId", "axisX", "axisY");
+                require(request.path("axisX").isNumber() && request.path("axisY").isNumber(), "移动轴必须为数值");
+                RoomGameLoop loop = rooms.controlledMatch(binding, matchId(request)).loop;
+                loop.submit(PlayerInput.move(loop.roomId, loop.matchId, binding, requestSeq,
+                        request.get("axisX").doubleValue(), request.get("axisY").doubleValue()));
+            }
+            case "DASH" -> {
+                fields(request, "matchId");
+                RoomGameLoop loop = rooms.controlledMatch(binding, matchId(request)).loop;
+                loop.submit(PlayerInput.dash(loop.roomId, loop.matchId, binding, requestSeq));
             }
             case "LEAVE" -> {
                 requireUnexpired(binding.player().expiresAt());
                 if (request.has("matchId")) {
                     fields(request, "matchId");
                     var match = rooms.controlledMatch(binding, matchId(request));
-                    return new Deferred(type, match.loop.roomId, requestSeq, binding, match);
+                    return new Deferred("LEAVE", match.loop.roomId, requestSeq, match);
                 }
                 fields(request, "roomId");
                 requireRoomId(roomId);
@@ -338,12 +348,14 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         require(roomId != null && roomId.matches("[A-Za-z0-9_-]{12}"), "需要有效的 12 位房间码");
     }
 
-    private void executeDeferred(WebSocketSession session, ConnectionState state, Deferred command) {
+    private void executeDeferred(ConnectionState state, Deferred command) {
+        ConnectionRegistry.Binding binding = state.binding;
+        WebSocketSession session = binding.session();
         try {
             if (command.type().equals("START")) {
-                matches.start(command.roomId(), session, command.binding());
+                matches.start(command.roomId(), session, binding);
             } else {
-                matches.cancelParticipant(command.match(), command.binding());
+                matches.cancelParticipant(command.match(), binding);
             }
             synchronized (connections) { recordActivity(state); }
         } catch (RoomManager.RoomException invalid) {
@@ -413,7 +425,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     }
 
     private void broadcast(RoomManager.Update update, WebSocketSession admitted) {
-        if (update == null || update.state().state().equals("RUNNING")) return;
+        if (update == null || update.state().phase() == RoomPhase.RUNNING) return;
         var waiting = new BattleFrame.Waiting(update.roomId(), update.state());
         for (var socket : update.recipients()) {
             var state = state(socket);
@@ -642,5 +654,5 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         ConnectionOutbox box() { return binding.outbox(); }
     }
 
-    private record Deferred(String type, String roomId, long seq, ConnectionRegistry.Binding binding, RoomMatch match) { }
+    private record Deferred(String type, String roomId, long seq, RoomMatch match) { }
 }

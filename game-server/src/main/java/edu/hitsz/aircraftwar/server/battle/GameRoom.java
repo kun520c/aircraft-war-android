@@ -121,7 +121,5 @@ final class GameRoom {
 
     record MemberView(UUID playerId, String nickname, boolean ready, boolean connected) { }
 
-    record State(String state, String difficulty, UUID hostPlayerId, String matchId,
-            List<MemberView> members, int heartbeatIntervalMs, Integer heartbeatTimeoutMs,
-            long reconnectGraceMs) { }
+    record State(RoomPhase phase, String difficulty, UUID hostPlayerId, List<MemberView> members) { }
 }

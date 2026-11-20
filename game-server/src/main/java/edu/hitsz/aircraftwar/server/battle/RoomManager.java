@@ -457,8 +457,7 @@ public class RoomManager {
         for (GameRoom.Member member : room.members.values()) {
             members.add(new GameRoom.MemberView(member.player.playerId(), member.player.nickname(), member.ready, transport(member) != null));
         }
-        GameRoom.State state = new GameRoom.State(room.phase().name(), room.difficulty,
-                room.hostPlayerId, room.matchId(), List.copyOf(members), 10_000, HEARTBEAT_TIMEOUT_MS, RECONNECT_GRACE_MS);
+        GameRoom.State state = new GameRoom.State(room.phase(), room.difficulty, room.hostPlayerId, List.copyOf(members));
         return new Update(room.roomId, state, List.copyOf(recipients));
     }
 
