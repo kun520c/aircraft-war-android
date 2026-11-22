@@ -137,17 +137,24 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-当前后端已提供账号 HTTP、WebSocket 握手/PING/PONG 和 WAITING 大厅，Android 尚未联合验收。可先以两个支持自定义 Header 的 WebSocket 测试客户端验证后端：分别注册并登录两个不同 username，各自以 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。真实跨端联调仍需 Android 客户端、网络可达及双方协议评审；共享测试服务器须验证 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
+B06-D 分支已开放最小战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
 
-1. 客户端一发送 `CREATE_ROOM` 并从 `ROOM_STATE` 读取房间码，客户端二以该房间码发送 `JOIN_ROOM`。
-2. 两端分别发送 `READY` 并核对 `ROOM_STATE`；每条连接按本连接的上行 `seq` 递增。`START_GAME` 当前仍返回 `INVALID_INPUT`，后续网络步骤待 B06-D 接线及验收。
-3. B06-D 就绪后，用 `GAME_STARTED` 给出的 `matchId` 发送移动输入，比对同一 `matchId`、`tick` 的玩家状态及结束结果。B07 就绪后再验证冲刺、共享 Boss、伤害和个人得分。
+1. A CREATE_ROOM，B 以返回 roomId JOIN_ROOM；双方分别 READY。上行 seq 各自从 1 开始并严格递增。
+2. A START_GAME，roomId 为当前房间，payload={}。双方核对 GAME_STARTED 的真实 matchId、512×768、40 ms。
+3. 两端各发 MOVE_INPUT，观察同局 SNAPSHOT 中两架飞机向各自方向移动；松杆发 (0,0)，单次方向超过 250 ms 后停止。比较同 tick 的完整两玩家状态。
+4. ACTION_INPUT/DASH 当前仅 FIFO 消费，不应出现额外位移或冷却。不得用客户端假动画宣布冲刺已完成。
+5. 一人 LEAVE_ROOM，仍有效的原连接收到 ranked=false、results=[] 的 GAME_ENDED。封闭本局并停止操作，双方可重新建房；旧 matchId 拒绝。
+6. 验证 RUNNING 断线、替换及认证撤销会安全终止；失效连接按关闭收尾，健康同伴接结束。当前只有 WAITING 的 30 秒 RESUME，不支持战斗恢复。
 
-B06-C 可在服务端运行 `RoomMatchIntegrationTest`，自动通过真实 HTTP 注册/登录、隔离 MySQL、两条 WebSocket 和 WAITING READY 建房，再从可信 `RoomMatchService.start` 启动内部对局。所得事件从服务端内部队列读取。源码入口、专项命令和红绿证据见 [B06-C 指南](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)。
-4. B09 就绪后断开其中一个客户端，用其原会话重连并发送 `RESUME`。确认进行中对局收到房间状态、对局元数据和全量快照，已结束对局收到同一份结算。
+自动化真实 HTTP/MySQL/双 WebSocket 的完整入口：在 `game-server/` 执行（依赖齐全可加 --offline）：
 
-初始化阶段可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。账号 HTTP、后端 WebSocket/WAITING 大厅已有自动化验证；Android 真机联调、WSS 与战斗网络仍待各自验收。
+```sh
+./gradlew test --tests '*BattleNetworkIntegrationTest' --no-daemon --console=plain
+```
 
+测试自动创建隔离 Testcontainers MySQL，不需要启动个人数据库或 bootRun。`BattleNetworkConcurrencyTest` 是可控 Mock Session 与门闩实验，用于发送阻塞、队列上限、终止顺序及失败，不等同于真实慢 socket 性能测试。B06-C 的 `RoomMatchIntegrationTest` 保留内部授权/调度测试，测试中独占内部事件队列；生产和 B06-D 网络套件使用真实 Spring 消费者。完整日志、XML、源码 SHA 和未测项见 [B06-D 指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)。
+
+Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 再验证共享 Boss 与权威结算，B09 再验证战斗恢复，B10 再验证榜单。
 
 ## 阶段完成的文档与证据门禁
 

@@ -1,11 +1,11 @@
 # Android 与 Java 后端交接指南
 
-更新：2026-11-15。读者是 Android 负责人及其编程工具。网络字段、错误优先级与版本以 [PROTOCOL.md](PROTOCOL.md) 为权威；本文用于开发导航。v1 是**后端暂定基线，Android 联调待验收**；本仓库目前只有 Android 初始化骨架，队友仓库外的实际进度与协议确认尚未核实。示例中的 token、ID 和时间均为占位值。
+更新：2026-11-16。读者是 Android 负责人及其编程工具。网络字段、错误优先级与版本以 [PROTOCOL.md](PROTOCOL.md) 为权威；本文用于开发导航。v1 是**后端暂定基线，Android 联调待验收**；本仓库目前只有 Android 初始化骨架，队友仓库外的实际进度与协议确认尚未核实。示例中的 token、ID 和时间均为占位值。
 
 ## 先确认交付状态
 
 - #22 安全修复及 #15～#21 已合并；截至 2026-11-15，main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`（业务集成提交 `902403f`）。账号 HTTP、Bearer 握手、PING/PONG、两人 WAITING 大厅和恢复可进行后端联调；B04 状态机、B05/B05.1 输入循环与 B06-A 双玩家世界仍是内部基础。
-- B06-B 在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 实现内部移动和按步快照，尚未进入 main。B06-C 分支已通过真实 Java 客户端和隔离 MySQL 建立 WAITING 房间，由可信内部入口开局、共享调度并回收整局。网络 START_GAME/MOVE_INPUT/ACTION_INPUT 仍返回 INVALID_INPUT，战斗下行待 B06-D。Android 双机、WSS、部署和负载未验收。
+- B06-B 在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 实现内部移动和按步快照，尚未进入 main。B06-C 分支已通过真实 Java 客户端和隔离 MySQL 建立 WAITING 房间，由可信内部入口开局、共享调度并回收整局。B06-D 分支已开放网络 START_GAME/MOVE_INPUT/ACTION_INPUT 与开始/快照/结束下行，实际范围见下节。Android 双机、WSS、部署和负载未验收。
 - 旧授权下一条受保护房间命令会复核数据库并拒绝失效身份，查询失败安全拒绝；没有空闲撤销推送或 PING 数据库检查。当前仅单 JVM 协调保证，不能逐 40ms 查 MySQL。见 [最终集成记录](server/GIT_INTEGRATION_TRACKER.md#g03-s2-integration)。
 
 ## 结构、职责与 Android 顺序
@@ -20,7 +20,7 @@
 6. **A06** 完整单机：按旧规则验收三难度、Boss、道具、升级、冲刺和音效。
 7. **A07** 本地成绩：Room 保存、排序、删除、重启与离线状态；与联网成绩分离。
 8. **A08** 账号及 WebSocket：配置地址，完成注册/登录/安全存储、刷新、握手、心跳和错误处理；先联调 main 已开放范围。
-9. **A09** 房间：后端已具备实测前提，验证两人创建、加入、准备、离开、认证拒绝与 WAITING 恢复；本仓库无对应 Android 实现，队友仓库外进度未核实，联合验收尚无记录。真实开局另依赖后续阶段。
+9. **A09** 房间：后端已具备实测前提，验证两人创建、加入、准备、离开、认证拒绝与 WAITING 恢复；本仓库无对应 Android 实现，队友仓库外进度未核实，联合验收尚无记录。真实开局可使用 B06-D 分支，合并状态以 Git 收口记录为准。
 10. **A10** 联机渲染：先回放示例；B06 后以同局快照展示两人，B07 后加入共享敌机、Boss 和结算。
 11. **A11** 插值与恢复：B09 完成后验证掉线提示、全量状态重建和旧缓存清除；WAITING 恢复不等于战斗恢复。
 12. **A12** 成绩与设备回归：B10 就绪后验收榜单、历史、补传及重试；结合单机、网络和生命周期进行双机测试。
@@ -58,9 +58,9 @@
 - **退出**：停止发送、关闭本机连接并清凭据；HTTP logout 成功表示撤销事务已提交。请求未确认成功时提示“本机已退出，服务器撤销未确认”，不能把失败当成肯定未提交。准备状态在服务端检测旧命令失效、替换或断线时清除，HTTP logout 本身不主动遍历连接。
 - **拒绝与生命周期**：旧房间命令返回 ERROR `UNAUTHENTICATED` / 1008；数据库查询故障为 `AUTH_SERVICE_UNAVAILABLE` / 1011。服务端立即阻止该连接新命令、标记离线并清 ready，WAITING 保留 30 秒；不等待物理关闭回调。ERROR 可能无法送达，1008 还可能是连接替换，不可仅凭关闭码确定认证原因。
 - **恢复**：有效身份新握手后，新连接 seq 从 1 开始，显式 RESUME，应用 ROOM_STATE 后重新准备。保留窗口从服务端识别断线起算，刷新不会重新承诺完整 30 秒；RESUME_EXPIRED 回大厅。旧连接迟到回调不能删除已恢复新连接。
-- **过期时点**：服务器在 cleanup/payload 处理后、受保护房间方法调用前做最终到期判断，`now >= deadline` 拒绝；已准入的短操作允许在截止后完成。不要按客户端收包时间推断授权绕过。B06-C 最终开局取双方的最早期限，运行中失去绑定或到期由内部调度中止。本阶段 Android 仍只使用已开放的大厅与认证接口。
+- **过期时点**：服务器在 cleanup/payload 处理后、受保护房间方法调用前做最终到期判断，`now >= deadline` 拒绝；已准入的短操作允许在截止后完成。不要按客户端收包时间推断授权绕过。B06-C 最终开局取双方的最早期限，运行中失去绑定或到期由内部调度中止。B06-D 另外开放下述最小战斗网络，不能据此假定 Boss 和战斗恢复已经实现。
 
-最终服务端 376、Core 425 项通过，包含真实 MySQL/HTTP/WebSocket；Android 真机、WSS 与多实例未验证。PING 仍可响应不代表旧授权仍有效，不把它当成令牌续期或账号状态探测。
+G03-S2 当时的服务端 376、Core 425 项通过，包含真实 MySQL/HTTP/WebSocket；B06-D 的新回归数据见下述指南。Android 真机、WSS 与多实例未验证。PING 仍可响应不代表旧授权仍有效，不把它当成令牌续期或账号状态探测。
 
 ## 握手、信封、序号与心跳
 
@@ -106,17 +106,31 @@ JSON v1 信封固定七字段：`version`、`type`、`roomId`、`playerId`、`se
 
 `ROOM_STATE` 是完整状态，按下行 seq 应用；成员含 playerId、nickname、ready、connected，房间含 state、difficulty、hostPlayerId、matchId、心跳与恢复参数。两人容量包含断线保留成员，服务端识别断线后 WAITING 保留 30 秒，恢复后需重新准备；新连接必须 RESUME，旧回调不能使新连接离线。房主离开或超时广播 CLOSED，普通成员离开或超时释放位置并重置房主准备。静默网络黑洞当前无法自动识别。按 `ROOM_FULL`、`NOT_IN_ROOM`、`INVALID_STATE`、`RESUME_EXPIRED` 处理；全部以实际服务器返回为准。
 
-## 方向输入、共享世界和未来消息
+## B06-D 可用的最小战斗网络
 
-B05.1 的内部模型使用 `axisX/axisY`，各分量有限且位于 [-1,1]，X 正向右、Y 正向下；零向量为回中。以下是 **未来的网络样例，B06-C 分支仍拒绝 MOVE_INPUT**：
+切到 `feature/b06-d-battle-websocket` 或包含它的后续分支后，A/B 使用不同账号和两条独立 WS 建房、加入、READY。A 发送：
 
 ```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"match-42","axisX":0.6,"axisY":-0.8}}
+{"version":1,"type":"START_GAME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
 ```
 
-B06-B 内部按 40 ms、240 逻辑单位/秒推进。径向长度 ≤ 0.1 停止，死区外归一化。新连接要重新发送方向；MOVE 以服务端入队时刻起算，250 ms 到期，回中发送 (0,0)。50 ms 持杆刷新是未来联调起点，设备手感和网络抖动仍待验证。当前内部循环可生成含小数中心的不可变视图。`playerId` 是账号身份，`matchId` 标识一局，`entityId` 只在局内识别实体；Java 领域快照与未来网络 JSON 使用独立表示。B06-D 需在实际 outbox/发送层保证 GAME_STARTED 先于快照、同局 tick 递增、结束后无迟到快照，补齐主动退出、断线、替换或异常下的最小关闭。客户端按 matchId 封闭已结束对局。详情见 [B06-C 指南](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)。
+双方先收到同一 matchId 的 GAME_STARTED，payload 为 worldWidth=512、worldHeight=768、tickMs=40 及 matchId；之后接收真实 SNAPSHOT。上行继续用各自原始连接 seq，不给战斗另建序号；所有下行同样只维护一套 seq。以真实 GAME_STARTED 返回的 matchId 替换以下占位值：
 
-未来 `GAME_STARTED` 发布局标识和世界参数；`SNAPSHOT` 按 matchId/tick 应用服务器权威完整状态；`GAME_EVENT` 以 matchId/eventId 去重音画；`GAME_ENDED` 按 matchId 幂等展示统一结算。共享 Boss 血量、最后有效伤害、个人得分和排名资格均由服务端权威规则决定，具体规则仍待双方确认。网络字段与提案示例见 [协议](PROTOCOL.md#json-示例)，不是已实现承诺。
+```json
+{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0.6,"axisY":-0.8}}
+```
+
+分量有限且在 [-1,1]，X 向右、Y 向下；长度 ≤0.1 清方向，死区外归一化。40 ms 步按 240 逻辑单位/秒移动，MOVE 入队后方向最长有效 250 ms。松杆发 (0,0)；持杆可先按 50 ms 刷新进行联调，手感和抖动仍待真机测量。输入队列满或限流会返回 INPUT_QUEUE_FULL / RATE_LIMITED，不能用同一 seq 重试；控制超时仍提供停止边界。
+
+**DASH 只按 FIFO 消费，不产生冲刺位移、冷却、命中或特效。** ACTION_INPUT 的 payload 只能是 `{"matchId":"当前局","action":"DASH"}`。前端不要据此播放已完成权威冲刺的效果。
+
+SNAPSHOT 的 tick 在信封中，payload.players 恰有两名玩家。字段为 playerId、整数 entityId、精确中心 x/y、width/height、hp/maxHp、valid；当前出生为 (170,685)、(341,685)，HP=900。enemies/bullets/props 为空数组，boss=null，**没有玩家 score 或完整 Boss 世界**。网络 DTO 与 Java 领域视图分离，客户端按 matchId+递增 tick 应用；跳 tick 是允许的快照丢弃，不是丢失输入的确认。
+
+RUNNING 主动退出沿用 LEAVE_ROOM，当前 roomId、空 payload。GAME_ENDED 携带 matchId、真实生命周期 reason、ranked=false、results=[]；tick 表示最后内部发布步号。没有正式结算、排名成绩或 endedAtMs。收到后幂等封闭本局、停发输入、清方向和插值缓存，忽略旧快照。正常主动退出为 CANCELLED；断线、替换或资格失效为 PARTICIPANT_INELIGIBLE；异常或停机另有 STEP_FAILED/RESULT_FAILED/SCHEDULER_FAILED/SHUTDOWN。COMPLETED 不是 BOSS_DEFEATED。
+
+已撤销/过期的原连接关闭 1008，不绕过授权补发业务消息；被替换旧连接和新连接都不能接收旧局事件。故障网络不保证 GAME_ENDED 必达，关闭信号也应终止本地本局。当前 RUNNING 不保留恢复窗口；WAITING 才可按剩余 30 秒 RESUME。有效连接收到结束后可重新建房；重新认证后建立的新连接也可从大厅开始。
+
+后端提供有界异步发送、同局开始/快照/结束顺序和最小关闭。真实 Java 双客户端路径与 Mock 慢连接分别记录在 [B06-D 指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)；它们不是 Android 真机验收。B07 扩展共享实体、伤害、完整 DASH 与权威结算；B09 扩展恢复；B10 接成绩库和榜单。JSON 全例见 [协议](PROTOCOL.md#json-示例)。
 
 本地单机成绩可先离线保存；在线榜、个人历史及 `POST /api/v1/scores/solo` 均未实现。未来补传保留同一账号、clientMatchId 和内容，失败重试不能生成新 ID；联机成绩由服务器结算，不由客户端自行上报。联机与单机的本地记录及同步状态分别管理。
 
@@ -125,6 +139,6 @@ B06-B 内部按 40 ms、240 逻辑单位/秒推进。径向长度 ≤ 0.1 停止
 1. 确认服务端与测试数据库运行、迁移成功，配置设备可达的地址；手机不能把自己的 `127.0.0.1` 当作电脑。先验证健康检查、网络隔离和防火墙。生产及共享环境使用 HTTPS/WSS。
 2. 两个独立账号注册、登录、查询、刷新及退出；核对 single-flight、丢响应、禁用和旧会话，绝不记录真实凭据。
 3. 双设备用各自 Access 握手、独立 seq 测 PING/PONG、错误与连接替换。同时验证建房、满员、准备、断线/恢复、认证失效清 ready、房主退出及旧回调。
-4. B06/B07/B09 合并后再验证相同 matchId/tick、独立移动、共享 Boss、结束、战斗恢复；B10 后验证同身份离线补传和榜单。记录设备、版本、提交 SHA、步骤、实际结果和未测项。
+4. 基于 B06-D 先验证相同 matchId/tick、两人独立移动、回中/超时停止、最小结束及下一局；B07/B09 后再验证共享 Boss、正式结算与战斗恢复；B10 后验证同身份离线补传和榜单。记录设备、版本、提交 SHA、步骤、实际结果和未测项。
 
 Android AI 应先读取本指南、协议、分工和实际目标分支源码；不要把 Draft、设计示例或测试夹具当作 main 功能，不虚构设备结果，不更改协议或共享规则来让假数据通过。双方确认 API、错误、生命周期和兼容性后再修改共享代码。后端每次改变 Android 可见行为，须在同一 PR 检查并更新 [PROTOCOL.md](PROTOCOL.md)、本指南和 [开发进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，在 PR 写明版本、影响、样例、迁移方式、已测与未测内容，再通知 Android 负责人开展联合验收。

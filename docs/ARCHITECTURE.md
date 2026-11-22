@@ -2,7 +2,7 @@
 
 ## 模块与数据流
 
-- `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移已随 PR #7/#8 合并，包括三档难度、实体/碰撞、射击/道具、Boss、成长/冲刺及不可变世界视图。旧 `CoreWorld` 每世界仍只有一名英雄；B06-A 新增 `SharedWorld` 的双玩家实体、稳定关联与不可变快照，复用现有实体/视图。B06-B Draft 在内部 loop 接入权威移动和按步快照。B06-C 分支把双玩家世界接到内部原子开局和共享调度。战斗网络由 B06-D 接入。见 [B06-A](server/B06_A_SHARED_WORLD_GUIDE.md) 和 [B06-B](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md) 指南。
+- `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移已随 PR #7/#8 合并，包括三档难度、实体/碰撞、射击/道具、Boss、成长/冲刺及不可变世界视图。旧 `CoreWorld` 每世界仍只有一名英雄；B06-A 新增 `SharedWorld` 的双玩家实体、稳定关联与不可变快照，复用现有实体/视图。B06-B Draft 在内部 loop 接入权威移动和按步快照。B06-C 分支把双玩家世界接到内部原子开局和共享调度。B06-D 分支已接入最小战斗网络，game-core 不包含网络 DTO。见 [B06-A](server/B06_A_SHARED_WORLD_GUIDE.md) 和 [B06-B](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md) 指南。
 - `android-app` 负责输入、渲染、生命周期、音频和 Room 本地存储。单机由本地循环调用共享规则；联机将操作提交服务端，按已收到的快照做渲染插值。
 - `game-server` 使用 Java 21 和 Spring Boot。B02-A1 的业务持久化统一采用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5。Repository 委托 Mapper XML 执行 SQL，结果显式映射；JDBC 驱动与 HikariCP 作为底层基础设施保留，生产业务不直接使用 JdbcTemplate。启动需要显式数据库配置。A2/A3 已实现注册、登录、刷新、退出和当前玩家 HTTP，见 [认证设计](server/ACCOUNT_AUTH_REDESIGN.md) 与 [源码导航](server/B02_A2_A3_AUTH_GUIDE.md)。B10 后续负责战绩和排行榜业务。
 - `legacy-desktop` 独立保留。三个新工程的 Gradle 源集及运行时均与该目录隔离。
@@ -25,7 +25,9 @@ HTTP 认证与持久化由 A2/A3 实现；其后的 B02.2-A 已接安全 WebSock
 
 ## 服务端房间所有权
 
-**当前大厅实现：** RoomManager 单例的 synchronized 方法保护房间/玩家双索引；Handler 的连接注册表锁把当前连接校验、房间变更与排队串行化。房间快照/收件人在房间锁内取得，方法返回后仍在注册表锁内入队，网络 send/close 在两把业务锁外。每连接 ArrayBlockingQueue 上限 256，CAS 保证一个发送者，finally 释放后再检查队列。没有独立后台消费者，发送调用线程仍可能被网络阻塞；pendingSends 通知与服务器总连接数没有同样的全局上限。见[工程档案 H-010](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-2)。
+**当前网络实现：** RoomManager Monitor 保护房间/玩家双索引；短临界区沿用 ConnectionRegistry → RoomManager。Handler 认领 START/运行中 LEAVE 的原 seq、Binding 和原运行时后，退出所有 Monitor 与单玩家授权边界，再进入应用服务的最终复核。普通 WAITING 命令仍在单玩家授权内处理。MOVE/ACTION 只按原会话和原 seq 构造 PlayerInput，沿用 loop 的内存准入。
+
+每连接 outbox 容量 256；8 个发送线程、128 个待执行任务、128 条保留发送状态的连接（包括尚未退出的旧发送）。同连接 CAS 只保留一个 drain，无额外 pendingSends 队列。空队列检查和释放发送权同锁进行，消除丢唤醒及停机重提交窗口。实际串行发送才分配全连接 seq；Tomcat 写超时 2000 ms。游戏调度与事件消费都不执行阻塞网络 I/O。详见 [B06-D](server/B06_D_BATTLE_NETWORK_GUIDE.md)。
 
 B04 将成员、双索引和四态转换统一交给 RoomManager Monitor。`GameRoom` 检查调用者持有同一把锁。大厅沿用 `connections → rooms`，认证变更在其外使用玩家段锁。B06-C 内部结束依次进入 FINISHED、CLOSED，并在同一房间临界区释放两个玩家索引。
 
@@ -33,13 +35,17 @@ B06-C 的 `RoomMatchService` 从真实 WAITING 房间捕获候选，在锁外准
 
 内部结果在同一 RoomManager Monitor 内检查当前运行时、递增 tick 并入队。终止封闭结果接纳后回收运行时，已准入的计算可以返回，其迟到结果被拒绝。服务关闭与发布在同一边界排序，取消和执行器关闭在业务锁外。详见 [B06-C 源码指南](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)。
 
-### B06-D、B07、B09、B10 后续设计
+### B06-D 投递与生命周期
 
-WebSocket 线程解析消息、验证连接身份和房间成员资格，把校验过的有界指令入队。由每个房间的逻辑执行者统一处理房间状态、玩家输入、生成、移动、碰撞和结算。多个房间可共用调度线程池，同一房间的步进须串行。准备、退出、断线和重连等状态变更也交由该执行者处理。
+RoomManager 在原子开局时同时保存最小 MatchDelivery，固定原 matchId/roomId 和双方 Binding；不保存世界，不按玩家 ID 重查新连接。结束立即设置投递终止状态，防止已出队或未发送快照迟到；原房间索引仍立即清除。单一 Spring SmartLifecycle 消费者从容量 256 的 FIFO 读取，在 Monitor 外显式映射 DTO，再交每连接 outbox。处理 Ended 后释放上下文，最多保留 256 份。
 
-逻辑步以桌面版 40 ms 为起点。执行者应用输入前复核当前对局和连接，按确定顺序推进生成、移动、碰撞、伤害及结算，再生成不可变快照和事件。掉线保留期、连接替换、结束与回收也由同一执行者处理，避免旧连接的已入队操作作用于恢复后的战场。
+GAME_STARTED 必须先于本局快照；快照 tick 严格递增，关键结束入队时清掉本局积压快照。在途发送可完成，串行发送器保证它不能越过 GAME_ENDED。每次入队和发送准入都复核原 Binding；撤销/到期连接关闭，新连接不接收旧事件。转换或投递异常关闭受影响连接、结束对应局并继续消费；消费者不可恢复故障停止战斗传输并记录日志。停机先停止开局和调度、排入保留结束事件，再排空消费者，限时等待发送，最后关闭连接与执行器。
 
-逻辑循环外异步发送状态和写入 MySQL。慢连接只保留待发送的最新全量快照，房间状态和结束消息按可靠顺序发送，持续积压时关闭连接并走恢复流程。数据库使用同一份结算按对局与玩家去重，两人记录同事务写入。具体字段和恢复顺序见[协议草案](PROTOCOL.md)。
+当前 DTO 仅投影两架飞机，实体空集合/null 有明确语义，没有虚构积分。GAME_ENDED 是无排名生命周期通知，DASH 只有 FIFO 消费。真实 socket 主链与受控 Mock 反压测试分别验证。
+
+### B07、B09、B10 后续设计
+
+B07 在同房世界执行权内扩展敌机、子弹、碰撞、共享 Boss、伤害归属、完整冲刺和权威结算。B09 设计静默黑洞探测、RUNNING 保留/恢复及恢复快照。B10 在循环外将正式成绩按 matchId/playerId 幂等持久化；两人成绩同事务写入。当前没有上述玩法、战斗恢复、外部 MQ 或成绩数据库路径，协议扩展须双方审核。
 
 ## 构建取舍
 
