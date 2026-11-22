@@ -33,6 +33,17 @@ public class AuthRequestReader {
     }
 
     public Map<String, String> read(HttpServletRequest request, int limit, Set<String> fields) {
+        JsonNode root = readObject(request, limit, fields);
+        Map<String, String> values = new HashMap<>();
+        for (String field : fields) {
+            JsonNode value = root.get(field);
+            if (!value.isTextual()) throw new AuthFailure(AuthFailure.Code.INVALID_REQUEST);
+            values.put(field, value.textValue());
+        }
+        return values;
+    }
+
+    public JsonNode readObject(HttpServletRequest request, int limit, Set<String> fields) {
         byte[] bytes;
         try {
             // 不信任 Content-Length；chunked 也最多读取 limit + 1 个字节。
@@ -63,15 +74,10 @@ public class AuthRequestReader {
                 throw new AuthFailure(AuthFailure.Code.INVALID_REQUEST);
             }
 
-            Map<String, String> values = new HashMap<>();
             for (String field : fields) {
-                JsonNode value = root.get(field);
-                if (value == null || !value.isTextual()) {
-                    throw new AuthFailure(AuthFailure.Code.INVALID_REQUEST);
-                }
-                values.put(field, value.textValue());
+                if (!root.hasNonNull(field)) throw new AuthFailure(AuthFailure.Code.INVALID_REQUEST);
             }
-            return values;
+            return root;
         } catch (IOException malformed) {
             // Jackson 异常可能包含原文；不把异常消息、cause 或请求体交给日志与客户端。
             throw new AuthFailure(AuthFailure.Code.INVALID_REQUEST);

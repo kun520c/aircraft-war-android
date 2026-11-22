@@ -1,0 +1,18 @@
+package edu.hitsz.aircraftwar.server.score;
+
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+@Mapper
+public interface ScoreMapper {
+    void insertSolo(@Param("player") String player, @Param("upload") ScoreService.SoloUpload upload);
+
+    ScoreView solo(@Param("player") String player, @Param("match") String match);
+
+    List<ScoreView> leaderboard(@Param("mode") String mode, @Param("difficulty") String difficulty,
+            @Param("offset") int offset, @Param("size") int size);
+
+    List<ScoreView> history(@Param("player") String player, @Param("mode") String mode,
+            @Param("difficulty") String difficulty, @Param("offset") int offset, @Param("size") int size);
+}

@@ -69,10 +69,10 @@ public class SecurityConfiguration {
         http.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(errors).accessDeniedHandler(errors));
         http.authorizeHttpRequests(authorize -> authorize
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout", "/api/v1/scores/solo").authenticated()
                 .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                 .requestMatchers("/api/v1/sessions").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/v1/me").authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/v1/me", "/api/v1/me/matches", "/api/v1/leaderboards").authenticated()
                 .requestMatchers(HttpMethod.GET, "/ws/v2/battle").authenticated()
                 .anyRequest().denyAll());
         http.addFilterBefore(new OpaqueTokenAuthenticationFilter(sessions, errors), AnonymousAuthenticationFilter.class);

@@ -24,6 +24,13 @@ class AuthRestartHttpTest extends AuthHttpTestSupport {
     void recreatedFullSpringContextRejectsOldTokenAndRetainsAccountOverHttp() throws Exception {
         JsonNode registered = register("restart_auth");
         JsonNode tokens = login("restart_auth");
+        String scoreBody = """
+                {"clientMatchId":"offline-42","difficulty":"MEDIUM","score":240,"finishedAtMs":1794224000123}
+                """;
+        var saved = send("/api/v1/scores/solo", "POST", HttpRequest.BodyPublishers.ofString(scoreBody),
+                "Content-Type", "application/json", "Authorization", "Bearer " + value(tokens, "accessToken"));
+        assertThat(saved.statusCode()).isEqualTo(201);
+        long recordId = json.readTree(saved.body()).required("recordId").longValue();
         List<Map<String, Object>> history = jdbc.queryForList("SELECT * FROM flyway_schema_history");
         Clock restartTime = Clock.fixed(clock.instant(), ZoneOffset.UTC);
 
@@ -58,6 +65,19 @@ class AuthRestartHttpTest extends AuthHttpTestSupport {
             var profile = http.send(current, HttpResponse.BodyHandlers.ofString());
             assertThat(profile.statusCode()).isEqualTo(200);
             assertThat(json.readTree(profile.body())).isEqualTo(registered);
+            var historyRequest = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + restartedPort
+                    + "/api/v1/me/matches")).header("Authorization", "Bearer " + fresh).GET().build();
+            var matches = http.send(historyRequest, HttpResponse.BodyHandlers.ofString());
+            assertThat(matches.statusCode()).isEqualTo(200);
+            var score = json.readTree(matches.body()).required(0);
+            assertThat(score.required("id").longValue()).isEqualTo(recordId);
+            assertThat(score.required("finishedAtMs").longValue()).isEqualTo(1794224000123L);
+            var retry = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + restartedPort + "/api/v1/scores/solo"))
+                    .header("Authorization", "Bearer " + fresh).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(scoreBody)).build();
+            var receipt = http.send(retry, HttpResponse.BodyHandlers.ofString());
+            assertThat(receipt.statusCode()).isEqualTo(200);
+            assertThat(json.readTree(receipt.body()).required("recordId").longValue()).isEqualTo(recordId);
         }
 
         // The original context stays alive solely to own the shared test database.
