@@ -1,7 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import edu.hitsz.aircraftwar.core.LogicField;
 import edu.hitsz.aircraftwar.core.world.PlayerAircraftView;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
@@ -198,12 +197,12 @@ class RoomGameLoopTest {
         room.loop().submit(axes(room, host, 2, 0, -1));
         room.loop().submit(dash(room, host, 3));
         switch (invalidation) {
-            case "replace" -> connections.replace(host.player(), openSession(), Instant.MAX);
+            case "replace" -> connections.replace(host.player(), openSession());
             case "remove" -> connections.remove(host.id(), host.session());
             case "closed" -> when(host.session().isOpen()).thenReturn(false);
             case "detach" -> rooms.disconnected(host.id(), host.session());
             case "revoke" -> connections.invalidateBattleAccess(host.id());
-            case "lease generation" -> connections.replace(host.player(), host.session(), Instant.MAX);
+            case "lease generation" -> connections.replace(host.player(), host.session());
             default -> throw new AssertionError(invalidation);
         }
 
@@ -217,18 +216,18 @@ class RoomGameLoopTest {
     }
 
     @Test
-    void exactAccessExpiryDropsQueuedTurnAndKeepsAdoptedMovement() {
+    void sessionExpiryStopsBeforeQueuedTurnCanAdvanceTheWorld() {
         Battle room = runningRoom();
         Pilot host = room.host();
         room.loop().submit(axes(room, host, 1, 1, 0));
         assertAt(view(nextStep(room), host), 179.6, 685);
         room.loop().submit(axes(room, host, 2, 0, -1));
-        when(clock.instant()).thenReturn(host.player().accessExpiresAt());
+        when(clock.instant()).thenReturn(host.player().expiresAt());
         rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 3, 0, -1)));
-        var offline = nextStep(room);
-        assertThat(offline.inputs()).isEmpty();
-        assertAt(view(offline, host), 189.2, 685);
-        assertOfflineThenTimeout(room, 2);
+        var result = nextStep(room);
+        assertThat(result.status()).isEqualTo(Status.INELIGIBLE);
+        assertThat(result.inputs()).isEmpty();
+        assertThat(result.tick()).isOne();
     }
 
     @Test
@@ -405,7 +404,7 @@ class RoomGameLoopTest {
         room.time().advanceMillis(RoomGameLoop.TICK_MILLIS);
         var result = tickPausedBeforeCutoff(room, () -> {
             WebSocketSession replacement = openSession();
-            assertThat(connections.replace(host.player(), replacement, clock.instant().plusSeconds(900))).isSameAs(host.session());
+            assertThat(connections.replace(host.player(), replacement)).isSameAs(host.session());
             assertThat(host.session().isOpen()).isTrue();
             rejected("INVALID_STATE", () -> room.loop().submit(move(room, host, 2)));
             // 新连接尚未绑定 RUNNING 房间，仍然不能提交战斗输入。
@@ -564,12 +563,7 @@ class RoomGameLoopTest {
     @Test
     void battleCommandsRequireAReadyPairAndRunningMatchOnWebSocket() throws Exception {
         ObjectMapper json = new ObjectMapper();
-        var authorization = mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
-        org.mockito.Mockito.doAnswer(call -> {
-            java.util.function.Consumer<Instant> admission = call.getArgument(1);
-            admission.accept(Instant.MAX);
-            return null;
-        }).when(authorization).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        var authorization = mock(edu.hitsz.aircraftwar.server.auth.SessionRegistry.class);
         BattleWebSocketHandler handler = new BattleWebSocketHandler(connections, json, clock, rooms, authorization,
                 new RoomMatchService(connections, rooms, authorization));
         Pilot pilot = pilot("房主");
@@ -647,8 +641,8 @@ class RoomGameLoopTest {
     }
 
     private String readyRoom(Pilot host, Pilot guest) {
-        connections.replace(host.player(), host.session(), host.player().accessExpiresAt());
-        connections.replace(guest.player(), guest.session(), guest.player().accessExpiresAt());
+        connections.replace(host.player(), host.session());
+        connections.replace(guest.player(), guest.session());
         String roomId = rooms.create(host.player(), host.session(), "EASY").roomId();
         rooms.join(guest.player(), guest.session(), roomId);
         rooms.ready(host.id(), host.session(), roomId, true);
@@ -698,8 +692,8 @@ class RoomGameLoopTest {
     }
 
     private Pilot pilot(String nickname) {
-        var player = new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
+        var player = new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(),
+                clock.instant().plusSeconds(900), clock.instant());
         return new Pilot(player, openSession());
     }
 

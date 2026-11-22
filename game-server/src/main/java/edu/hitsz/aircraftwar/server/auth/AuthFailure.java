@@ -8,7 +8,6 @@ public class AuthFailure extends RuntimeException {
         INVALID_PASSWORD(400, "密码格式无效"),
         INVALID_NICKNAME(400, "昵称格式无效"),
         INVALID_CREDENTIALS(401, "账号或密码无效"),
-        INVALID_REFRESH_TOKEN(401, "登录凭据已失效，请重新登录"),
         UNAUTHENTICATED(401, "请提供有效的登录凭据"),
         FORBIDDEN(403, "无权访问此资源"),
         NOT_FOUND(404, "接口不存在"),

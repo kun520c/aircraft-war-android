@@ -1,5 +1,8 @@
 # Aircraft War Android｜复制到新 ChatGPT 的项目上下文
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](../../server/R2_单Token认证.md)。
+
+
 > **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 请用简体中文接手这个两人课程项目：仓库为私有 [kun520c/aircraft-war-android](https://github.com/kun520c/aircraft-war-android)。课程目标是 Android 单机、双人共享战场、实时协作 Boss 战和在线排行榜；我负责 Java 后端，队友负责 Android，双方共同维护共享 Java Core 和协议。请基于实际代码、提交、测试和文档做判断，不依赖旧聊天记录，不把项目目标说成已交付功能。

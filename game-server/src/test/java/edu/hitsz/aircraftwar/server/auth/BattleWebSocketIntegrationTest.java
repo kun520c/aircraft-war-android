@@ -98,7 +98,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         rejected401("?accessToken=" + access + "&playerId=" + value(login, "playerId"));
         rejected401("", "Cookie", "accessToken=" + access);
         rejected401("", "Authorization", "Basic " + access);
-        rejected401("", "Authorization", "Bearer " + value(login, "refreshToken"));
+        rejected401("", "Authorization", "Bearer aw_rt_" + "A".repeat(43));
         rejected401("", "Authorization", "Bearer " + access, "Authorization", "Bearer " + access);
         // 失败的握手不建立注册关系，也不破坏仍有效的凭据。
         assertThat(registry.find(players.getFirst())).isNull();
@@ -115,19 +115,8 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
     @Test
     void logoutRevokedTokenCannotHandshake() throws Exception {
         JsonNode login = account("LogoutPilot");
-        assertThat(logout(value(login, "refreshToken")).statusCode()).isEqualTo(204);
+        assertThat(logout(value(login, "accessToken")).statusCode()).isEqualTo(204);
         rejected401("", "Authorization", "Bearer " + value(login, "accessToken"));
-    }
-
-    @Test
-    void rotatedAccessAndReplayedRefreshCannotHandshake() throws Exception {
-        JsonNode login = account("RotatePilot");
-        var refreshed = refresh(value(login, "refreshToken"));
-        assertThat(refreshed.statusCode()).isEqualTo(200);
-        JsonNode rotated = json.readTree(refreshed.body());
-        rejected401("", "Authorization", "Bearer " + value(login, "accessToken"));
-        assertThat(refresh(value(login, "refreshToken")).statusCode()).isEqualTo(401);
-        rejected401("", "Authorization", "Bearer " + value(rotated, "accessToken"));
     }
 
     @Test
@@ -135,8 +124,7 @@ class BattleWebSocketIntegrationTest extends AuthHttpTestSupport {
         JsonNode oldLogin = account("ReloginPilot");
         JsonNode newLogin = login("ReloginPilot");
         rejected401("", "Authorization", "Bearer " + value(oldLogin, "accessToken"));
-        jdbc.update("UPDATE player_account SET status = 'DISABLED' WHERE player_id = ?",
-                value(newLogin, "playerId"));
+        sessions.disablePlayer(UUID.fromString(value(newLogin, "playerId")));
         rejected401("", "Authorization", "Bearer " + value(newLogin, "accessToken"));
     }
 

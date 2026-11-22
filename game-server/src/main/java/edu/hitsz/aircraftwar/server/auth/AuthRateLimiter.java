@@ -41,10 +41,6 @@ public class AuthRateLimiter {
         take("ip:" + operation + ":" + remoteAddress, limit, duration);
     }
 
-    public void refresh(String sessionId) {
-        take("session:" + sessionId, properties.refreshesPerMinute(), Duration.ofMinutes(1));
-    }
-
     public synchronized void checkLogin(String username) {
         Instant now = clock.instant();
         prune(now);

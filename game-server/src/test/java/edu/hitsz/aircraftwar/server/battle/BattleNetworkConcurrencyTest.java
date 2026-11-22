@@ -5,10 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import java.io.IOException;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,7 +19,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -46,28 +44,12 @@ class BattleNetworkConcurrencyTest {
     private final ObjectMapper json = new ObjectMapper();
     private final AtomicLong nanos = new AtomicLong();
     private final MatchTestSupport.ManualScheduler scheduler = new MatchTestSupport.ManualScheduler();
-    private final AuthTransactions auth = MatchTestSupport.activeAuthorization();
-    private final ThreadLocal<Boolean> singleAuthorization = ThreadLocal.withInitial(() -> false);
+    private final SessionRegistry auth = MatchTestSupport.activeAuthorization();
     private BiFunction<String, List<UUID>, SharedWorld> worlds = (id, ids) -> SharedWorld.create(id, ids, 900);
     private final RoomMatchService matches = spy(new RoomMatchService(registry, rooms, auth, scheduler, nanos::get,
             (id, ids) -> worlds.apply(id, ids)));
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
     private final MatchEventDispatcher dispatcher = new MatchEventDispatcher(rooms, matches, handler, json);
-
-    BattleNetworkConcurrencyTest() {
-        doAnswer(call -> {
-            assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
-            singleAuthorization.set(true);
-            try { call.<Consumer<Instant>>getArgument(1).accept(clock.instant().plusSeconds(900)); }
-            finally { singleAuthorization.remove(); }
-            return null;
-        }).when(auth).withActiveAccess(any(), any());
-        doAnswer(call -> {
-            assertThat(singleAuthorization.get()).isFalse();
-            assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
-            return null;
-        }).when(auth).requireOutsideAuthorizationBoundary();
-    }
 
     @AfterEach void closeWorkers() { dispatcher.stop(); }
 
@@ -213,6 +195,7 @@ class BattleNetworkConcurrencyTest {
     void concurrentClaimedStartsPublishExactlyOneWorldOutsideAuthorizationAndConnectionLocks() throws Exception {
         Lobby lobby = lobby(); Gate building = new Gate(); AtomicBoolean first = new AtomicBoolean(true);
         worlds = (id, ids) -> {
+            assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
             if (first.compareAndSet(true, false)) building.pause();
             return SharedWorld.create(id, ids, 900);
         };
@@ -344,7 +327,7 @@ class BattleNetworkConcurrencyTest {
             var pending = executor.submit(() -> send(lobby.guest, "LEAVE_ROOM", lobby.id, "{}"));
             try {
                 gate.entered();
-                if (rebindSameSession) registry.replace(lobby.guest.player, lobby.guest.session, clock.instant().plusSeconds(900));
+                if (rebindSameSession) registry.replace(lobby.guest.player, lobby.guest.session);
                 else registry.invalidateBattleAccess(lobby.guest.player.playerId());
             } finally { gate.open(); }
             pending.get(5, TimeUnit.SECONDS);
@@ -404,8 +387,8 @@ class BattleNetworkConcurrencyTest {
                 + (room == null ? "null" : "\"" + room + "\"") + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}"));
     }
     private Peer peer(AuthenticatedPlayer existing) throws Exception {
-        var player = existing != null ? existing : new AuthenticatedPlayer(UUID.randomUUID(), "pilot", "玩家", UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
+        var player = existing != null ? existing : new AuthenticatedPlayer(UUID.randomUUID(), "pilot", "玩家", UUID.randomUUID(),
+                clock.instant().plusSeconds(900), clock.instant());
         WebSocketSession session = mock(WebSocketSession.class);
         Peer peer = new Peer(player, session);
         when(session.isOpen()).thenAnswer(call -> peer.open.get());

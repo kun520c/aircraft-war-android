@@ -1,12 +1,12 @@
 # 架构与构建
 
-当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09 和 R1 位于未合并的 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09、R1 和 R2 位于未合并的 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 ## 模块与数据流
 
 - `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移已随 PR #7/#8 合并，包括三档难度、实体/碰撞、射击/道具、Boss、成长/冲刺及不可变世界视图。旧 `CoreWorld` 每世界仍只有一名英雄；B06-A 新增 `SharedWorld` 的双玩家实体、稳定关联与不可变快照，复用现有实体/视图。B06-B Draft 在内部 loop 接入权威移动和按步快照。B06-C 分支把双玩家世界接到内部原子开局和共享调度。B06-D 分支已接入最小战斗网络，game-core 不包含网络 DTO。见 [B06-A](server/B06_A_SHARED_WORLD_GUIDE.md) 和 [B06-B](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md) 指南。
 - `android-app` 负责输入、渲染、生命周期、音频和 Room 本地存储。单机由本地循环调用共享规则；联机将操作提交服务端，按已收到的快照做渲染插值。
-- `game-server` 使用 Java 21 和 Spring Boot。B02-A1 的业务持久化统一采用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5。Repository 委托 Mapper XML 执行 SQL，结果显式映射；JDBC 驱动与 HikariCP 作为底层基础设施保留，生产业务不直接使用 JdbcTemplate。启动需要显式数据库配置。A2/A3 已实现注册、登录、刷新、退出和当前玩家 HTTP，见 [认证设计](server/ACCOUNT_AUTH_REDESIGN.md) 与 [源码导航](server/B02_A2_A3_AUTH_GUIDE.md)。B10 后续负责战绩和排行榜业务。
+- `game-server` 使用 Java 21 和 Spring Boot。B02-A1 的业务持久化统一采用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5。Repository 委托 Mapper XML 执行 SQL，结果显式映射；JDBC 驱动与 HikariCP 作为底层基础设施保留，生产业务不直接使用 JdbcTemplate。启动需要显式数据库配置。R2 将账号持久化与 JVM 会话分开，见 [R2 源码与测试](server/R2_单Token认证.md)。B10 后续负责战绩和排行榜业务。
 - `legacy-desktop` 独立保留。三个新工程的 Gradle 源集及运行时均与该目录隔离。
 
 ## 单机与联机的规则边界
@@ -17,23 +17,21 @@
 
 ## 账号认证与事务边界
 
-注册经有界 JSON Reader、字段校验、Argon2id 编码后，在 AuthTransactions 插入 ACTIVE 账号。A1 的 NULL 凭据记录不激活。登录通过 AuthenticationManager、PasswordLoginProvider、UserDetailsService 与 PasswordEncoder，验证成功后锁玩家复核凭据并替换唯一会话；密码运算不占用行锁。
+注册经有界 JSON Reader、用户名与昵称校验、Argon2id 编码后，通过 MyBatis 事务插入账号。登录由 Spring Security 的 AuthenticationManager 交给 PasswordLoginProvider。锁外验证密码，进入 SessionRegistry.login 的低频账号锁后以一条带账号状态和已验证密码散列条件的 UPDATE 记录登录。账号事务提交成功后发布内存会话。应用内禁用在同一把锁内先撤销会话再更新账号，即使数据库提交结果不明，旧会话也已失效。
 
-每个受保护 HTTP 请求由 OpaqueTokenAuthenticationFilter 读取单一 Bearer Header，查询 token 哈希及账号/会话状态，建立无秘密的 AuthenticatedPlayer 和 SecurityContext。GET `/api/v1/me` 只使用 principal 的 playerId；无 Servlet Session、Basic、表单登录或 Cookie/Query 认证回退。过滤器错误与 Controller 错误分开捕获，使用同一固定 JSON 错误体。
+SessionRegistry 只保留 Token 的 SHA-256 摘要，按摘要和玩家 ID 索引同一个当前会话。Bearer 过滤器从内存取 principal。替换和退出与连接登记共享 ConnectionRegistry 的短临界区。Logout 在区内比较请求已认证的那一份 principal，随后令旧 Binding 失效并结束原 RUNNING。调度任务在业务锁外取消。账号锁仅用于登录最后复核和应用内禁用，游戏线程不会取得它。
 
-刷新、退出与密码登录统一按玩家 → 会话 → refresh 顺序锁定。轮换事务保留已消费哈希用于重放检测；重放撤销先提交，再在事务外返回 401。V2 新建认证表，V1 不变，Mapper 与 Spring 事务共用 DataSource。SecureRandom 原始 token 只出现在成功响应，数据库保存 SHA-256 哈希；密码独立使用 Argon2id。
-
-HTTP 认证与持久化由 A2/A3 实现；其后的 B02.2-A 已接安全 WebSocket，B03-A 已接 WAITING 大厅，这些范围及 G03-S1/S2 已合入 main。具体完成程度统一见[开发进度与路线图](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+默认 TTL 两小时，容量 1024，容量耗尽时先清过期项，仍满时允许现有账号换登，拒绝新账号占位。数据库保留账号、散列和状态，以及旧 Flyway 的历史表。服务重启须重新登录。外部 SQL 或其他实例修改账号不会推送本 JVM 撤销。[HTTP 契约](PROTOCOL.md#r2-auth)
 
 ## 服务端房间所有权
 
-**当前网络实现：** RoomManager Monitor 保护房间/玩家双索引；短临界区沿用 ConnectionRegistry → RoomManager。Handler 认领 START/运行中 LEAVE 的原 seq、Binding 和原运行时后，退出所有 Monitor 与单玩家授权边界，再进入应用服务的最终复核。普通 WAITING 命令仍在单玩家授权内处理。MOVE/ACTION 只按原会话和原 seq 构造 PlayerInput，沿用 loop 的内存准入。
+RoomManager 的监视器保护房间和归属索引。命令使用 `connections → rooms` 的锁顺序。START 与运行中的 LEAVE 携带认领时的原 Binding，锁外准备后在提交时复核。MOVE 和 ACTION 沿用原输入队列的内存准入。
 
 每连接 outbox 容量 256；8 个发送线程、128 个待执行任务、128 条保留发送状态的连接（包括尚未退出的旧发送）。同连接 CAS 只保留一个 drain，无额外 pendingSends 队列。空队列检查和释放发送权同锁进行，消除丢唤醒及停机重提交窗口。实际串行发送才分配全连接 seq；Tomcat 写超时 2000 ms。游戏调度与事件消费都不执行阻塞网络 I/O。详见 [B06-D](server/B06_D_BATTLE_NETWORK_GUIDE.md)。
 
-B04 将成员、双索引和四态转换统一交给 RoomManager Monitor。`GameRoom` 检查调用者持有同一把锁。大厅沿用 `connections → rooms`，认证变更在其外使用玩家段锁。B06-C 内部结束依次进入 FINISHED、CLOSED，并在同一房间临界区释放两个玩家索引。
+B04 将成员、双索引和四态转换统一交给 RoomManager Monitor。`GameRoom` 检查调用者持有同一把锁。大厅沿用 `connections → rooms`，会话变更在同一顺序下使旧 Binding 失效。B06-C 内部结束依次进入 FINISHED、CLOSED，并在同一房间临界区释放两个玩家索引。
 
-B06-C 的 `RoomMatchService` 从真实 WAITING 房间捕获候选，在锁外准备 `SharedWorld`、loop 和预登记任务。按双方授权段号顺序取得锁并查库，最后在 `connections → rooms` 复核原房间版本、READY、绑定和期限，一次发布 RUNNING、matchId、loop、内部开始事件和调度资格。世界计算及复制快照在同房 CAS 内、共享 Monitor 外执行。每步仅使用原批次，`TickResult.inputs()` 用于诊断。
+B06-C 的 `RoomMatchService` 从真实 WAITING 房间捕获候选，在锁外准备 `SharedWorld`、loop 和预登记任务。复核两份当前内存会话，并在 `connections → rooms` 复核原房间版本、READY、绑定和期限，一次发布 RUNNING、matchId、loop、内部开始事件和调度资格。世界计算及复制快照在同房 CAS 内、共享 Monitor 外执行。每步仅使用原批次，`TickResult.inputs()` 用于诊断。
 
 内部结果在同一 RoomManager Monitor 内检查当前运行时、递增 tick 并入队。终止封闭结果接纳后回收运行时，已准入的计算可以返回，其迟到结果被拒绝。服务关闭与发布在同一边界排序，取消和执行器关闭在业务锁外。详见 [B06-C 源码指南](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)。
 
@@ -60,9 +58,9 @@ RoomGameLoop 原 CAS 覆盖输入应用、全部世界计算和不可变快照�
 
 ### B09 原会话恢复与授权续接
 
-一个房间仍只持有原 SharedWorld、loop 和 matchId。Member 保存原 sessionId/authVersion、绝对会话期限及首次离线截止点；Binding 表示当前 Access 与传输资格。正常 Refresh 的事务 beforeCommit 在 `connections → rooms` 下置 pending、标记离线、清除待处理输入并失效旧 Binding；afterCompletion 区分轮换/撤销，事务结果不明也不复活旧 Binding，恢复必须在玩家协调锁内重新查库。撤销提交直接条件结束原局，数据库永不进入 40 ms 游戏循环。
+一个房间持有原 SharedWorld、loop 和 matchId。开局时保存两名成员的 sessionId 与到期时间。传输丢失时清旧输入并标记离线。会话被撤销时同步结束原局，到期则在下一步准入时中止，晚到的世界结果不能发布。
 
-RESUME 沿原低频认证边界，非阻塞 CAS 检查 loop 已计算 tick 与 settledWorld 一致；忙则 SERVER_BUSY，释放共享 Monitor 后由客户端新 seq 重试。同一恢复提交更新 Member、participants、MatchDelivery、Flight 与 outbox，按 ROOM_STATE → GAME_STARTED → 已接纳不可变全量 SNAPSHOT 排队。恢复的有限 DTO 投影在此短提交内完成；JSON 字符串序列化、网络 I/O 和世界计算均在共享 Monitor 外。不跨线程读取可变世界，不复制第二个战场。
+RESUME 在现有连接锁、房间锁内校验原会话与 Binding，非阻塞 CAS 检查 loop 已计算 tick 与 settledWorld 一致；忙则 SERVER_BUSY，释放共享 Monitor 后由客户端新 seq 重试。同一恢复提交更新 Member、participants、MatchDelivery、Flight 与 outbox，按 ROOM_STATE → GAME_STARTED → 已接纳不可变全量 SNAPSHOT 排队。恢复的有限 DTO 投影在此短提交内完成；JSON 字符串序列化、网络 I/O 和世界计算均在共享 Monitor 外。不跨线程读取可变世界，不复制第二个战场。
 
 复用每秒扫描：合法活动静默满 30 秒即撤销连接输入资格，首次确认离线起保留 30 秒。离线飞机沿已采纳方向移动并正常承受伤害，自动射击暂停，已发子弹继续飞行和计分。自然 MatchResult 最多缓存 512 个按账号/原会话隔离的条目，期限为结束后 30 秒与原离线截止的较早者；新建/加入房间和撤销清旧结果。详见 [B09 设计、竞态与证据](server/B09_运行中断线恢复与安全续战.md)。
 

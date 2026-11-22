@@ -1,8 +1,7 @@
 package edu.hitsz.aircraftwar.server.auth;
 
-import edu.hitsz.aircraftwar.server.auth.AuthModels.Tokens;
+import edu.hitsz.aircraftwar.server.auth.AuthModels.LoginResponse;
 import java.util.List;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -16,13 +15,13 @@ public final class PasswordLoginProvider implements AuthenticationProvider {
 
     private final UserDetailsService users;
     private final PasswordEncoder encoder;
-    private final AuthTransactions transactions;
+    private final SessionRegistry sessions;
     private final String dummyHash;
 
-    public PasswordLoginProvider(UserDetailsService users, PasswordEncoder encoder, AuthTransactions transactions) {
+    public PasswordLoginProvider(UserDetailsService users, PasswordEncoder encoder, SessionRegistry sessions) {
         this.users = users;
         this.encoder = encoder;
-        this.transactions = transactions;
+        this.sessions = sessions;
         this.dummyHash = encoder.encode("仅用于未知账号校验的随机占位_" + java.util.UUID.randomUUID());
     }
 
@@ -42,16 +41,7 @@ public final class PasswordLoginProvider implements AuthenticationProvider {
                 throw new BadCredentialsException("账号或密码无效");
             }
 
-            for (int attempt = 0; attempt < 3; attempt++) {
-                try {
-                    Tokens tokens = transactions.login(user);
-                    return new LoginAuthentication(tokens);
-                } catch (DuplicateKeyException collision) {
-                    // 失败事务已完整回滚；只对随机 ID/token 唯一冲突重新签发，最多三次。
-                }
-            }
-
-            throw new AuthFailure(AuthFailure.Code.AUTH_SERVICE_UNAVAILABLE);
+            return new LoginAuthentication(sessions.login(user));
         } finally {
             if (user != null) {
                 user.eraseCredentials();
@@ -69,16 +59,16 @@ public final class PasswordLoginProvider implements AuthenticationProvider {
 
     public static final class LoginAuthentication extends UsernamePasswordAuthenticationToken {
 
-        private final Tokens tokens;
+        private final LoginResponse response;
 
-        private LoginAuthentication(Tokens tokens) {
+        private LoginAuthentication(LoginResponse response) {
             // 密码登录只返回响应，不保存 Servlet 会话；后续 Bearer 请求重新建立安全上下文。
-            super(tokens.playerId(), null, List.of());
-            this.tokens = tokens;
+            super(response.playerId(), null, List.of());
+            this.response = response;
         }
 
-        public Tokens tokens() {
-            return tokens;
+        public LoginResponse response() {
+            return response;
         }
     }
 }

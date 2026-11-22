@@ -1,14 +1,14 @@
 # 飞机大战 Java 后端｜开发进度、阶段安排与待办跟踪
 
-最后更新：2026-11-16（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[协议草案](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
+最后更新：2026-11-19（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[协议草案](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
 
 新对话接手入口：[D02 工程交接包](../handoff/2026-11-15-d02-chatgpt/HANDOFF_INDEX.md)。交接包是 2026-11-15 的基线快照；后续阶段仍以本页、协议、工程档案和实时 Git 状态持续维护。
 
 **当前状态（2026-11-19）**　R1 移动与断线规则已实现，基线为 B09 Draft #29 的 `59b07c1`。当前学习入口是[普通方向的归属](../ARCHITECTURE.md#r1-movement)和[客户端移动契约](../PROTOCOL.md#r1-movement)。
 
-`main` 包含 B01～B06-A 与 G03。B06-B/C/D、B07、B09 和 R1 仍在草稿分支。R2～R5 待实施。R2 再处理认证简化，单 Token、v2 协议均为后续目标。B08 暂缓，B10 排行榜仍在计划中。Android 双真机及个人源码掌握情况另行验收。
+R2 基于 R1 Draft #30，账号会话已切为 JVM 单 Token。v1 战斗、显式 RESUME 和 R1 方向规则继续使用。R3～R5、B10 与 Android 双真机验收待完成。[当前认证与测试](R2_单Token认证.md)
 
-[中文文档导航](../文档导航.md) · [B09 指南与测试证据](B09_运行中断线恢复与安全续战.md) · [Git 当前收据](GIT_INTEGRATION_TRACKER.md#r1-integration)
+[中文文档导航](../文档导航.md) · [B09 指南与测试证据](B09_运行中断线恢复与安全续战.md) · [Git 当前收据](GIT_INTEGRATION_TRACKER.md#r2-integration)
 
 ## 1. 状态和证据口径
 
@@ -41,6 +41,8 @@
 - **源码学习** 已有阅读导航，独立验收待记录。**联调** 数据库基础已在测试容器验证，生产权限/TLS、进程重启恢复和容量待验收。A1 不提供 Android 可调用的独立账号接口。
 
 ### B02-A2/A3 · 正式账号认证
+
+以下为该阶段交付时的历史。当前 HTTP 与会话规则见 [R2 契约](../PROTOCOL.md#r2-auth)。
 
 - **实现** `DONE_MERGED`，2026-11-11。注册、登录、刷新、退出及查询当前玩家。Spring Security 验证身份，Argon2id 存密码哈希，Access/Refresh Token 采用不透明凭据。支持刷新轮换、重放撤销和退出撤销。
 - **Git** `feature/server-account-auth`，[PR #13](https://github.com/kun520c/aircraft-war-android/pull/13) 已合入 main，实现 [590170f](https://github.com/kun520c/aircraft-war-android/commit/590170f19a9c18adc10c4eabcbab5af99a2a5958)。
@@ -236,6 +238,10 @@ cd game-server
 ### R1 · 普通移动与断线（2026-11-19）
 
 房间负责校验新输入。飞机保存最后一次被游戏步采纳的普通方向。清理离线成员的队列后，队友继续战斗，离线飞机按原方向进入后续游戏步。旧指南中的 250 ms 自动停车到 B09 为止。完整构建、真实双客户端 Boss 战和分支提交见 [R1 Git 收据](GIT_INTEGRATION_TRACKER.md#r1-integration)。
+
+### R2 · 单 Token 会话（2026-11-19）
+
+默认两小时到期，单账号同时一个会话。账号仍经 MyBatis 事务访问 MySQL。握手、双人开局和恢复在内存中复核资格，应用内禁用、Logout、重登与到期终止原 RUNNING。R3～R5 的连接归属、自动恢复、全量 STATE 和投递简化待实施。下列 B 阶段条目保留当时的交付口径。[开局与撤销解释](R2_单Token认证.md)
 
 ## 3. 后续任务和验收
 

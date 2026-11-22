@@ -2,7 +2,6 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.server.auth.AuthFailure;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
 import edu.hitsz.aircraftwar.server.auth.OnlineAuthorizationSupport;
 import java.time.Duration;
 import java.util.HashMap;
@@ -12,7 +11,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -35,7 +33,7 @@ import static org.mockito.Mockito.doAnswer;
 class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     @Autowired private RoomManager rooms;
     @MockitoSpyBean private RoomMatchService matches;
-    @MockitoSpyBean private AuthTransactions auth;
+    @MockitoSpyBean private edu.hitsz.aircraftwar.server.auth.AuthMapper accountMapper;
     private final Map<Client, Long> uploads = new IdentityHashMap<>();
     private final Map<Client, Long> downloads = new IdentityHashMap<>();
     private final Map<Client, Map<String, Long>> ticks = new IdentityHashMap<>();
@@ -109,9 +107,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         assertThat(player(first, 1).path("playerId").asText()).isEqualTo(value(lobby.guestTokens, "playerId"));
         assertThat(player(first, 0).path("entityId").asLong()).isNotEqualTo(player(first, 1).path("entityId").asLong());
 
-        AtomicInteger sqlBoundaryCalls = new AtomicInteger();
-        doAnswer(call -> { sqlBoundaryCalls.incrementAndGet(); return call.callRealMethod(); })
-                .when(auth).withActiveAccess(any(), any());
+        org.mockito.Mockito.clearInvocations(accountMapper);
         move(lobby.host, id, 0.6, -0.8);
         move(lobby.guest, id, -1, 0);
         JsonNode moved = snapshotUntil(lobby.host, snapshot -> x(snapshot, 0) > 170 && x(snapshot, 1) < 341);
@@ -139,7 +135,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         move(lobby.host, id, 0, 0);
         JsonNode released = stable(lobby.host, 3);
         assertThat(x(next(lobby.host, "SNAPSHOT"), 0)).isEqualTo(x(released, 0));
-        assertThat(sqlBoundaryCalls).hasValue(0); // Input, idle steps and PING never enter DB authorization.
+        org.mockito.Mockito.verifyNoInteractions(accountMapper); // MOVE, DASH, PING and idle ticks are memory-only.
 
         send(lobby.guest, "LEAVE_ROOM", testRoom, "{}");
         assertEnd(lobby.host, id, "CANCELLED");
@@ -230,7 +226,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"refresh", "logout", "login", "disable", "replay", "replace", "disconnect", "expiry"})
+    @ValueSource(strings = {"logout", "login", "disable", "replace", "disconnect", "expiry"})
     void networkTerminationFollowsCredentialOrConnectionLoss(String mutation) throws Exception {
         Lobby lobby = lobby(true);
         String id = start(lobby);
@@ -239,21 +235,15 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         WebSocketSession old = registry.find(guestId);
         Client replacement = null;
         switch (mutation) {
-            case "refresh" -> assertThat(refresh(value(lobby.guestTokens, "refreshToken")).statusCode()).isEqualTo(200);
-            case "logout" -> assertThat(logout(value(lobby.guestTokens, "refreshToken")).statusCode()).isEqualTo(204);
+            case "logout" -> assertThat(logout(value(lobby.guestTokens, "accessToken")).statusCode()).isEqualTo(204);
             case "login" -> login("net_guest");
-            case "disable" -> auth.disablePlayer(guestId);
-            case "replay" -> {
-                String token = value(lobby.guestTokens, "refreshToken");
-                assertThat(refresh(token).statusCode()).isEqualTo(200);
-                error(refresh(token), 401, "INVALID_REFRESH_TOKEN");
-            }
+            case "disable" -> sessions.disablePlayer(guestId);
             case "replace" -> replacement = connect(lobby.guestTokens, "");
             case "disconnect" -> lobby.guest.socket().sendClose(1000, "test").get(5, TimeUnit.SECONDS);
             case "expiry" -> clock.set(java.time.Instant.parse(value(lobby.guestTokens, "expiresAt")));
             default -> throw new AssertionError(mutation);
         }
-        boolean recoverable = java.util.Set.of("refresh", "replace", "disconnect", "expiry").contains(mutation);
+        boolean recoverable = java.util.Set.of("replace", "disconnect").contains(mutation);
         if (recoverable) {
             RoomMatch running = rooms.currentMatch(testRoom);
             assertThat(running).isNotNull();
@@ -263,7 +253,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             java.time.Instant cutoff;
             synchronized (rooms) { cutoff = running.room.members.get(guestId).reconnectDeadline; }
             clock.set(cutoff.minusMillis(1));
-            if (!mutation.equals("expiry")) { send(lobby.host, "PING", null, "{}"); next(lobby.host, "PONG"); }
+            send(lobby.host, "PING", null, "{}"); next(lobby.host, "PONG");
             if (replacement != null) barrier(replacement);
             clock.set(cutoff);
         }
@@ -289,7 +279,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"refresh", "logout", "login", "disable"})
+    @ValueSource(strings = {"logout", "login", "disable"})
     void claimedNetworkStartCannotCommitAfterCredentialMutation(String mutation) throws Exception {
         Lobby lobby = lobby(true);
         CountDownLatch entered = new CountDownLatch(1);
@@ -297,7 +287,6 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         var rejected = new CompletableFuture<AuthFailure.Code>();
         doAnswer(call -> {
             assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
-            auth.requireOutsideAuthorizationBoundary();
             entered.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
             try {
@@ -311,10 +300,9 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         try {
             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
             switch (mutation) {
-                case "refresh" -> assertThat(refresh(value(lobby.guestTokens, "refreshToken")).statusCode()).isEqualTo(200);
-                case "logout" -> assertThat(logout(value(lobby.hostTokens, "refreshToken")).statusCode()).isEqualTo(204);
+                case "logout" -> assertThat(logout(value(lobby.hostTokens, "accessToken")).statusCode()).isEqualTo(204);
                 case "login" -> login("net_host");
-                case "disable" -> auth.disablePlayer(UUID.fromString(value(lobby.guestTokens, "playerId")));
+                case "disable" -> sessions.disablePlayer(UUID.fromString(value(lobby.guestTokens, "playerId")));
                 default -> throw new AssertionError(mutation);
             }
         } finally { release.countDown(); }

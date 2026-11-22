@@ -1,5 +1,8 @@
 # 源码学习与实习面试交接
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](../../server/R2_单Token认证.md)。
+
+
 > **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [工程档案 V-016 / R-006](../../server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-6) · [G03 P-019](../../server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s1) · [B06-B 指南](../../server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。本页记学习事实，不代替本人独立能力验收；学习状态以后以 V-016 和对应 H/R 原条目持续更新。

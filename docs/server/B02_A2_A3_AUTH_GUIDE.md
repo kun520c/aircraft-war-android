@@ -1,5 +1,8 @@
 # B02-A2/A3：正式玩家认证实现、测试与源码学习导航
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](R2_单Token认证.md)。
+
+
 > **历史阶段记录：** 本文反映 B02-A2/A3 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
 
 日期：2026-11-11（Asia/Shanghai）。开发目录：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android`。分支：`feature/server-account-auth`。本轮停在 HTTP 账号认证，不进入 B02.2、B03，不改 Android/Core 源码。
@@ -44,7 +47,7 @@ TokenCodec 校验类型、长度和规范 Base64URL，然后对完整 token 做 
 
 ## 6. Refresh 轮换与撤销事务
 
-最值得逐行阅读 [AuthTransactions](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java) 和 [AuthMapper.xml](../../game-server/src/main/resources/mapper/auth/AuthMapper.xml)。所有认证写入统一先锁玩家，然后锁会话与 refresh；定位查询不证明会话仍然有效，持锁后要用当前读重新检查。
+最值得逐行阅读 [AuthTransactions](https://github.com/kun520c/aircraft-war-android/blob/5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java) 和 [AuthMapper.xml](../../game-server/src/main/resources/mapper/auth/AuthMapper.xml)。所有认证写入统一先锁玩家，然后锁会话与 refresh；定位查询不证明会话仍然有效，持锁后要用当前读重新检查。
 
 正常刷新把旧 refresh 标记为 used，插入新 refresh 并替换 access 哈希/到期时间，三次写入同一事务。session 的 7 天绝对期限不改变；刷新不增加账号版本或修改 lastLoginAt。检查、随机冲突重试与响应都围绕事务提交边界组织，Mapper 与事务管理器共享 DataSource。
 
@@ -59,7 +62,7 @@ TokenCodec 校验类型、长度和规范 Base64URL，然后对完整 token 做 
 3. [PasswordLoginProvider.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/PasswordLoginProvider.java)：Spring AuthenticationManager 的密码认证分支、统一拒绝与凭据清理。
 4. [SecurityConfiguration.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/SecurityConfiguration.java)：PasswordEncoder、UserDetailsService、Provider/Manager 与完整安全链的装配。
 5. [OpaqueTokenAuthenticationFilter.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/OpaqueTokenAuthenticationFilter.java)：Bearer、SecurityContext 及 Filter 错误边界。
-6. [AuthTransactions.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java)：登录替换、原子刷新、重放提交与幂等退出。
+6. [AuthTransactions.java](https://github.com/kun520c/aircraft-war-android/blob/5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb/game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthTransactions.java)：登录替换、原子刷新、重放提交与幂等退出。
 7. [AuthMapper.xml](../../game-server/src/main/resources/mapper/auth/AuthMapper.xml)：参数绑定、构造器 resultMap、当前读和统一锁顺序。
 8. [AuthTransactionIntegrationTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/auth/AuthTransactionIntegrationTest.java)：用真实 MySQL 故障和 HTTP 并发证明事务行为。
 

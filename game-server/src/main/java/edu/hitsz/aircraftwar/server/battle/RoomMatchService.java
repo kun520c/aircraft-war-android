@@ -2,7 +2,7 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.Difficulty;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.battle.MatchEvent.EndReason;
 import jakarta.annotation.PreDestroy;
 import java.util.List;
@@ -22,25 +22,25 @@ final class RoomMatchService implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(RoomMatchService.class);
     private final ConnectionRegistry connections;
     private final RoomManager rooms;
-    private final AuthTransactions authorization;
+    private final SessionRegistry authorization;
     private final MatchScheduler scheduler;
     private final LongSupplier nanoTime;
     private final WorldFactory worlds;
 
     @Autowired
-    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization) {
+    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, SessionRegistry authorization) {
         this(connections, rooms, authorization, new MatchScheduler(), System::nanoTime,
                 (matchId, players, difficulty) -> SharedWorld.create(matchId, players, difficulty,
                         java.util.concurrent.ThreadLocalRandom.current().nextLong()));
     }
 
-    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization,
+    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, SessionRegistry authorization,
             MatchScheduler scheduler, LongSupplier nanoTime, BiFunction<String, List<UUID>, SharedWorld> worlds) {
         this(connections, rooms, authorization, scheduler, nanoTime,
                 (matchId, players, difficulty) -> worlds.apply(matchId, players));
     }
 
-    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization,
+    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, SessionRegistry authorization,
             MatchScheduler scheduler, LongSupplier nanoTime, WorldFactory worlds) {
         this.connections = connections;
         this.rooms = rooms;
@@ -56,7 +56,6 @@ final class RoomMatchService implements AutoCloseable {
 
     RoomMatch start(String roomId, WebSocketSession requester, ConnectionRegistry.Binding claimed) {
         requireOutsideMonitors();
-        authorization.requireOutsideAuthorizationBoundary();
         RoomManager.StartCandidate candidate;
         synchronized (connections) {
             if (claimed != null && connections.battleAccess(claimed.player().playerId(), requester,
@@ -74,12 +73,10 @@ final class RoomMatchService implements AutoCloseable {
 
         try {
             match.task = Objects.requireNonNull(scheduler.register(() -> step(match)));
-            var players = candidate.participants();
-            authorization.withActiveMatchAccess(players.get(0).player(), players.get(1).player(), deadline -> {
-                synchronized (connections) {
-                    rooms.publishMatch(candidate, match, connections, nanoTime, deadline);
-                }
-            });
+            synchronized (connections) {
+                for (var binding : candidate.participants()) authorization.requireCurrent(binding.player());
+                rooms.publishMatch(candidate, match, connections, nanoTime);
+            }
             return match;
         } finally {
             // An ended match has already transferred its task to the terminator.
@@ -107,7 +104,6 @@ final class RoomMatchService implements AutoCloseable {
 
     void cancelParticipant(RoomMatch match, ConnectionRegistry.Binding requester) {
         requireOutsideMonitors();
-        authorization.requireOutsideAuthorizationBoundary();
         MatchScheduler.Task task;
         synchronized (connections) {
             synchronized (rooms) {

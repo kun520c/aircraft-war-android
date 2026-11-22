@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthHttpTestSupport;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -27,23 +27,17 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
     // This suite owns the internal FIFO; the separate network suite runs the real Spring consumer.
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private MatchEventDispatcher internalConsumer;
-    @Autowired private AuthTransactions auth;
+    @Autowired private SessionRegistry auth;
     @Autowired private BattleWebSocketHandler handler;
     @Autowired private ConnectionRegistry connections;
     @Autowired private RoomManager rooms;
 
     @ParameterizedTest
-    @ValueSource(strings = {"login", "refresh", "logout", "replay", "disable"})
-    void committedMutationFencesOldInputAndOnlyRotationKeepsMatchRecoverable(String mutation) throws Exception {
+    @ValueSource(strings = {"login", "logout", "disable"})
+    void revocationRejectsQueuedInputAndEndsTheOriginalMatch(String mutation) throws Exception {
         register("battle_host");
         register("battle_guest");
         JsonNode tokens = login("battle_host");
-        String replayToken = value(tokens, "refreshToken");
-        if (mutation.equals("replay")) {
-            var refreshed = refresh(replayToken);
-            assertThat(refreshed.statusCode()).isEqualTo(200);
-            tokens = json.readTree(refreshed.body());
-        }
         Pilot host = connect(tokens);
         Pilot guest = connect(login("battle_guest"));
         String roomId = rooms.create(host.player(), host.socket(), "EASY").roomId();
@@ -69,10 +63,8 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
 
             switch (mutation) {
                 case "login" -> login("battle_host");
-                case "refresh" -> assertThat(refresh(value(tokens, "refreshToken")).statusCode()).isEqualTo(200);
-                case "logout" -> assertThat(logout(value(tokens, "refreshToken")).statusCode()).isEqualTo(204);
-                case "replay" -> error(refresh(replayToken), 401, "INVALID_REFRESH_TOKEN");
-                case "disable" -> auth.disablePlayer(host.player().playerId());
+                case "logout" -> assertThat(logout(value(tokens, "accessToken")).statusCode()).isEqualTo(204);
+                case "disable" -> sessions.disablePlayer(host.player().playerId());
                 default -> throw new AssertionError(mutation);
             }
 
@@ -83,21 +75,9 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
                             error -> assertThat(error.code).isEqualTo("INVALID_STATE"));
             nanos.set(TimeUnit.MILLISECONDS.toNanos(80));
             task.step().run();
-            if (mutation.equals("refresh")) {
-                assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, snapshot -> {
-                    assertThat(snapshot.world().getPlayers().get(0).getX()).isCloseTo(189.2, within(1e-9));
-                    assertThat(snapshot.world().getPlayers().get(0).getY()).isEqualTo(685);
-                    assertThat(snapshot.world().getPlayers().get(1).getY()).isLessThan(675.4);
-                });
-                assertThat(rooms.currentMatch(roomId)).isSameAs(match);
-                error(me(value(tokens, "accessToken")), 401, "UNAUTHENTICATED");
-                clock.advance(java.time.Duration.ofSeconds(30));
-                nanos.set(TimeUnit.MILLISECONDS.toNanos(120)); task.step().run();
-            }
             assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
-                assertThat(ended.finalTick()).isEqualTo(mutation.equals("refresh") ? 2 : 1);
-                assertThat(ended.reason()).isEqualTo(mutation.equals("refresh")
-                        ? MatchEvent.EndReason.RECONNECT_TIMEOUT : MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
+                assertThat(ended.finalTick()).isEqualTo(1);
+                assertThat(ended.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
             });
             assertThat(MatchTestSupport.poll(rooms)).isNull();
             assertThat(loop.pendingInputs()).isZero();
@@ -115,7 +95,7 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
     private Pilot connect(JsonNode tokens) {
         Instant tokenExpiry = Instant.parse(value(tokens, "expiresAt"));
         assertThat(clock.instant()).isBefore(tokenExpiry);
-        var player = auth.authenticateAccess(value(tokens, "accessToken"));
+        var player = auth.authenticate(value(tokens, "accessToken"));
         WebSocketSession socket = mock(WebSocketSession.class);
         when(socket.getPrincipal()).thenReturn(
                 UsernamePasswordAuthenticationToken.authenticated(player, null, List.of()));

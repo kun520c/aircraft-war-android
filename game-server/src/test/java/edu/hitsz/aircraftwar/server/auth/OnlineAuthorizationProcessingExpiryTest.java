@@ -21,7 +21,6 @@ import static org.mockito.Mockito.*;
 /** Precise time advance inside real cleanup, after the earlier authorization check; no sleep. */
 class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport {
     @MockitoSpyBean private RoomManager observedRooms;
-    @Autowired private AuthTransactions transactions;
 
     @ParameterizedTest
     @ValueSource(strings = {"CREATE_ROOM", "JOIN_ROOM", "READY", "LEAVE_ROOM", "RESUME"})
@@ -69,7 +68,7 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
         var tokens = account("s2_handshake");
         connect(tokens, "");
         var current = registry.find(players.getFirst());
-        var principal = transactions.authenticateAccess(value(tokens, "accessToken"));
+        var principal = sessions.authenticate(value(tokens, "accessToken"));
         WebSocketSession incoming = mock(WebSocketSession.class);
         when(incoming.getAttributes()).thenReturn(new HashMap<>());
         when(incoming.isOpen()).thenReturn(true);
@@ -83,6 +82,32 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
         } finally {
             handler.afterConnectionClosed(incoming, CloseStatus.NORMAL);
         }
+    }
+
+    @Test
+    void transportClosedDuringHandshakeCleanupCannotDisplaceAHealthyBinding() throws Exception {
+        var tokens = account("closed_handshake");
+        connect(tokens, "");
+        var current = registry.find(players.getFirst());
+        var principal = sessions.authenticate(value(tokens, "accessToken"));
+        var incoming = mock(WebSocketSession.class);
+        var open = new AtomicBoolean(true);
+        when(incoming.getAttributes()).thenReturn(new HashMap<>());
+        when(incoming.isOpen()).thenAnswer(call -> open.get());
+        when(incoming.getPrincipal()).thenReturn(UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of()));
+        Thread caller = Thread.currentThread();
+        synchronized (registry) {
+            doAnswer(call -> {
+                Object result = call.callRealMethod();
+                if (Thread.currentThread() == caller) open.set(false);
+                return result;
+            }).when(observedRooms).expireDisconnected();
+        }
+        handler.afterConnectionEstablished(incoming);
+        assertThat(open).isFalse();
+        assertThat(registry.find(players.getFirst())).isSameAs(current);
+        handler.afterConnectionClosed(incoming, CloseStatus.NORMAL);
+        assertThat(registry.find(players.getFirst())).isSameAs(current);
     }
 
     @Test

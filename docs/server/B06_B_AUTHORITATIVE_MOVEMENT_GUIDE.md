@@ -1,5 +1,8 @@
 # B06-B｜双玩家权威摇杆移动与安全停止
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](R2_单Token认证.md)。
+
+
 > **历史阶段记录：** 本文反映 B06-B 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
 
 截至 2026-11-15，状态为 `DONE_DRAFT`：[PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，base main，尚未合并。下述历史测试证据与本轮核查见 [D01 收据](DOCUMENTATION_ALIGNMENT_20261115.md)。

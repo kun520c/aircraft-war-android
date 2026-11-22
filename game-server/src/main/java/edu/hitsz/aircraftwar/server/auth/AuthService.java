@@ -3,9 +3,14 @@ package edu.hitsz.aircraftwar.server.auth;
 import edu.hitsz.aircraftwar.server.account.Nickname;
 import edu.hitsz.aircraftwar.server.account.Username;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.PlayerView;
-import edu.hitsz.aircraftwar.server.auth.AuthModels.RefreshResult;
-import edu.hitsz.aircraftwar.server.auth.AuthModels.Tokens;
+import edu.hitsz.aircraftwar.server.auth.AuthModels.LoginResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -16,20 +21,18 @@ import org.springframework.stereotype.Service;
 @Service
 public class AuthService {
 
-    private final AuthTransactions transactions;
+    private final Clock clock;
     private final AuthMapper mapper;
     private final PasswordEncoder encoder;
     private final AuthenticationManager authenticationManager;
-    private final TokenCodec codec;
     private final AuthRateLimiter limits;
 
-    public AuthService(AuthTransactions transactions, AuthMapper mapper, PasswordEncoder encoder,
-            AuthenticationManager authenticationManager, TokenCodec codec, AuthRateLimiter limits) {
-        this.transactions = transactions;
+    public AuthService(Clock clock, AuthMapper mapper, PasswordEncoder encoder,
+            AuthenticationManager authenticationManager, AuthRateLimiter limits) {
+        this.clock = clock;
         this.mapper = mapper;
         this.encoder = encoder;
         this.authenticationManager = authenticationManager;
-        this.codec = codec;
         this.limits = limits;
     }
 
@@ -46,7 +49,10 @@ public class AuthService {
         String hash = encoder.encode(password);
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
-                return transactions.register(username, nickname, hash);
+                UUID id = UUID.randomUUID();
+                Instant created = clock.instant().truncatedTo(ChronoUnit.MICROS);
+                mapper.register(id.toString(), username, nickname, hash, LocalDateTime.ofInstant(created, ZoneOffset.UTC));
+                return new PlayerView(id, username, nickname, created);
             } catch (DuplicateKeyException collision) {
                 CredentialUser existing = mapper.credentialsByUsername(username);
                 if (existing != null) {
@@ -59,7 +65,7 @@ public class AuthService {
         throw new AuthFailure(AuthFailure.Code.AUTH_SERVICE_UNAVAILABLE);
     }
 
-    public Tokens login(String rawUsername, String password) {
+    public LoginResponse login(String rawUsername, String password) {
         String username = username(rawUsername);
         validatePassword(password);
         limits.checkLogin(username);
@@ -70,45 +76,12 @@ public class AuthService {
             PasswordLoginProvider.LoginAuthentication authenticated =
                     (PasswordLoginProvider.LoginAuthentication) authenticationManager.authenticate(request);
             limits.loginSucceeded(username);
-            return authenticated.tokens();
+            return authenticated.response();
         } catch (BadCredentialsException invalid) {
             limits.loginFailed(username);
             throw new AuthFailure(AuthFailure.Code.INVALID_CREDENTIALS);
-        } catch (AuthFailure failure) {
-            if (failure.code() == AuthFailure.Code.INVALID_CREDENTIALS) {
-                limits.loginFailed(username);
-            }
-            throw failure;
         } finally {
             request.eraseCredentials();
-        }
-    }
-
-    public Tokens refresh(String rawRefresh) {
-        if (!codec.valid(rawRefresh, "aw_rt_")) {
-            throw new AuthFailure(AuthFailure.Code.INVALID_REFRESH_TOKEN);
-        }
-
-        byte[] hash = codec.hash(rawRefresh);
-        for (int attempt = 0; attempt < 3; attempt++) {
-            try {
-                RefreshResult result = transactions.refresh(hash);
-                if (result.tokens() == null) {
-                    // 事务代理已经完成提交，包括重放导致的撤销；此处抛异常不会撤销该提交。
-                    throw new AuthFailure(AuthFailure.Code.INVALID_REFRESH_TOKEN);
-                }
-                return result.tokens();
-            } catch (DuplicateKeyException collision) {
-                // 轮换失败会回滚 used_at 和 access；原 refresh 仍然可以参与下一次尝试。
-            }
-        }
-
-        throw new AuthFailure(AuthFailure.Code.AUTH_SERVICE_UNAVAILABLE);
-    }
-
-    public void logout(String rawRefresh) {
-        if (codec.valid(rawRefresh, "aw_rt_")) {
-            transactions.logout(codec.hash(rawRefresh));
         }
     }
 

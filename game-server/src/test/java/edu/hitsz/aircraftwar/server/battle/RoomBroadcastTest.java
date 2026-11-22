@@ -2,6 +2,7 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.auth.AuthMySqlConfiguration.MutableClock;
 import java.io.IOException;
@@ -31,21 +32,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RoomBroadcastTest {
-    private static edu.hitsz.aircraftwar.server.auth.AuthTransactions authorization() {
-        var auth = org.mockito.Mockito.mock(edu.hitsz.aircraftwar.server.auth.AuthTransactions.class);
-        org.mockito.Mockito.doAnswer(call -> {
-            java.util.function.Consumer<java.time.Instant> action = call.getArgument(1);
-            action.accept(java.time.Instant.MAX);
-            return null;
-        }).when(auth).withActiveAccess(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
-        return auth;
-    }
-
     private final ObjectMapper json = new ObjectMapper();
     private final ConnectionRegistry registry = new ConnectionRegistry();
     private final MutableClock clock = new MutableClock();
     private final RoomManager rooms = new RoomManager(clock);
-    private final edu.hitsz.aircraftwar.server.auth.AuthTransactions auth = authorization();
+    private final SessionRegistry auth = mock(SessionRegistry.class);
     private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth);
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
 
@@ -54,6 +45,39 @@ class RoomBroadcastTest {
 
     private void idle(Client client) {
         org.awaitility.Awaitility.await().pollDelay(Duration.ZERO).pollInterval(Duration.ofMillis(1)).atMost(Duration.ofSeconds(10)).until(() -> handler.senderIdle(client.session));
+    }
+
+    @Test
+    void lobbyUpdatesQueuedBeforeRevocationAndPublishedAfterItNeverReachTheOldBinding() throws Exception {
+        Client host = client(UUID.randomUUID());
+        Client guest = client(UUID.randomUUID());
+        String room = joined(host, guest);
+        idle(host);
+        int hostCount = host.messages.size(), guestCount = guest.messages.size();
+        synchronized (registry) {
+            handle(guest, "READY", room, 2, "{\"ready\":true}");
+            registry.invalidateBattleAccess(host.id);
+            handle(guest, "READY", room, 3, "{\"ready\":false}");
+        }
+        idle(host);
+        idle(guest);
+        assertThat(host.messages).hasSize(hostCount);
+        assertThat(guest.messages).hasSize(guestCount + 2);
+    }
+
+    @Test
+    void lobbyUpdateAtPeersExactDeadlineOnlyReachesTheValidCaller() throws Exception {
+        Instant deadline = clock.instant().plusSeconds(30);
+        Client host = client(UUID.randomUUID(), deadline);
+        Client guest = client(UUID.randomUUID());
+        String room = joined(host, guest);
+        idle(host);
+        int hostCount = host.messages.size(), guestCount = guest.messages.size();
+        clock.set(deadline);
+        send(guest, "READY", room, 2, "{\"ready\":true}");
+        idle(host);
+        assertThat(host.messages).hasSize(hostCount);
+        assertThat(guest.messages).hasSize(guestCount + 1);
     }
 
     @Test
@@ -227,19 +251,27 @@ class RoomBroadcastTest {
     }
 
     private void send(Client client, String type, String roomId, long seq, String payload) {
+        handle(client, type, roomId, seq, payload);
+        idle(client);
+    }
+
+    private void handle(Client client, String type, String roomId, long seq, String payload) {
         String request = "{\"version\":1,\"type\":\"" + type + "\",\"roomId\":"
                 + (roomId == null ? "null" : "\"" + roomId + "\"")
                 + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}";
         handler.handleTextMessage(client.session, new TextMessage(request));
-        idle(client);
     }
 
     private Client client(UUID id) throws Exception {
+        return client(id, clock.instant().plusSeconds(900));
+    }
+
+    private Client client(UUID id, Instant expiry) throws Exception {
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.isOpen()).thenReturn(true);
         when(session.getAttributes()).thenReturn(new HashMap<>());
-        var player = new AuthenticatedPlayer(id, "pilot", "玩家", UUID.randomUUID(), 1,
-                Instant.now().plusSeconds(900), Instant.now().plusSeconds(604800), Instant.now(), new byte[32]);
+        var player = new AuthenticatedPlayer(id, "pilot", "玩家", UUID.randomUUID(),
+                expiry, clock.instant());
         when(session.getPrincipal()).thenReturn(UsernamePasswordAuthenticationToken.authenticated(player, null, List.of()));
         Client client = new Client(id, session, new CopyOnWriteArrayList<>());
         AtomicBoolean sending = new AtomicBoolean();

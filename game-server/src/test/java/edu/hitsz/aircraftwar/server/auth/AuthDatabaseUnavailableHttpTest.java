@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AuthDatabaseUnavailableHttpTest extends AuthHttpTestSupport {
 
     @Test
-    void stoppedOwnedDatabaseFailsClosedInFiltersAndControllersWithoutLeakingSecrets(CapturedOutput output) throws Exception {
+    void stoppedOwnedDatabasePreservesSessionsAndRejectsAccountWritesWithoutLeakingSecrets(CapturedOutput output) throws Exception {
         register("offline_pilot");
         JsonNode login = login("offline_pilot");
         String hash = jdbc.queryForObject("SELECT password_hash FROM player_account", String.class);
@@ -30,9 +30,10 @@ class AuthDatabaseUnavailableHttpTest extends AuthHttpTestSupport {
         // 本类拥有独立上下文/容器，只停止测试新建的数据库。
         database.stop();
 
-        error(me(value(login, "accessToken")), 503, "AUTH_SERVICE_UNAVAILABLE");
-        error(refresh(value(login, "refreshToken")), 503, "AUTH_SERVICE_UNAVAILABLE");
-        error(logout(value(login, "refreshToken")), 503, "AUTH_SERVICE_UNAVAILABLE");
+        String token = value(login, "accessToken");
+        assertThat(me(token).statusCode()).isEqualTo(200);
+        assertThat(logout(token).statusCode()).isEqualTo(204);
+        error(me(token), 401, "UNAUTHENTICATED");
         error(post("/api/v1/auth/login", Map.of("username", "offline_pilot", "password", PASSWORD)), 503, "AUTH_SERVICE_UNAVAILABLE");
         error(post("/api/v1/auth/register", Map.of("username", "new_pilot", "password", PASSWORD, "nickname", "新玩家")),
                 503, "AUTH_SERVICE_UNAVAILABLE");
@@ -42,7 +43,7 @@ class AuthDatabaseUnavailableHttpTest extends AuthHttpTestSupport {
         assertThat(json.readTree(health.body()).size()).isOne();
         assertThat(value(json.readTree(health.body()), "status")).isEqualTo("DOWN");
 
-        for (String secret : java.util.List.of(PASSWORD, value(login, "accessToken"), value(login, "refreshToken"), hash, databasePassword)) {
+        for (String secret : java.util.List.of(PASSWORD, value(login, "accessToken"), hash, databasePassword)) {
             assertThat(output.getAll().contains(secret)).isFalse();
         }
     }

@@ -1,10 +1,8 @@
 # Git 集成跟踪与历史收据
 
-**当前交付（2026-11-19）**　R1 分支 `refactor/r1-movement-recovery` 直接基于 B09 的 `feature/b09-running-recovery`。原 B09 分支及其 [Draft PR #29](https://github.com/kun520c/aircraft-war-android/pull/29) 保留。
+**当前交付（2026-11-19）**　R2 分支为 `refactor/r2-single-token-auth`，直接基线为 R1 的 `5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb`。[R1 Draft #30](https://github.com/kun520c/aircraft-war-android/pull/30) 仍以 [B09 Draft #29](https://github.com/kun520c/aircraft-war-android/pull/29) 为 base。
 
-`main` 核实为 `10fafc1a225640cb13aeb2120b543ec740f7479f`。Draft 依赖为 main → #23 → #24 → #25 → #26 → #27 → #28 → #29 → R1。
-
-最新收据见 [R1 移动与断线](#r1-integration)，原阶段结果见 [B09 集成与验收](#b09-integration)。下方 G01～B09 保留各自交付时点的记录。
+最新收据见 [R2 单 Token](#r2-integration)。[R1 收据](#r1-integration)与下方 G01～B09 记录保留各自交付时点的结论。
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -128,3 +126,15 @@
 - 提交顺序为规则测试 `ece7d8d`、实现 `e993951`、网络并发验证 `f4df323`、文档 `c504cf4`。R1 以 `feature/b09-running-recovery` 为目标分支交付。[Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
 - Temurin 21.0.13、Gradle 8.14.3，按 Core → Server 执行 `clean test build --offline --no-daemon --console=plain`。Core 41 套件、465 项，Server 42 套件、528 项。最终失败、错误、跳过均为 0。Server 使用 Testcontainers `mysql:8.4.7` 与真实 HTTP/WebSocket。
 - 普通、困难两个共享 Boss 均由两名玩家实际参战并统一结算。心跳、Refresh、Access 到期及双方轮换四种恢复场景也完成了 Boss 战。Android 双真机待验收。
+
+
+<a id="r2-integration"></a>
+## 2026-11-19 R2 单 Token
+
+R2 的直接基线是 R1 Draft #30 的 `5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb`。生产代码提交为 `4a14ae5f039208eb4c5e991fa10bcea416a3a469`，测试与预先编写的迁移表为 `3c85b672d72c2f4e5f4917047de62a9b296cbab7`。[R2 分支的 Pull Request](https://github.com/kun520c/aircraft-war-android/pulls?q=is%3Apr+head%3Arefactor%2Fr2-single-token-auth)
+
+- 在 R2 独立工作树依次执行 Core、Server 的 Gradle `clean build`。两个模块各 41 个 JUnit 套件。Core 465/465、Server 480/480 通过，失败、错误、跳过均为 0。Server 使用隔离的 Testcontainers `mysql:8.4.7`、真实 HTTP 和 Java WebSocket。
+- 普通、困难双人 Boss 战终局分别在第 158、212 步结算，双方合计 Boss 伤害为 180、250，两局总分均为 150。心跳超时和物理断网后，同一 Token 显式 RESUME 时为第 119、89 步，随后在第 156、158 步完成原局。
+- 以类名和规范化 JUnit 显示名按出现次数比较 R1 的既有 XML，Server 450 项匹配，R2 有 30 项新增或改名，R1 有 78 项退役或改名。原 Core 465、Server 528 属于历史收据。中途两次回归分别发现开局测试的门闩放错阶段、广播过滤妨碍物理断连清理，均保留原断言后修复。[业务映射、源码与并发说明](R2_单Token认证.md)
+
+B10 成绩与排行榜尚未开发，Android 双真机尚未验收。

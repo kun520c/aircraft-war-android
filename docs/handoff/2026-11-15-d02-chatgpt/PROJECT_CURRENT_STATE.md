@@ -1,5 +1,8 @@
 # 项目当前状态｜2026-11-15
 
+> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](../../server/R2_单Token认证.md)。
+
+
 > **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [持续开发进度](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md) · [课程要求](../../REQUIREMENTS.md) · [分工](../../WORK_SPLIT.md)。本页是时点快照，开始新任务先重新查远端 PR 和源码。

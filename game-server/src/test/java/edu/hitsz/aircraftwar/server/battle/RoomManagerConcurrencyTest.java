@@ -11,7 +11,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -65,24 +64,22 @@ class RoomManagerConcurrencyTest {
     @Test
     void cancellationCannotEnterBetweenEligibilityCheckAndStartCommit() throws Exception {
         String id = readyRoom();
-        CountDownLatch checkingGuest = new CountDownLatch(1);
+        CountDownLatch publishingMatch = new CountDownLatch(1);
         CountDownLatch releaseCheck = new CountDownLatch(1);
         CountDownLatch cancelAttempted = new CountDownLatch(1);
         AtomicReference<Thread> cancellingThread = new AtomicReference<>();
-        AtomicInteger checks = new AtomicInteger();
-        when(guestSession.isOpen()).thenAnswer(invocation -> {
-            // 到这里房主 ready 已检查；取消房主准备正是可能使已检查条件失效的写入。
-            assertThat(Thread.holdsLock(rooms)).as("final check owns the Manager monitor").isTrue();
-            if (checks.incrementAndGet() == 2) {
-                checkingGuest.countDown();
-                await(releaseCheck);
-            }
-            return true;
-        });
+        var publishing = new RoomMatchService(connections, rooms, MatchTestSupport.activeAuthorization(),
+                new MatchTestSupport.ManualScheduler(), () -> {
+                    // Publication reads the first tick base after both READY/Binding checks and before room.start().
+                    assertThat(Thread.holdsLock(rooms)).isTrue();
+                    publishingMatch.countDown();
+                    MatchTestSupport.await(releaseCheck);
+                    return 0L;
+                }, (matchId, ids) -> edu.hitsz.aircraftwar.core.world.SharedWorld.create(matchId, ids, 900));
         var executor = Executors.newFixedThreadPool(2);
         try {
-            var start = executor.submit(() -> matches.start(id, hostSession));
-            await(checkingGuest);
+            var start = executor.submit(() -> publishing.start(id, hostSession));
+            await(publishingMatch);
             var cancel = executor.submit(() -> {
                 cancellingThread.set(Thread.currentThread());
                 cancelAttempted.countDown();
@@ -278,8 +275,8 @@ class RoomManagerConcurrencyTest {
     }
 
     private AuthenticatedPlayer player(String nickname) {
-        return new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
+        return new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(),
+                clock.instant().plusSeconds(900), clock.instant());
     }
 
     private WebSocketSession openSession() {

@@ -3,7 +3,7 @@ package edu.hitsz.aircraftwar.server.battle;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
-import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
+import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.auth.OnlineAuthorizationSupport;
 import java.time.Duration;
 import java.util.*;
@@ -33,7 +33,7 @@ class CoopBattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     @TestConfiguration(proxyBeanMethods = false)
     static class BattleConfiguration {
         @Bean @Primary RoomMatchService coopMatches(ConnectionRegistry connections, RoomManager rooms,
-                AuthTransactions auth) {
+                SessionRegistry auth) {
             return new RoomMatchService(connections, rooms, auth, new MatchScheduler(), System::nanoTime,
                     (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty,
                             difficulty == Difficulty.HARD ? 14 : 2, 60, 80));

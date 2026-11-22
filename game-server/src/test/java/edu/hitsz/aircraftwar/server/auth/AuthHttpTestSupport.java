@@ -24,8 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "ACCOUNT_DB_USERNAME=unused", "ACCOUNT_DB_PASSWORD=unused",
         "ACCOUNT_DB_MIGRATION_USERNAME=unused", "ACCOUNT_DB_MIGRATION_PASSWORD=unused",
         "auth.registrations-per-ten-minutes=10000", "auth.logins-per-minute=10000",
-        "auth.auth-requests-per-minute=10000", "auth.failed-logins-per-ten-minutes=10000",
-        "auth.refreshes-per-minute=10000"
+        "auth.auth-requests-per-minute=10000", "auth.failed-logins-per-ten-minutes=10000"
 })
 @Import(AuthMySqlConfiguration.class)
 public abstract class AuthHttpTestSupport {
@@ -47,6 +46,9 @@ public abstract class AuthHttpTestSupport {
     @Autowired
     protected MySQLContainer<?> database;
 
+    @Autowired
+    protected SessionRegistry sessions;
+
     protected final HttpClient http = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -57,7 +59,6 @@ public abstract class AuthHttpTestSupport {
             assertThat(connection.getCatalog()).isEqualTo("account_auth_test");
         }
 
-        jdbc.update("DELETE FROM auth_session");
         jdbc.update("DELETE FROM player_account");
         clock.advance(Duration.ofDays(8));
     }
@@ -94,12 +95,8 @@ public abstract class AuthHttpTestSupport {
         return send("/api/v1/me", "GET", HttpRequest.BodyPublishers.noBody(), "Authorization", "Bearer " + access);
     }
 
-    protected HttpResponse<String> refresh(String token) throws Exception {
-        return post("/api/v1/auth/refresh", Map.of("refreshToken", token));
-    }
-
     protected HttpResponse<String> logout(String token) throws Exception {
-        return post("/api/v1/auth/logout", Map.of("refreshToken", token));
+        return send("/api/v1/auth/logout", "POST", HttpRequest.BodyPublishers.noBody(), "Authorization", "Bearer " + token);
     }
 
     protected void error(HttpResponse<String> response, int status, String code) throws Exception {

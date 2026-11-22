@@ -8,9 +8,9 @@ import org.springframework.test.context.TestPropertySource;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class OnlineAuthorizationDatabaseFailureTest extends OnlineAuthorizationSupport {
     @Test
-    void stoppedOwnedMySqlRejectsExistingConnectionRoomCommand() throws Exception {
+    void stoppedOwnedMySqlAllowsExistingConnectionRoomCommand() throws Exception {
         Client client = connect(account("s1_database"), "");
         database.stop();
-        denied(client, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}"), "AUTH_SERVICE_UNAVAILABLE", 1011);
+        assertRoom(exchange(client, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
     }
 }

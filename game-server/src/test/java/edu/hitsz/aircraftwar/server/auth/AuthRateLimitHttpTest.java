@@ -1,6 +1,5 @@
 package edu.hitsz.aircraftwar.server.auth;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -12,8 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @TestPropertySource(properties = {
         "auth.registrations-per-ten-minutes=5", "auth.logins-per-minute=30",
-        "auth.auth-requests-per-minute=60", "auth.failed-logins-per-ten-minutes=10",
-        "auth.refreshes-per-minute=6"
+        "auth.auth-requests-per-minute=60", "auth.failed-logins-per-ten-minutes=10"
 })
 class AuthRateLimitHttpTest extends AuthHttpTestSupport {
 
@@ -56,24 +54,4 @@ class AuthRateLimitHttpTest extends AuthHttpTestSupport {
         error(post("/api/v1/auth/login", Map.of("username", "different_pilot", "password", PASSWORD)), 401, "INVALID_CREDENTIALS");
     }
 
-    @Test
-    void sessionRefreshQuotaDoesNotConsumeCurrentTokenAndReplayStillRevokes() throws Exception {
-        register("refresh_quota");
-        JsonNode tokens = login("refresh_quota");
-        String oldest = value(tokens, "refreshToken");
-        for (int index = 0; index < 6; index++) {
-            HttpResponse<String> response = refresh(value(tokens, "refreshToken"));
-            assertThat(response.statusCode()).isEqualTo(200);
-            tokens = json.readTree(response.body());
-        }
-
-        error(refresh(value(tokens, "refreshToken")), 429, "RATE_LIMITED");
-        assertThat(me(value(tokens, "accessToken")).statusCode()).isEqualTo(200);
-        assertThat(count("auth_refresh_token")).isEqualTo(7);
-        clock.advance(Duration.ofSeconds(60));
-        HttpResponse<String> renewed = refresh(value(tokens, "refreshToken"));
-        assertThat(renewed.statusCode()).isEqualTo(200);
-        error(refresh(oldest), 401, "INVALID_REFRESH_TOKEN");
-        error(me(value(json.readTree(renewed.body()), "accessToken")), 401, "UNAUTHENTICATED");
-    }
 }

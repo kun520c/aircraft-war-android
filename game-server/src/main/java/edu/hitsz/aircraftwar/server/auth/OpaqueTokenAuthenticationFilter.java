@@ -9,22 +9,19 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
-import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.transaction.TransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 public final class OpaqueTokenAuthenticationFilter extends OncePerRequestFilter {
 
-    private static final Set<String> PUBLIC_POSTS = Set.of("/api/v1/auth/register", "/api/v1/auth/login",
-            "/api/v1/auth/refresh", "/api/v1/auth/logout");
-    private final AuthTransactions transactions;
+    private static final Set<String> PUBLIC_POSTS = Set.of("/api/v1/auth/register", "/api/v1/auth/login");
+    private final SessionRegistry sessions;
     private final AuthErrors errors;
 
-    public OpaqueTokenAuthenticationFilter(AuthTransactions transactions, AuthErrors errors) {
-        this.transactions = transactions;
+    public OpaqueTokenAuthenticationFilter(SessionRegistry sessions, AuthErrors errors) {
+        this.sessions = sessions;
         this.errors = errors;
     }
 
@@ -50,7 +47,7 @@ public final class OpaqueTokenAuthenticationFilter extends OncePerRequestFilter 
                     throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
                 }
 
-                AuthenticatedPlayer player = transactions.authenticateAccess(headers.getFirst().substring(7));
+                AuthenticatedPlayer player = sessions.authenticate(headers.getFirst().substring(7));
                 SecurityContext context = SecurityContextHolder.createEmptyContext();
                 context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(player, null, List.of()));
                 SecurityContextHolder.setContext(context);
@@ -58,10 +55,6 @@ public final class OpaqueTokenAuthenticationFilter extends OncePerRequestFilter 
         } catch (AuthFailure failure) {
             SecurityContextHolder.clearContext();
             errors.write(response, failure);
-            return;
-        } catch (DataAccessException | TransactionException unavailable) {
-            SecurityContextHolder.clearContext();
-            errors.write(response, new AuthFailure(AuthFailure.Code.AUTH_SERVICE_UNAVAILABLE));
             return;
         }
 

@@ -30,18 +30,15 @@ class AuthCommitFailureHttpTest extends AuthHttpTestSupport {
     private KillBeforeCommit fault;
 
     @Test
-    void physicalConnectionKilledBeforeCommitReturns503AndRollsBackRotation() throws Exception {
+    void physicalConnectionKilledBeforeCommitRejectsReplacementAndPreservesOldLogin() throws Exception {
         register("commit_pilot");
         JsonNode original = login("commit_pilot");
         fault.armed.set(true);
 
-        error(refresh(value(original, "refreshToken")), 503, "AUTH_SERVICE_UNAVAILABLE");
-
+        error(post("/api/v1/auth/login", java.util.Map.of("username", "commit_pilot", "password", PASSWORD)),
+                503, "AUTH_SERVICE_UNAVAILABLE");
         assertThat(fault.fired.get()).isTrue();
-        assertThat(count("auth_refresh_token")).isOne();
-        assertThat(jdbc.queryForObject("SELECT used_at IS NULL FROM auth_refresh_token", Boolean.class)).isTrue();
         assertThat(me(value(original, "accessToken")).statusCode()).isEqualTo(200);
-        assertThat(refresh(value(original, "refreshToken")).statusCode()).isEqualTo(200);
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -67,7 +64,7 @@ class AuthCommitFailureHttpTest extends AuthHttpTestSupport {
         public Object intercept(Invocation invocation) throws Throwable {
             Object result = invocation.proceed();
             MappedStatement statement = (MappedStatement) invocation.getArgs()[0];
-            if (statement.getId().equals(AuthMapper.class.getName() + ".rotateAccess") && armed.compareAndSet(true, false)) {
+            if (statement.getId().equals(AuthMapper.class.getName() + ".recordLoginIfActive") && armed.compareAndSet(true, false)) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void beforeCommit(boolean readOnly) {
