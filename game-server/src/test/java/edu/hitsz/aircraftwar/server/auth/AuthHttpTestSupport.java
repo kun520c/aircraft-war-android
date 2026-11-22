@@ -59,6 +59,7 @@ public abstract class AuthHttpTestSupport {
             assertThat(connection.getCatalog()).isEqualTo("account_auth_test");
         }
 
+        jdbc.update("DELETE FROM match_score");
         jdbc.update("DELETE FROM player_account");
         clock.advance(Duration.ofDays(8));
     }

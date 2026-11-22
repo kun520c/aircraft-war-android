@@ -4,18 +4,21 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** B10 的可信输入；业务资格与数据库持久化/已上榜是两件事。B07 只产生内存结果。 */
-record MatchResult(String matchId, String difficulty, EndReason reason, Outcome outcome,
+/** 权威终局的时间精度与 WebSocket 和成绩 REST 相同。 */
+public record MatchResult(String matchId, String difficulty, EndReason reason, Outcome outcome,
         long finalTick, Instant endedAt, boolean leaderboardEligible, List<PlayerResult> players,
         UUID bossKillerPlayerId) {
-    MatchResult { players = List.copyOf(players); }
-    enum EndReason {
+    public MatchResult {
+        players = List.copyOf(players);
+        endedAt = Instant.ofEpochMilli(endedAt.toEpochMilli());
+    }
+    public enum EndReason {
         BOSS_DEFEATED, ALL_PLAYERS_DOWN, TIME_LIMIT,
         COMPLETED, CANCELLED, PARTICIPANT_INELIGIBLE, RECONNECT_TIMEOUT,
         STEP_FAILED, RESULT_FAILED, SCHEDULER_FAILED, SHUTDOWN
     }
-    enum Outcome { VICTORY, DEFEAT, COMPLETED, ABORTED }
-    record PlayerResult(UUID playerId, int score, int bossDamage) { }
+    public enum Outcome { VICTORY, DEFEAT, COMPLETED, ABORTED }
+    public record PlayerResult(UUID playerId, int score, int bossDamage) { }
 
     static MatchResult from(RoomMatch match, EndReason reason, Instant endedAt) {
         var world = match.settledWorld;

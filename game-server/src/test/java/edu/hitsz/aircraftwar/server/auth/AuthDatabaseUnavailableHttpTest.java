@@ -31,6 +31,12 @@ class AuthDatabaseUnavailableHttpTest extends AuthHttpTestSupport {
         database.stop();
 
         String token = value(login, "accessToken");
+        error(send("/api/v1/scores/solo", "POST", HttpRequest.BodyPublishers.ofString("""
+                {"clientMatchId":"db-down","difficulty":"EASY","score":9,"finishedAtMs":1794224000000}
+                """), "Authorization", "Bearer " + token, "Content-Type", "application/json"),
+                503, "SCORE_SERVICE_UNAVAILABLE");
+        error(send("/api/v1/me/matches", "GET", HttpRequest.BodyPublishers.noBody(), "Authorization", "Bearer " + token),
+                503, "SCORE_SERVICE_UNAVAILABLE");
         assertThat(me(token).statusCode()).isEqualTo(200);
         assertThat(logout(token).statusCode()).isEqualTo(204);
         error(me(token), 401, "UNAUTHENTICATED");

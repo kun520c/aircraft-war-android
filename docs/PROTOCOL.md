@@ -1,6 +1,6 @@
-# 联机协议与成绩 REST 规划
+# 联机协议与成绩 REST
 
-R4 建立账号 HTTP v1、战斗 WebSocket v2 基线。当前 Android 联调分支 `review/r5-final-acceptance` 沿用该契约，旧战斗地址拒绝升级。[完整消息示例与接入指南](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [R5 验收](server/R5_最终验收与Java简洁性审查.md)
+R4 建立账号 HTTP v1、战斗 WebSocket v2 基线。当前 Android 联调分支 `feature/b10-score-leaderboard` 沿用 v2 并接入成绩 REST，旧战斗地址拒绝升级。[完整消息示例与接入指南](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [R5 验收](server/R5_最终验收与Java简洁性审查.md)
 
 <a id="r2-auth"></a>
 ## 正式账号 HTTP
@@ -84,7 +84,7 @@ Content-Length: 0
 <a id="r1-movement"></a>
 ## 移动、共享战斗与结算
 
-单局权威世界按 40 ms 推进。服务端采纳 MOVE 后持续沿该方向移动，回中后停车。断线清除待处理操作，飞机保留已采纳的方向，离线停止新自动射击，原有子弹继续参与碰撞、计分。DASH、无敌与冷却继续按游戏步推进。简单模式限时，普通和困难模式击败共享 Boss 可取得自然胜利。两人同时失去战斗能力时获得失败结果。联机道具、成长和成绩入库仍待后续范围验收。
+单局权威世界按 40 ms 推进。服务端采纳 MOVE 后持续沿该方向移动，回中后停车。断线清除待处理操作，飞机保留已采纳的方向，离线停止新自动射击，原有子弹继续参与碰撞、计分。DASH、无敌与冷却继续按游戏步推进。简单模式限时，普通和困难模式击败共享 Boss 可取得自然胜利。两人同时失去战斗能力时获得失败结果。自然成绩由 B10 在循环外写库。联机道具、成长留待双方评审。
 
 <a id="r4-recovery"></a>
 ## 原登录自动接回
@@ -92,20 +92,57 @@ Content-Length: 0
 服务端在有效握手后主动发送首条 STATE。IDLE 可建房；WAITING 替换整份成员列表；RUNNING 直接替换当前画面；ENDED 渲染一次结算。30 秒心跳静默触发离线，离线座位通常再保留 30 秒。自然结果按原登录保留，最长 30 秒且受原离线期限和 512 项容量限制。退出账号、重登、过期或进入新房会改变领取资格。原连接已排队的消息只可能写回原 socket。[接管、抢先结束与客户端幂等规则](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 <a id="b10-scores"></a>
-## 在线成绩 REST 边界（未实现）
+## 在线成绩 REST
 
-- `GET /api/v1/leaderboards?mode=COOP&difficulty=MEDIUM&page=0&size=20` 查询榜单。模式取 `SOLO` 或 `COOP`，按得分降序、完成时间升序和记录 ID 稳定排序，仅包含可排名记录。
-- `GET /api/v1/me/matches?page=0&size=20` 查询已鉴权玩家的历史战绩。记录含对局 ID、难度、模式、得分、完成时间及成绩来源。跨设备比较通过共同榜单完成。
-- `POST /api/v1/scores/solo` 接收单机 `clientMatchId`、`difficulty`、`score` 和 `finishedAtMs`。Android 首次保存时生成对局标识，断网或提交失败重试仍使用相同标识和内容。服务端按 `playerId + clientMatchId` 幂等写入，校验字段范围并拒绝同键异内容。补传前须恢复原提交身份。
-- `COOP` 成绩由服务端内部按 `matchId + playerId` 写入，两名成员的记录在同一数据库事务提交。战场循环外用同一份不可变结算重试；单机上报接口只接受 `SOLO` 来源。对局结束、榜单记录及本地成绩的重试互相独立。
+三个接口使用当前账号的 Bearer。响应体为 UTF-8 JSON。客户端保存 UTC Unix 毫秒，展示时转换为设备时区。
 
-单机补传请求体示例。同一玩家重试时复用这份请求体。
+- `POST /api/v1/scores/solo` 的正文最多 2048 字节，恰有下例四个字段。标识长 1–64，首字符为 ASCII 字母或数字，后续还可用点、下划线、短横线。难度为 `EASY`、`MEDIUM`、`HARD`。分数为 0–2147483647 的 JSON 整数，时间为正的毫秒整数，最多容许快于服务器五分钟。首次事务提交返回 201，原账号原内容重试返回 200，两次的 `recordId` 相同。同键改分、难度或时间返回 409 `SCORE_CONFLICT`。
+- `GET /api/v1/leaderboards?mode=COOP&difficulty=MEDIUM&page=0&size=20` 要求 mode 和 difficulty，按成绩记录逐条排名。同一玩家可有多条记录。只收录有资格的成绩，按 score 降序、finishedAtMs 升序、id 升序。
+- `GET /api/v1/me/matches?page=0&size=20` 按 Bearer 取当前玩家，支持可选 mode、difficulty，按 finishedAtMs 降序、id 降序。两个 GET 均返回 JSON 数组，空页为 `[]`。page 从 0 到 10000，默认 0。size 从 1 到 100，默认 20。每个查询字段最多出现一次。mode 取 `SOLO` 或 `COOP`。
+- `matchId` 在 SOLO 记录中等于上传的 clientMatchId，在 COOP 记录中等于 ENDED 的服务端 matchId。`source` 的取值分别为 `CLIENT_SOLO`、`SERVER_COOP`。昵称来自当前账号资料。SOLO 的 outcome、reason、finalTick、bossDamage、bossKiller 为 null。COOP 从同一个服务端 MatchResult 保存两条记录。bossKiller 表示该玩家是否击杀 Boss。
+
+单机补传请求与首次提交回执的样例。
 
 ```json
 {"clientMatchId":"solo-local-42","difficulty":"MEDIUM","score":240,"finishedAtMs":1794224000000}
 ```
 
+```json
+{"recordId":17,"created":true}
+```
+
+同一请求重试返回 200，示例如下。
+
+```json
+{"recordId":17,"created":false}
+```
+
+个人历史的单机记录样例。
+
+```json
+[{"id":17,"playerId":"b2b766fc-0caa-4d4c-bec6-b8b8be952db2","nickname":"飞行员甲","matchId":"solo-local-42","mode":"SOLO","difficulty":"MEDIUM","score":240,"finishedAtMs":1794224000000,"leaderboardEligible":true,"outcome":null,"reason":null,"finalTick":null,"bossDamage":null,"bossKiller":null,"source":"CLIENT_SOLO"}]
+```
+
+同场 COOP 榜单样例。胜负属于全队，score、bossDamage 和 bossKiller 属于各自玩家。
+
+```json
+[
+  {"id":24,"playerId":"1b334dee-8741-451b-b4b6-084b8083e126","nickname":"飞行员乙","matchId":"62db79cf-e7f9-42a7-ad82-2b75a7ccb616","mode":"COOP","difficulty":"MEDIUM","score":110,"finishedAtMs":1794224010000,"leaderboardEligible":true,"outcome":"VICTORY","reason":"BOSS_DEFEATED","finalTick":158,"bossDamage":120,"bossKiller":true,"source":"SERVER_COOP"},
+  {"id":23,"playerId":"b2b766fc-0caa-4d4c-bec6-b8b8be952db2","nickname":"飞行员甲","matchId":"62db79cf-e7f9-42a7-ad82-2b75a7ccb616","mode":"COOP","difficulty":"MEDIUM","score":40,"finishedAtMs":1794224010000,"leaderboardEligible":true,"outcome":"VICTORY","reason":"BOSS_DEFEATED","finalTick":158,"bossDamage":60,"bossKiller":false,"source":"SERVER_COOP"}
+]
+```
+
+失败沿用 `code` 和 `message`。400 INVALID_REQUEST 表示字段、类型、范围或查询无效。401 UNAUTHENTICATED 要求原账号重新登录。413 REQUEST_TOO_LARGE 和 415 UNSUPPORTED_MEDIA_TYPE 分别提示正文过大和媒体类型错误。成绩存储暂不可用时返回 503 SCORE_SERVICE_UNAVAILABLE。网络超时或 503 后保留原始标识与内容。409 应交由玩家核对本地记录。
+
+```json
+{"code":"SCORE_CONFLICT","message":"该对局已保存不同的成绩"}
+```
+
+ENDED 的 leaderboardEligible 仅表达自然结算资格。Android 可通过个人历史中同一个 matchId 确认联机成绩已经提交。暂未查到时显示待确认，客户端只补传 SOLO。[可执行请求和本地重试流程](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
+
 ## 协议版本
+
+- `HTTP v1 / B10`（2026-11-22）实现单机补传、按记录排名和个人历史，联机自然结束后由后台事务保存双方成绩。战斗继续使用 v2 的 RUNNING 和 ENDED。
 
 R4-B 回退点 `a5551b2` 保留战斗 v1。R4-C 切换到 `/ws/v2/battle`，RUNNING 恢复从三帧改为一帧，额外恢复请求始终为零。下面记录各历史提交当时的能力。原文与旧 JSON 可在[固定的 R4-A 协议版本](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/docs/PROTOCOL.md)查阅。
 

@@ -25,7 +25,12 @@ abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
     protected Battle startBattle(String suffix) throws Exception {
         JsonNode a = account("recover_a_" + suffix), b = account("recover_b_" + suffix);
         Client host = connect(a, ""), guest = connect(b, "");
-        sendWs(host, "CREATE", null, "{\"difficulty\":\"MEDIUM\"}");
+        startNetworkMatch(host, guest, "MEDIUM");
+        return new Battle(a, b, host, guest, rooms.currentMatch(room));
+    }
+
+    protected String startNetworkMatch(Client host, Client guest, String difficulty) throws Exception {
+        sendWs(host, "CREATE", null, "{\"difficulty\":\"" + difficulty + "\"}");
         room = next(host, "WAITING").path("roomId").asText();
         sendWs(guest, "JOIN", room, "{}"); next(host, "WAITING"); next(guest, "WAITING");
         sendWs(host, "READY", room, "{\"ready\":true}"); next(host, "WAITING"); next(guest, "WAITING");
@@ -33,7 +38,7 @@ abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
         sendWs(host, "START", room, "{}");
         matchId = next(host, "RUNNING").path("matchId").asText();
         assertThat(next(guest, "RUNNING").path("matchId").asText()).isEqualTo(matchId);
-        return new Battle(a, b, host, guest, rooms.currentMatch(room));
+        return matchId;
     }
 
     protected JsonNode reachDamagedBoss(Client a, Client b) throws Exception {

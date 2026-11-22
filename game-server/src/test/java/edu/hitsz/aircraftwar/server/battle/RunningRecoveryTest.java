@@ -36,7 +36,7 @@ class RunningRecoveryTest {
     private final ManualScheduler scheduler = new ManualScheduler();
     private final SessionRegistry auth = activeAuthorization();
     private RoomMatchService.WorldFactory worlds = (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty, 2);
-    private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth, scheduler, nanos::get,
+    private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth, ignored -> { }, scheduler, nanos::get,
             (id, ids, difficulty) -> worlds.create(id, ids, difficulty));
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
 

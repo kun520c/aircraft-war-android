@@ -3,9 +3,12 @@ package edu.hitsz.aircraftwar.server.battle;
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
+import edu.hitsz.aircraftwar.server.score.CoopScoreWriter;
 import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import edu.hitsz.aircraftwar.server.auth.OnlineAuthorizationSupport;
 import java.util.*;
+import java.net.http.HttpRequest;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Timeout;
@@ -18,6 +21,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 /** 真 HTTP + 隔离 MySQL + 两条真 WS + 原调度/鉴权/发送器。只固定种子、缩短 Boss 等待。 */
 @Import(CoopBattleNetworkIntegrationTest.BattleConfiguration.class)
@@ -31,8 +35,8 @@ class CoopBattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     @TestConfiguration(proxyBeanMethods = false)
     static class BattleConfiguration {
         @Bean @Primary RoomMatchService coopMatches(ConnectionRegistry connections, RoomManager rooms,
-                SessionRegistry auth) {
-            return new RoomMatchService(connections, rooms, auth, new MatchScheduler(), System::nanoTime,
+                SessionRegistry auth, CoopScoreWriter writer) {
+            return new RoomMatchService(connections, rooms, auth, writer::submit, new MatchScheduler(), System::nanoTime,
                     (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty,
                             difficulty == Difficulty.HARD ? 14 : 2, 60, 80));
         }
@@ -144,6 +148,7 @@ class CoopBattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         assertThat(rooms.currentMatch(room)).isNull();
         assertThat(matches.cancel(runtime)).isFalse();
         // Barrier proves no old snapshot or second end is sent after the result.
+        verifyStoredResult(a, b, result);
         pingBarrier(host); pingBarrier(guest);
         String nextMatch = start(host, guest, difficulty);
         assertThat(nextMatch).isNotEqualTo(match);
@@ -156,6 +161,15 @@ class CoopBattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         assertThat(left.path("outcome").asText()).isEqualTo("ABORTED");
         assertThat(left.path("leaderboardEligible").asBoolean()).isFalse();
         pingBarrier(host); pingBarrier(guest);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM match_score WHERE match_id=?", Integer.class, nextMatch)).isZero();
+        if (difficulty == Difficulty.MEDIUM) {
+            String third = start(host, guest, Difficulty.EASY);
+            JsonNode later = next(host, "ENDED");
+            assertThat(next(guest, "ENDED")).isEqualTo(later);
+            assertThat(later.required("matchId").textValue()).isEqualTo(third).isNotEqualTo(match);
+            verifyStoredResult(a, b, later);
+            assertThat(read(a, "/api/v1/me/matches").findValuesAsText("matchId")).containsExactlyInAnyOrder(match, third);
+        }
         System.out.println("R4 real sockets difficulty=" + difficulty + " matchedSnapshots=" + compared
                 + " finalTick=" + result.path("finalTick") + " bossDamage=" + damage + " totalScore=" + totalScore);
     }
@@ -192,6 +206,38 @@ class CoopBattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         pingBarrier(host); pingBarrier(guest);
         send(host, "CREATE", null, "{\"difficulty\":\"EASY\"}"); next(host, "WAITING");
         send(guest, "CREATE", null, "{\"difficulty\":\"EASY\"}"); next(guest, "WAITING");
+    }
+
+    private void verifyStoredResult(JsonNode a, JsonNode b, JsonNode end) throws Exception {
+        String id = end.required("matchId").textValue();
+        await().atMost(Duration.ofSeconds(8)).untilAsserted(() ->
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM match_score WHERE match_id=?", Integer.class, id)).isEqualTo(2));
+        var board = read(a, "/api/v1/leaderboards?mode=COOP&difficulty=" + end.required("difficulty").textValue());
+        for (JsonNode login : List.of(a, b)) {
+            String player = login.required("playerId").textValue();
+            JsonNode expected = end.required("players").findParents("score").stream()
+                    .filter(p -> player.equals(p.required("playerId").textValue())).findFirst().orElseThrow();
+            JsonNode record = read(login, "/api/v1/me/matches").findParents("matchId").stream()
+                    .filter(p -> id.equals(p.required("matchId").textValue())).findFirst().orElseThrow();
+            assertThat(board.findParents("matchId")).contains(record);
+            assertThat(record.required("playerId").textValue()).isEqualTo(player);
+            assertThat(record.required("source").textValue()).isEqualTo("SERVER_COOP");
+            for (String field : List.of("score", "bossDamage")) assertThat(record.required(field)).isEqualTo(expected.required(field));
+            for (String field : List.of("outcome", "reason", "finalTick", "difficulty", "leaderboardEligible"))
+                assertThat(record.required(field)).isEqualTo(end.required(field));
+            assertThat(record.required("finishedAtMs")).isEqualTo(end.required("endedAtMs"));
+            assertThat(record.required("bossKiller").booleanValue()).isEqualTo(player.equals(end.path("bossKillerPlayerId").textValue()));
+            System.out.printf("B10 verified COOP match=%s id=%d player=%s score=%d damage=%d source=SERVER_COOP%n",
+                    id, record.required("id").longValue(), player, record.required("score").intValue(),
+                    record.required("bossDamage").intValue());
+        }
+    }
+
+    private JsonNode read(JsonNode login, String path) throws Exception {
+        var response = send(path, "GET", HttpRequest.BodyPublishers.noBody(),
+                "Authorization", "Bearer " + login.required("accessToken").textValue());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body());
     }
 
     private void steer(Client client, String match, long tick, JsonNode snapshot, int index) throws Exception {

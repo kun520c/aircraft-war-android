@@ -1,5 +1,7 @@
 # R4-B 直接 outbox 与 writer 源码指南
 
+本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
+
 本页以固定的 R4-B 回退提交 a5551b2 为准。[当前 v2 客户端接入](R4-C_WebSocket_v2_STATE与Android接入.md) · [最终收据](R4_完整重构交付与测试收据.md)。该提交仍在 `/ws/v1/battle` 通信，开局发 GAME_STARTED，恢复原局时连续提供 ROOM_STATE、GAME_STARTED 和完整 SNAPSHOT。[R4-A 设计](R4-A_消息投递安全基线.md)
 
 ## 从一次 MOVE 找到两个收件人

@@ -3,12 +3,14 @@ package edu.hitsz.aircraftwar.server.battle;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
+import edu.hitsz.aircraftwar.server.score.CoopScoreWriter;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
 import jakarta.annotation.PreDestroy;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,28 +28,31 @@ final class RoomMatchService implements AutoCloseable {
     private final MatchScheduler scheduler;
     private final LongSupplier nanoTime;
     private final WorldFactory worlds;
+    private final Consumer<MatchResult> naturalResults;
 
     @Autowired
-    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, SessionRegistry authorization) {
-        this(connections, rooms, authorization, new MatchScheduler(), System::nanoTime,
+    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, SessionRegistry authorization, CoopScoreWriter writer) {
+        this(connections, rooms, authorization, writer::submit, new MatchScheduler(), System::nanoTime,
                 (matchId, players, difficulty) -> SharedWorld.create(matchId, players, difficulty,
                         java.util.concurrent.ThreadLocalRandom.current().nextLong()));
     }
 
     RoomMatchService(ConnectionRegistry connections, RoomManager rooms, SessionRegistry authorization,
-            MatchScheduler scheduler, LongSupplier nanoTime, BiFunction<String, List<UUID>, SharedWorld> worlds) {
-        this(connections, rooms, authorization, scheduler, nanoTime,
+            Consumer<MatchResult> naturalResults, MatchScheduler scheduler, LongSupplier nanoTime,
+            BiFunction<String, List<UUID>, SharedWorld> worlds) {
+        this(connections, rooms, authorization, naturalResults, scheduler, nanoTime,
                 (matchId, players, difficulty) -> worlds.apply(matchId, players));
     }
 
     RoomMatchService(ConnectionRegistry connections, RoomManager rooms, SessionRegistry authorization,
-            MatchScheduler scheduler, LongSupplier nanoTime, WorldFactory worlds) {
+            Consumer<MatchResult> naturalResults, MatchScheduler scheduler, LongSupplier nanoTime, WorldFactory worlds) {
         this.connections = connections;
         this.rooms = rooms;
         this.authorization = authorization;
         this.scheduler = scheduler;
         this.nanoTime = nanoTime;
         this.worlds = worlds;
+        this.naturalResults = naturalResults;
     }
 
     RoomMatch start(String roomId, WebSocketSession requester) {
@@ -151,7 +156,10 @@ final class RoomMatchService implements AutoCloseable {
                 case ADVANCED -> {
                     MatchScheduler.Task completed;
                     synchronized (connections) { completed = rooms.completeStep(match, result); }
-                    if (completed != null) completed.cancel();
+                    if (completed != null) {
+                        completed.cancel();
+                        naturalResults.accept(match.result);
+                    }
                 }
                 case INELIGIBLE -> end(match, match.ineligibleReason);
                 case STOPPED -> end(match, EndReason.SCHEDULER_FAILED);

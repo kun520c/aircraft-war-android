@@ -268,7 +268,7 @@ class RoomMatchLifecycleTest {
         Lobby next = readyRoom(rooms, connections, clock, "MEDIUM");
         MatchScheduler actual = new MatchScheduler(2, 1);
         var pool = (ScheduledThreadPoolExecutor) ReflectionTestUtils.getField(actual, "executor");
-        try (var service = new RoomMatchService(connections, rooms, activeAuthorization(), actual,
+        try (var service = new RoomMatchService(connections, rooms, activeAuthorization(), ignored -> { }, actual,
                 nanos::get, WORLDS)) {
             var match = service.start(first.id(), first.host().socket());
             assertStarted(first, match);
@@ -300,7 +300,7 @@ class RoomMatchLifecycleTest {
         Lobby healthy = readyRoom(rooms, connections, clock, "MEDIUM");
         CountDownLatch copying = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        try (var service = new RoomMatchService(connections, rooms, activeAuthorization(), new MatchScheduler(),
+        try (var service = new RoomMatchService(connections, rooms, activeAuthorization(), ignored -> { }, new MatchScheduler(),
                 nanos::get, (id, ids) -> {
                     var world = SharedWorld.create(id, ids, 900);
                     if (!ids.contains(failing.host().id())) return world;
@@ -343,7 +343,7 @@ class RoomMatchLifecycleTest {
     }
 
     private RoomMatchService service(BiFunction<String, List<UUID>, SharedWorld> worlds) {
-        return new RoomMatchService(connections, rooms, activeAuthorization(), scheduler, nanos::get, worlds);
+        return new RoomMatchService(connections, rooms, activeAuthorization(), ignored -> { }, scheduler, nanos::get, worlds);
     }
 
     private void assertStarted(Lobby lobby, RoomMatch match) {

@@ -1,6 +1,6 @@
 # 开发与两机联调指南
 
-当前联调使用 `review/r5-final-acceptance`。父基线 `refactor/r4-delivery-simplification` 的固定提交为 `d92c14a5e4e61d832b4362907d851dedeb206582`，使用账号 HTTP v1 和战斗 WebSocket v2。`main` 尚未包含完整 Draft 链。先检查当前目录与 Git 状态，保留已有未提交内容。R3 的三帧恢复仅适用于历史 v1 分支。[中文文档导航](文档导航.md) · [R5 验收](server/R5_最终验收与Java简洁性审查.md)
+当前分支 `feature/b10-score-leaderboard` 来自 `review/r5-final-acceptance` 的 `ab917ce989cc68a80119e65a40c4c47c206a0d4b`。使用账号和成绩 HTTP v1、战斗 WebSocket v2，保留各阶段独立工作树。[Android 可执行请求](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
 
 ## 获取代码与准备环境
 
@@ -24,7 +24,7 @@ cd aircraft-war-android
 
 从仓库根目录运行。服务端命令会保持运行，用另一终端发起健康检查。
 
-服务端测试需要可用的 Docker，Testcontainers 自动创建隔离 MySQL。执行 `bootRun` 前按 A1 导航完成 `ACCOUNT_DB_*` 配置，使用明确的专用开发库。运行时账号业务只读写 `player_account`，应用账号需要 SELECT/INSERT/UPDATE 权限。迁移账号负责 Flyway 历史和 V1/V2 建表，V2 的旧认证表用于保留迁移历史。数据库可用时健康检查返回 200/UP，运行中数据库不可用时返回 503/DOWN。数据库初始化失败则服务启动失败。
+服务端测试需要可用的 Docker，Testcontainers 自动创建隔离 MySQL。执行 `bootRun` 前按 A1 导航完成 `ACCOUNT_DB_*` 配置，使用明确的专用开发库。应用数据库账号对 `player_account` 需要 SELECT/INSERT/UPDATE，对 `match_score` 需要 SELECT/INSERT。迁移账号负责 Flyway 历史和 V1/V2/V3 建表，V1/V2 校验和保持原值。数据库可用时健康检查返回 200/UP，运行中数据库不可用时返回 503/DOWN。数据库初始化失败则服务启动失败。
 
 使用 Docker Desktop 时先运行 `docker version` 确认引擎可用。macOS 若缺少默认 socket，可在测试终端根据当前 Docker context 指定 `DOCKER_HOST`，并让容器内的 Ryuk 使用 Docker VM 的 socket。其他 Docker 环境沿用其正常配置。
 
@@ -87,7 +87,7 @@ git switch -c feature/server-room-lifecycle
 git push -u origin HEAD
 ```
 
-上面的命令用于独立任务。依赖未合并功能的任务以已验证的父分支提交为起点，PR base 指向父分支。R5 的 base 为 R4，B06-B 至 R4 的历史依赖见 Git 跟踪。合并前刷新远端引用，确认 base 是 head 的祖先，再核对 `git log <base SHA>..HEAD` 与 PR 的改动范围。[当前集成顺序](server/GIT_INTEGRATION_TRACKER.md#r5-integration)
+上面的命令用于独立任务。依赖未合并功能的任务以已验证的父分支提交为起点，PR base 指向父分支。B10 的 base 为 R5，#23 至 #34 的历史依赖见 Git 跟踪。合并前刷新远端引用，确认 base 是 head 的祖先，再核对 `git log <base SHA>..HEAD` 与 PR 的改动范围。[当前集成顺序](server/GIT_INTEGRATION_TRACKER.md#b11-integration)
 
 PR 写明任务编号、改动和实际测试，由另一位组员审核。两位成员分别验证仓库访问权限。暂时无法访问私有仓库时，可在双方认可的私密渠道交接 Git bundle。独立任务合并后更新本地 `main`，依赖任务按 Git 跟踪记录顺序集成。
 
@@ -106,7 +106,7 @@ PR 写明任务编号、改动和实际测试，由另一位组员审核。两�
 
 ## 模拟两名玩家
 
-在当前 R5 联调分支启动服务。两个独立测试账号先各自登录，用各自的 Authorization 请求头连接 `ws://127.0.0.1:8080/ws/v2/battle`。A 发 CREATE，B 用返回的房间码 JOIN。双方 READY 后由房主 START。两端首先比较 tick 0 的完整世界，以各自的 seq 发送 MOVE 和 DASH。结束后校验相同 matchId、finalTick 和两人实际分数，再开下一局。断线使用原 Token 新握手，第一条 STATE 给出当前场景，原对局仍在运行或自然结果可领取时返回 RUNNING 或 ENDED。[逐条可解析的消息](server/R4-C_WebSocket_v2_STATE与Android接入.md)
+在当前 B10 联调分支启动服务。两个独立测试账号先各自登录，用各自的 Authorization 请求头连接 `ws://127.0.0.1:8080/ws/v2/battle`。A 发 CREATE，B 用返回的房间码 JOIN。双方 READY 后由房主 START。两端首先比较 tick 0 的完整世界，以各自的 seq 发送 MOVE 和 DASH。结束后校验相同 matchId、finalTick 和两人实际分数，再开下一局。断线使用原 Token 新握手，第一条 STATE 给出当前场景，原对局仍在运行或自然结果可领取时返回 RUNNING 或 ENDED。[逐条可解析的消息](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 在 game-server 目录执行真实本机双端回归，需要 Docker Desktop 和已缓存的 Gradle 依赖。
 

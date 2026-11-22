@@ -12,6 +12,8 @@ public class AuthFailure extends RuntimeException {
         FORBIDDEN(403, "无权访问此资源"),
         NOT_FOUND(404, "接口不存在"),
         USERNAME_TAKEN(409, "该登录名不可用"),
+        SCORE_CONFLICT(409, "该对局已保存不同的成绩"),
+        SCORE_SERVICE_UNAVAILABLE(503, "成绩服务暂不可用"),
         REQUEST_TOO_LARGE(413, "请求体超过限制"),
         UNSUPPORTED_MEDIA_TYPE(415, "仅支持 UTF-8 JSON 请求"),
         RATE_LIMITED(429, "请求过于频繁，请稍后重试"),

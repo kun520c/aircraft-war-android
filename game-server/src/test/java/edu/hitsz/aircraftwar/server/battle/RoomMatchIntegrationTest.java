@@ -146,7 +146,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         var principal = auth.authenticate(value(changing.tokens(), "accessToken"));
         var publishing = new Gate();
         var scheduler = new MatchTestSupport.ManualScheduler();
-        var service = new RoomMatchService(registry, rooms, auth, scheduler, () -> {
+        var service = new RoomMatchService(registry, rooms, auth, ignored -> { }, scheduler, () -> {
             publishing.pause();
             return 0L;
         }, (id, players) -> SharedWorld.create(id, players, 900));
@@ -265,7 +265,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
 
     private TestService manualService(BiFunction<String, List<UUID>, SharedWorld> worlds) {
         var scheduler = new MatchTestSupport.ManualScheduler();
-        return new TestService(new RoomMatchService(registry, rooms, auth, scheduler, () -> 0L, worlds), scheduler);
+        return new TestService(new RoomMatchService(registry, rooms, auth, ignored -> { }, scheduler, () -> 0L, worlds), scheduler);
     }
 
     private static <T> Work<T> startWorker(String name, Callable<T> action) {

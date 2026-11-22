@@ -29,7 +29,7 @@ class BattleWebSocketHandlerTest {
     private final ConnectionRegistry registry = new ConnectionRegistry();
     private final RoomManager rooms = new RoomManager(Clock.systemUTC(), registry, event -> { });
     private final SessionRegistry auth = mock(SessionRegistry.class);
-    private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth);
+    private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth, org.mockito.Mockito.mock(edu.hitsz.aircraftwar.server.score.CoopScoreWriter.class));
     private final BattleWebSocketHandler handler =
             new BattleWebSocketHandler(registry, new ObjectMapper(), Clock.systemUTC(), rooms, auth, matches);
 
