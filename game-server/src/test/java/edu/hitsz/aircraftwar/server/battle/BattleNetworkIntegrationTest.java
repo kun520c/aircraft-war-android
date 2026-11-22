@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.hitsz.aircraftwar.server.auth.AuthFailure;
 import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
 import edu.hitsz.aircraftwar.server.auth.OnlineAuthorizationSupport;
 import java.time.Duration;
@@ -8,6 +9,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -94,7 +96,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     }
 
     @Test
-    void twoRealClientsStartMoveCenterExpireConsumeDashLeaveAndStartANewMatch() throws Exception {
+    void twoRealClientsHoldMoveCenterDashLeaveAndStartANewMatch() throws Exception {
         Lobby lobby = lobby(true);
         String id = start(lobby);
         JsonNode first = next(lobby.host, "SNAPSHOT");
@@ -130,10 +132,13 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
 
         move(lobby.host, id, 1, 0);
         JsonNode movingAgain = snapshotUntil(lobby.host, snapshot -> x(snapshot, 0) > x(centered, 0));
-        JsonNode expired = movingAgain;
-        for (int i = 0; i < 10; i++) expired = next(lobby.host, "SNAPSHOT");
-        assertThat(x(expired, 0)).isGreaterThanOrEqualTo(x(movingAgain, 0));
-        assertThat(x(stable(lobby.host, 3), 0)).isEqualTo(x(expired, 0));
+        long firstMovingTick = movingAgain.path("tick").asLong();
+        JsonNode held = snapshotUntil(lobby.host, frame -> frame.path("tick").asLong() >= firstMovingTick + 8);
+        long elapsedSteps = held.path("tick").asLong() - firstMovingTick;
+        assertThat(x(held, 0)).isCloseTo(Math.min(462, x(movingAgain, 0) + 9.6 * elapsedSteps), within(1e-8));
+        move(lobby.host, id, 0, 0);
+        JsonNode released = stable(lobby.host, 3);
+        assertThat(x(next(lobby.host, "SNAPSHOT"), 0)).isEqualTo(x(released, 0));
         assertThat(sqlBoundaryCalls).hasValue(0); // Input, idle steps and PING never enter DB authorization.
 
         send(lobby.guest, "LEAVE_ROOM", testRoom, "{}");
@@ -289,12 +294,18 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         Lobby lobby = lobby(true);
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
+        var rejected = new CompletableFuture<AuthFailure.Code>();
         doAnswer(call -> {
             assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
             auth.requireOutsideAuthorizationBoundary();
             entered.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
-            return call.callRealMethod();
+            try {
+                return call.callRealMethod();
+            } catch (AuthFailure failure) {
+                rejected.complete(failure.code());
+                throw failure;
+            }
         }).when(matches).start(anyString(), any(WebSocketSession.class), any(ConnectionRegistry.Binding.class));
         send(lobby.host, "START_GAME", testRoom, "{}");
         try {
@@ -307,7 +318,13 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
                 default -> throw new AssertionError(mutation);
             }
         } finally { release.countDown(); }
-        assertCode(next(lobby.host, "ERROR"), "UNAUTHENTICATED");
+        assertThat(rejected.get(5, TimeUnit.SECONDS)).isEqualTo(AuthFailure.Code.UNAUTHENTICATED);
+        if (mutation.equals("login") || mutation.equals("logout")) {
+            // The B09 scanner can close the revoked requester before the refusal frame is sent.
+            assertDenialAndClose(lobby.host, "UNAUTHENTICATED", 1008);
+        } else {
+            assertCode(next(lobby.host, "ERROR"), "UNAUTHENTICATED");
+        }
         assertThat(rooms.currentMatch(testRoom)).isNull();
         assertThat(rooms.pendingDeliveries()).isZero();
     }

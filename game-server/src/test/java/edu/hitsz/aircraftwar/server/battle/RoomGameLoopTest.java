@@ -122,53 +122,81 @@ class RoomGameLoopTest {
     }
 
     @Test
-    void expiresMoveAtItsAdmissionDeadlineAndKeepsDashQueueTtlSeparate() {
+    void moveAndDashShareTheQueueDeadlineButAdoptedMovementOutlivesIt() {
+        Battle room = runningRoom();
+        Pilot host = room.host();
+        Pilot guest = room.guest();
+        PlayerInput right = axes(room, host, 1, 1, 0);
+        PlayerInput dash = dash(room, guest, 1);
+        room.loop().submit(right);
+        room.loop().submit(dash);
+        room.time().advanceMillis(RoomGameLoop.INPUT_TTL_MILLIS - 1);
+
+        var fresh = room.loop().tickOnce();
+        assertThat(fresh.inputs()).containsExactly(right, dash);
+        assertAt(view(fresh, host), 179.6, 685);
+        assertAt(view(fresh, guest), 341, 660);
+
+        room.loop().submit(axes(room, host, 2, 0, 0));
+        room.loop().submit(dash(room, host, 3));
+        room.time().advanceMillis(RoomGameLoop.INPUT_TTL_MILLIS);
+        var expired = room.loop().tickOnce();
+        assertThat(expired.inputs()).isEmpty();
+        assertThat(expired.discarded()).isEqualTo(2);
+        assertAt(view(expired, host), 189.2, 685);
+        assertAt(view(expired, guest), 341, 635);
+        assertThat(expired.logicalTimeMillis()).isEqualTo(80);
+    }
+
+    @Test
+    void oneMoveKeepsAdvancingUntilCenterIsAdopted() {
+        Battle room = runningRoom();
+        Pilot host = room.host();
+        room.loop().submit(axes(room, host, 1, 1, 0));
+        for (int step = 1; step <= 10; step++) {
+            assertAt(view(nextStep(room), host), 170 + step * 9.6, 685);
+        }
+        PlayerInput center = axes(room, host, 2, 0, 0);
+        room.loop().submit(center);
+        var stopped = nextStep(room);
+        assertThat(stopped.inputs()).containsExactly(center);
+        assertAt(view(stopped, host), 266, 685);
+        assertAt(view(nextStep(room), host), 266, 685);
+    }
+
+    @Test
+    void disconnectDuringDashFinishesItThenUsesTheMoveAfterItInTheFifo() {
         Battle room = runningRoom();
         Pilot host = room.host();
         room.loop().submit(axes(room, host, 1, 1, 0));
         assertAt(view(nextStep(room), host), 179.6, 685);
-        room.loop().submit(axes(room, room.guest(), 1, 0, -1));
-        room.loop().submit(dash(room, room.guest(), 2));
+        room.loop().submit(dash(room, host, 2));
+        room.loop().submit(axes(room, host, 3, 0, -1));
+        assertAt(view(nextStep(room), host), 204.6, 685);
+        room.loop().submit(axes(room, host, 4, -1, 0));
+        rooms.disconnected(host.id(), host.session());
 
-        room.time().advanceMillis(209); // host input age 249; guest input age 209
-        var beforeExpiry = room.loop().tickOnce();
-        assertAt(view(beforeExpiry, host), 189.2, 685);
-        assertAt(view(beforeExpiry, room.guest()), 341, 660);
-        room.loop().submit(axes(room, host, 2, 0, -1));
-        PlayerInput dash = dash(room, host, 3);
-        room.loop().submit(dash);
-        room.time().advanceMillis(RoomGameLoop.CONTROL_TIMEOUT_MILLIS);
-
-        var expired = room.loop().tickOnce();
-        assertThat(expired.inputs()).containsExactly(dash);
-        assertThat(expired.discarded()).isOne();
-        assertAt(view(expired, host), 189.2, 660);
-        assertAt(view(expired, room.guest()), 341, 635);
-        assertThat(expired.logicalTimeMillis()).isEqualTo(120);
-    }
-
-    @Test
-    void adoptedDirectionStopsAtExactDeadlineAndNeedsFreshMoveToRestart() {
-        Battle room = runningRoom();
-        room.loop().submit(axes(room, room.host(), 1, 1, 0));
-        assertAt(view(nextStep(room), room.host()), 179.6, 685);
-        room.time().advanceMillis(RoomGameLoop.CONTROL_TIMEOUT_MILLIS - RoomGameLoop.TICK_MILLIS);
-        assertAt(view(room.loop().tickOnce(), room.host()), 179.6, 685);
-        room.loop().submit(dash(room, room.host(), 2));
-        assertAt(view(nextStep(room), room.host()), 179.6, 660);
-        room.loop().submit(axes(room, room.host(), 3, 1, 0));
-        assertAt(view(nextStep(room), room.host()), 179.6, 635);
+        for (int step = 1; step <= 5; step++) {
+            var pilot = view(nextStep(room), host);
+            assertAt(pilot, 204.6 + step * 25, 685);
+            assertThat(pilot.getDashTicks()).isEqualTo(5 - step);
+            assertThat(pilot.isInvincible()).isTrue();
+        }
+        var afterDash = view(nextStep(room), host);
+        assertAt(afterDash, 329.6, 675.4);
+        assertThat(afterDash.getInvincibleTicks()).isEqualTo(5);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"replace", "remove", "closed", "detach", "revoke", "lease generation"})
-    void invalidationClearsAdoptedDirectionAndRejectsTheOldBatch(String invalidation) {
+    void invalidationKeepsAdoptedDirectionAndRejectsTheOldBatch(String invalidation) {
         Battle room = runningRoom();
         Pilot host = room.host();
         room.loop().submit(axes(room, host, 1, 1, 0));
         room.loop().submit(axes(room, room.guest(), 1, 0, -1));
         assertAt(view(nextStep(room), host), 179.6, 685);
         room.loop().submit(axes(room, host, 2, 0, -1));
+        room.loop().submit(dash(room, host, 3));
         switch (invalidation) {
             case "replace" -> connections.replace(host.player(), openSession(), Instant.MAX);
             case "remove" -> connections.remove(host.id(), host.session());
@@ -179,12 +207,17 @@ class RoomGameLoopTest {
             default -> throw new AssertionError(invalidation);
         }
 
-        rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 3, 0, -1)));
-        assertOfflineThenTimeout(room, 1);
+        rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 4, 0, -1)));
+        rejected("INVALID_STATE", () -> room.loop().submit(dash(room, host, 5)));
+        var offline = nextStep(room);
+        assertThat(offline.inputs()).isEmpty();
+        assertAt(view(offline, host), 189.2, 685);
+        assertAt(view(offline, room.guest()), 341, 665.8);
+        assertOfflineThenTimeout(room, 2);
     }
 
     @Test
-    void exactAccessExpiryStopsDirectionEvenWhileSocketAndControlAreFresh() {
+    void exactAccessExpiryDropsQueuedTurnAndKeepsAdoptedMovement() {
         Battle room = runningRoom();
         Pilot host = room.host();
         room.loop().submit(axes(room, host, 1, 1, 0));
@@ -192,7 +225,10 @@ class RoomGameLoopTest {
         room.loop().submit(axes(room, host, 2, 0, -1));
         when(clock.instant()).thenReturn(host.player().accessExpiresAt());
         rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 3, 0, -1)));
-        assertOfflineThenTimeout(room, 1);
+        var offline = nextStep(room);
+        assertThat(offline.inputs()).isEmpty();
+        assertAt(view(offline, host), 189.2, 685);
+        assertOfflineThenTimeout(room, 2);
     }
 
     @Test

@@ -6,6 +6,8 @@
 
 2026-11-14。基线是远端 main `10fafc1a225640cb13aeb2120b543ec740f7479f`，已包含 G03-S1/S2 及 #15～#20。生产及测试提交为 [25e7a6e](https://github.com/kun520c/aircraft-war-android/commit/25e7a6e9888020610b0d166fa07c35c33a17bb4c)，分支 `feature/b06-b-authoritative-movement`。范围是内部世界、输入步进与安全停止，网络入口继续按[现行协议](../PROTOCOL.md)处理。
 
+> R1 已取消下文的 250 ms 时限与断线停车。对照现行实现请读[方向归属](../ARCHITECTURE.md#r1-movement)。
+
 ## Before / After 源码
 
 **输入执行权。** B05 在锁内筛选 FIFO、提交步号，再由 `finally` 释放 CAS。继续使用旧结果在外部推进会让下一次 tick 与世界修改重叠。[Before 固定源码](https://github.com/kun520c/aircraft-war-android/blob/10fafc1a225640cb13aeb2120b543ec740f7479f/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoop.java)

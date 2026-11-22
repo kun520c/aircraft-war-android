@@ -74,7 +74,7 @@ public class ConnectionRegistry {
                 && now.isBefore(binding.accessDeadline()) ? binding : null;
     }
 
-    // Queued and adopted controls compare binding identity, even if a session object is registered again.
+    // Queued inputs compare binding identity, even if a session object is registered again.
     record Binding(WebSocketSession session, Instant accessDeadline, AuthenticatedPlayer player) { }
 
     static void close(WebSocketSession session, CloseStatus status) {

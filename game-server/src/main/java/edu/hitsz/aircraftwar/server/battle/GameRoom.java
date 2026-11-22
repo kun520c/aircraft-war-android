@@ -113,7 +113,6 @@ final class GameRoom {
         boolean ready;
         WebSocketSession session;
         Instant reconnectDeadline;
-        boolean battleControlDetached;
         UUID matchSessionId;
         long matchAuthVersion;
         Instant sessionDeadline;

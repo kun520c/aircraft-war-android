@@ -104,12 +104,18 @@ class RunningRecoveryTest {
 
     @Test void recoveryTransfersOriginalWorldAndRejectsQueuedOldSnapshotsAndInputs() throws Exception {
         Battle battle = battle();
+        send(battle.a, "MOVE_INPUT", battle.room, axes(battle.match, 0, -1));
         advance(battle.match); MatchEvent delayed = poll(rooms);
         send(battle.a, "MOVE_INPUT", battle.room, axes(battle.match, 1, 0));
+        send(battle.a, "ACTION_INPUT", battle.room, "{\"matchId\":\"" + battle.match.loop.matchId + "\",\"action\":\"DASH\"}");
+        assertThat(battle.match.loop.pendingInputs()).isEqualTo(2);
         handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
         assertThat(battle.match.loop.pendingInputs()).isZero();
         for (int i = 0; i < 22; i++) advance(battle.match);
         SharedWorldView accepted = battle.match.settledWorld;
+        var offline = accepted.getPlayers().get(0);
+        assertThat(offline.getX()).isEqualTo(170);
+        assertThat(offline.getY()).isCloseTo(685 - 23 * 9.6, within(1e-8));
         Peer replacement = peer(battle.a.player);
         send(replacement, "RESUME", battle.room, "{}"); idle();
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
@@ -120,13 +126,21 @@ class RunningRecoveryTest {
         assertThat(battle.match.participants.getFirst().session()).isSameAs(replacement.socket);
         dispatcher.dispatch(delayed); dispatch(); idle();
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
+        send(replacement, "MOVE_INPUT", battle.room, axes(battle.match, -1, 0));
+        UUID id = battle.a.player.playerId();
+        assertThatThrownBy(() -> battle.match.loop.submit(PlayerInput.move(battle.room, battle.match.loop.matchId,
+                id, battle.a.socket, 99, 1, 0))).isInstanceOfSatisfying(RoomManager.RoomException.class,
+                        failure -> assertThat(failure.code).isEqualTo("INVALID_STATE"));
         assertThatThrownBy(() -> battle.match.loop.submit(PlayerInput.dash(battle.room, battle.match.loop.matchId,
-                battle.a.player.playerId(), battle.a.socket, 99))).isInstanceOf(RoomManager.RoomException.class);
+                id, battle.a.socket, 100))).isInstanceOfSatisfying(RoomManager.RoomException.class,
+                        failure -> assertThat(failure.code).isEqualTo("INVALID_STATE"));
         handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
-        send(replacement, "MOVE_INPUT", battle.room, axes(battle.match, 1, 0));
         advance(battle.match); dispatch(); idle();
         assertThat(replacement.messages.getLast().path("tick").asLong()).isEqualTo(24);
-        assertThat(battle.match.settledWorld.getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-8));
+        var resumed = battle.match.settledWorld.getPlayers().get(0);
+        assertThat(resumed.getX()).isCloseTo(160.4, within(1e-8));
+        assertThat(resumed.getY()).isCloseTo(offline.getY(), within(1e-8));
+        assertThat(resumed.getDashTicks()).isZero();
         send(replacement, "RESUME", battle.room, "{}"); idle();
         assertThat(types(replacement).subList(4, 7)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
         assertThat(battle.match.settledWorld).isNotNull();
@@ -210,7 +224,7 @@ class RunningRecoveryTest {
             assertThat(replacement.messages.getLast().path("tick").asLong()).isOne();
             assertThat(battle.match.settledWorld.getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-8));
             advance(battle.match);
-            assertThat(battle.match.settledWorld.getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-8));
+            assertThat(battle.match.settledWorld.getPlayers().get(0).getX()).isCloseTo(189.2, within(1e-8));
         }
     }
 

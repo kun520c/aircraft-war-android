@@ -265,7 +265,7 @@ public class RoomManager {
         }
         GameRoom.Member member = rooms.get(loop.roomId).members.get(playerId);
         return member != null && session != null && member.session == session
-                && !member.battleControlDetached && !member.authorizationPending && session.isOpen();
+                && !member.authorizationPending && session.isOpen();
     }
 
     Instant controlTime() {
@@ -522,7 +522,6 @@ public class RoomManager {
 
     private void markOffline(GameRoom room, GameRoom.Member member) {
         member.session = null;
-        member.battleControlDetached = true;
         if (member.reconnectDeadline == null) {
             member.reconnectDeadline = clock.instant().plusMillis(RECONNECT_GRACE_MS);
         }
@@ -561,7 +560,6 @@ public class RoomManager {
                 match.loop.detach(playerId);
             }
             member.session = binding.session();
-            member.battleControlDetached = false;
             member.reconnectDeadline = null;
             for (int i = 0; i < match.participants.size(); i++) {
                 if (match.participants.get(i).player().playerId().equals(playerId)) match.participants.set(i, binding);

@@ -25,11 +25,12 @@ class SharedBattleTest {
 
     @Test void offlinePlayerStopsNewInputsAndShotsButExistingBulletsKeepMoving() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        steps(world, 20);
+        steps(world, 19);
+        world.step(Map.of(A, UP), Map.of());
         SharedEntityView original = playerShots(world).stream().filter(b -> A.equals(b.getOwnerPlayerId())).findFirst().orElseThrow();
         for (int i = 0; i < 20; i++) world.step(Map.of(A, RIGHT), Map.of(A, UP), Set.of(B));
         assertEquals(170, world.playerView(A).getX());
-        assertEquals(685, world.playerView(A).getY());
+        assertEquals(685 - 21 * 9.6, world.playerView(A).getY(), 1e-9);
         assertEquals(0, world.playerView(A).getDashTicks());
         List<SharedEntityView> aShots = playerShots(world).stream().filter(b -> A.equals(b.getOwnerPlayerId()))
                 .collect(java.util.stream.Collectors.toList());
@@ -212,7 +213,7 @@ class SharedBattleTest {
         assertEquals(125, world.playerView(A).getCooldownTicks());
         world.step(Map.of(), Map.of(A, UP));
         assertEquals(124, world.playerView(A).getCooldownTicks());
-        assertEquals(y, world.playerView(A).getY());
+        assertEquals(y - 7 * 9.6, world.playerView(A).getY(), 1e-9);
         assertEquals(0, world.playerView(B).getCooldownTicks());
     }
 

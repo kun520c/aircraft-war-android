@@ -1,10 +1,10 @@
 # Git 集成跟踪与历史收据
 
-**当前状态（2026-11-16，北京时间）。** B09 `DONE_DRAFT`，[Draft PR #29](https://github.com/kun520c/aircraft-war-android/pull/29)，分支 `feature/b09-running-recovery`；直接 base 为 B07 `feature/b07-shared-coop-battle` / `4de13ade736888c506dd02159f7c08b39eaf9043`。已验收代码 `966e9669636a4a9310af16bc1751aa27482dda62`，Core 464 / Server 527 项通过，失败、错误、跳过均为 0。支持静默心跳超时、原会话 RUNNING 恢复及正常 Refresh 安全续战；旧凭据及撤销仍受严格校验。
+**当前交付（2026-11-19）**　R1 分支 `refactor/r1-movement-recovery` 直接基于 B09 的 `feature/b09-running-recovery`。原 B09 分支及其 [Draft PR #29](https://github.com/kun520c/aircraft-war-android/pull/29) 保留。
 
-main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，包含 B01～B06-A 与 G03，尚无 Draft 战斗链。开放 Draft 依赖：main → #23（B06-B）→ #24（D01）→ #25（D02）→ #26（B06-C）→ #27（B06-D）→ #28（B07）→ #29（B09）。B08 `OPTIONAL`：用户暂缓，等待与 Android 组员商量；B10 `PLANNED`：下一后端阶段为 MySQL 战绩与在线排行榜。Android 联调及本人独立学习仍未验收，`NEEDS_LEARNING` 不变。
+`main` 核实为 `10fafc1a225640cb13aeb2120b543ec740f7479f`。Draft 依赖为 main → #23 → #24 → #25 → #26 → #27 → #28 → #29 → R1。
 
-最新收据：[B09 集成与验收](#b09-integration)。完整中文入口：[文档导航](../文档导航.md)。本页下方 G01～B07 是历史收据，旧的阻塞、分支和“下一步”按当时保留；D01 是 11 月 15 日快照，不能覆盖本页最新结论。
+最新收据见 [R1 移动与断线](#r1-integration)，原阶段结果见 [B09 集成与验收](#b09-integration)。下方 G01～B09 保留各自交付时点的记录。
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -120,3 +120,11 @@ main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，包含 B01～B06-A 与 
 - **证据** `/Users/kun/Documents/University/实验课/软件构造实验/2026-11-16-B09-测试证据/`：manifest、最终日志/XML、保留的失败记录、GitHub 元数据、文档链接检查及哈希清单。构建产物与可能含测试凭据的原始日志留本地，不上传仓库；摘要及可重跑源码见 [B09 指南](B09_运行中断线恢复与安全续战.md)。
 - **工作区** 在原本干净的 `aircraft-war-android-b06-c` checkout 创建独立 B09 分支。`aircraft-war-android` 的 `feature/server-shared-world`、用户未提交/未跟踪资料及其他工作区均未修改。
 - **文档整改** 顶部“最新 B06-D”更新为 B09，并补全 B07/#28 与 B09/#29 的真实依赖；旧 B05/B06 下一步、D01/D02 和阶段指南加历史标识，原测试数字不回写。中文导航为唯一目录入口，既有内容源未复制/重命名。B08 OPTIONAL 用户暂缓，B10 PLANNED；Android/C05 及个人学习仍待验收。
+
+<a id="r1-integration"></a>
+## 2026-11-19 R1 移动与断线规则
+
+- 直接基线为 `59b07c1bfbe732d46f4bba8075c82c4198607693`。R1 使用独立 worktree，回看原规则可直接检出该提交。
+- 提交顺序为规则测试 `ece7d8d`、实现 `e993951`、网络并发验证 `f4df323`、文档 `c504cf4`。R1 以 `feature/b09-running-recovery` 为目标分支交付。[Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
+- Temurin 21.0.13、Gradle 8.14.3，按 Core → Server 执行 `clean test build --offline --no-daemon --console=plain`。Core 41 套件、465 项，Server 42 套件、528 项。最终失败、错误、跳过均为 0。Server 使用 Testcontainers `mysql:8.4.7` 与真实 HTTP/WebSocket。
+- 普通、困难两个共享 Boss 均由两名玩家实际参战并统一结算。心跳、Refresh、Access 到期及双方轮换四种恢复场景也完成了 Boss 战。Android 双真机待验收。

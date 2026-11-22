@@ -85,7 +85,7 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
             task.step().run();
             if (mutation.equals("refresh")) {
                 assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, snapshot -> {
-                    assertThat(snapshot.world().getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-9));
+                    assertThat(snapshot.world().getPlayers().get(0).getX()).isCloseTo(189.2, within(1e-9));
                     assertThat(snapshot.world().getPlayers().get(0).getY()).isEqualTo(685);
                     assertThat(snapshot.world().getPlayers().get(1).getY()).isLessThan(675.4);
                 });

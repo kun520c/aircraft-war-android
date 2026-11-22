@@ -6,6 +6,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -72,10 +74,23 @@ class SharedWorldMovementTest {
     }
 
     @Test
+    void offlineDirectionClampsAtTheEdgeAndAdoptedCenterStaysStill() {
+        JoystickDirection left = JoystickDirection.fromAxes(-1, 0);
+        world.step(Map.of(A, left, B, left), Map.of());
+        world.step(Map.of(B, JoystickDirection.fromAxes(0, 0)), Map.of());
+        for (int i = 0; i < 16; i++) world.step(Map.of(), Map.of(), Set.of());
+        assertCenter(A, 50, 685);
+        assertCenter(B, 331.4, 685);
+        assertEquals(50, world.playerView(A).getAircraft().getLocationX());
+    }
+
+    @Test
     void deadAndUnknownPlayersCannotMove() {
+        world.step(Map.of(A, JoystickDirection.fromAxes(1, 0)), Map.of());
         world.applyDamage(A, 1000);
+        world.step(Map.of(), Map.of(), Set.of(B));
         move(A, -1, -1);
-        assertCenter(A, 170, 685);
+        assertCenter(A, 179.6, 685);
         assertThrows(IllegalArgumentException.class, () -> move(UUID.randomUUID(), 1, 0));
         assertCenter(B, 341, 685);
     }

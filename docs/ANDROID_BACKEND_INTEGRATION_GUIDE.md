@@ -1,12 +1,12 @@
 # Android 与 Java 后端交接指南
 
-更新：2026-11-16。读者是 Android 负责人及其编程工具。网络字段、错误优先级与版本以 [PROTOCOL.md](PROTOCOL.md) 为权威；本文用于开发导航。v1 是**后端暂定基线，Android 联调待验收**；本仓库目前只有 Android 初始化骨架，队友仓库外的实际进度与协议确认尚未核实。示例中的 token、ID 和时间均为占位值。
+更新于 2026-11-19。读者是 Android 负责人及其编程工具。网络字段、错误优先级与版本以 [PROTOCOL.md](PROTOCOL.md) 为权威；本文用于开发导航。v1 是**后端暂定基线，Android 联调待验收**；本仓库目前只有 Android 初始化骨架，队友仓库外的实际进度与协议确认尚未核实。示例中的 token、ID 和时间均为占位值。
 
 ## 先确认交付状态
 
 - #22 安全修复及 #15～#21 已合并；截至 2026-11-16，main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`（业务集成提交 `902403f`）。账号 HTTP、Bearer 握手、PING/PONG、两人 WAITING 大厅和恢复可进行后端联调；B04 状态机、B05/B05.1 输入循环与 B06-A 双玩家世界仍是内部基础。
 - B06-B 在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 实现内部移动和按步快照，尚未进入 main。B06-C 分支已通过真实 Java 客户端和隔离 MySQL 建立 WAITING 房间，由可信内部入口开局、共享调度并回收整局。B06-D 分支已开放网络 START_GAME/MOVE_INPUT/ACTION_INPUT 与开始/快照/结束下行，实际范围见下节。Android 双机、WSS、部署和负载未验收。
-- B09 [Draft PR #29](https://github.com/kun520c/aircraft-war-android/pull/29) 已通过后端完整验收：真实心跳检测、原会话 RUNNING 恢复、正常 Refresh 续战及撤销边界，见 [B09 指南](server/B09_运行中断线恢复与安全续战.md)。main 尚无 B06-B/C/D、B07、B09 Draft 战斗链；使用 `feature/b09-running-recovery` 联调完整范围。应用内认证变更失效 Binding，每秒扫描尝试关闭失效连接；PING 不查库，40 ms 循环不查 MySQL。当前仅单 JVM 协调保证。
+- B09 [Draft PR #29](https://github.com/kun520c/aircraft-war-android/pull/29) 已通过后端完整验收：真实心跳检测、原会话 RUNNING 恢复、正常 Refresh 续战及撤销边界，见 [B09 指南](server/B09_运行中断线恢复与安全续战.md)。main 尚无 B06-B/C/D、B07、B09 Draft 战斗链；R1 联调用 `refactor/r1-movement-recovery`，以 B09 为直接基线。应用内认证变更失效 Binding，每秒扫描尝试关闭失效连接；PING 不查库，40 ms 循环不查 MySQL。当前仅单 JVM 协调保证。
 
 ## 结构、职责与 Android 顺序
 
@@ -108,7 +108,7 @@ JSON v1 信封固定七字段：`version`、`type`、`roomId`、`playerId`、`se
 
 ## B07 可用的共享战斗网络
 
-在 `feature/b09-running-recovery`（包含 B07 的未合并 Draft 链）上，A/B 使用不同账号和两条独立 WS 建房、加入、READY。A 发送：
+在 `refactor/r1-movement-recovery`（包含 B07、B09）上，A/B 使用不同账号和两条独立 WS 建房、加入、READY。A 发送：
 
 ```json
 {"version":1,"type":"START_GAME","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":3,"tick":null,"payload":{}}
@@ -120,7 +120,7 @@ JSON v1 信封固定七字段：`version`、`type`、`roomId`、`playerId`、`se
 {"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0.6,"axisY":-0.8}}
 ```
 
-分量有限且在 [-1,1]，X 向右、Y 向下；长度 ≤0.1 清方向，死区外归一化。40 ms 步按 240 逻辑单位/秒移动，MOVE 入队后方向最长有效 250 ms。松杆发 (0,0)；持杆可先按 50 ms 刷新进行联调，手感和抖动仍待真机测量。输入队列满或限流会返回 INPUT_QUEUE_FULL / RATE_LIMITED，不能用同一 seq 重试；控制超时仍提供停止边界。
+分量须为 [-1,1] 内的有限数值，X 向右、Y 向下。长度 ≤0.1 为回中，死区外归一化。持杆不必定时重发相同方向，每 40 ms 游戏步前进 9.6 个逻辑单位。松杆立即发 `MOVE_INPUT`，`axisX`、`axisY` 都填 0。若收到对应请求的 `INPUT_QUEUE_FULL` 或 `RATE_LIMITED`，待可发送时用下一 seq 发送当前摇杆意图。连接空闲时仍须按 B09 发 PING。
 
 ACTION_INPUT 的 payload 仍只能是 `{"matchId":"当前局","action":"DASH"}`。DASH 使用动作前序方向，回中时向上，覆盖普通位移；持续 6 步、每步 25 单位，完整机身钳制，无回跳。独立无敌/冷却状态来自快照，不由客户端计时决定能否命中或冲刺。
 
@@ -149,17 +149,17 @@ A 使用有效的原会话 Access（正常 Refresh 时用新 Access）重建 `ws
 
 等待 ROOM_STATE（RUNNING）→ GAME_STARTED（原 matchId）→ 全量 SNAPSHOT（可能 tick=0），校验连接下行 seq 递增、matchId 一致。清除旧连接的实体/快照/插值缓存，以该基线重建，随后只应用更大实时 tick。如果直接收到 GAME_ENDED，则原局已自然结束，显示同一结果，不再发送 MOVE。重复成功 RESUME 可返回同 tick 基线，按同步状态处理，不当作新开局。
 
-取得全量基线后，使用真实 matchId 和下一 seq 发送新意图；下例假定尚未发送其他上行：
+取得全量基线后，用真实 matchId 和下一 seq 发送此刻的摇杆方向。下例中，玩家离线时已经松杆，恢复后的第一条输入请求停车。
 
 ```json
-{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":2,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0.6,"axisY":-0.8}}
+{"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":2,"tick":null,"payload":{"matchId":"0b44a8df-b723-4802-8724-ef23b6517bde","axisX":0,"axisY":0}}
 ```
 
 - SERVER_BUSY：游戏步或发送队列暂忙，短暂退避后用下一 seq 重试 RESUME；未拿到基线不发 MOVE/DASH，不回放断线期间旧操作。
 - RESUME_EXPIRED：原保留期/结果过期、容量淘汰或身份不匹配，回大厅；反复建立 WS 不延长期限。
 - RECONNECT_TIMEOUT：GAME_ENDED 的 reason，outcome=ABORTED、无榜单资格。心跳超时本身只是检测到连接离线，并非马上结算。
 - Logout、新登录替换、重放撤销、禁用或绝对会话到期：原局不能恢复。刷新响应丢失后的密码登录是新会话，稳定 playerId 也不能继承原 RUNNING。
-- 结果领取：只保留自然结果，最长结束后 30 秒且不晚于原离线截止；缓存有容量上限，不是持久化战绩。断线期间飞机仍可受伤/死亡；原子弹继续，无新自动射击。
+- 结果领取：只保留自然结果，最长结束后 30 秒且不晚于原离线截止；缓存有容量上限，不是持久化战绩。断线期间飞机沿最后已生效方向移动，仍可受伤或死亡。原子弹继续，无新自动射击。
 
 后端现成的真实网络复现（Docker 已运行、依赖已缓存，在 `game-server/` 执行）：
 
@@ -174,6 +174,6 @@ A 使用有效的原会话 Access（正常 Refresh 时用新 Access）重建 `ws
 1. 确认服务端与测试数据库运行、迁移成功，配置设备可达的地址；手机不能把自己的 `127.0.0.1` 当作电脑。先验证健康检查、网络隔离和防火墙。生产及共享环境使用 HTTPS/WSS。
 2. 两个独立账号注册、登录、查询、刷新及退出；核对 single-flight、丢响应、禁用和旧会话，绝不记录真实凭据。
 3. 双设备用各自 Access 握手、独立 seq 测 PING/PONG、错误与连接替换。同时验证建房、满员、准备、断线/恢复、认证失效清 ready、房主退出及旧回调。
-4. 基于 B07 验证相同 matchId/tick、移动、回中/超时、DASH、共享敌机/子弹/Boss HP、双方贡献、个人得分、一次结算及下一局；基于 B09 验战斗恢复和安全授权续接，B10 后验补传和榜单。记录设备、版本、提交 SHA、步骤、实际结果和未测项。
+4. 在 R1 分支验证单次 MOVE 跨过 250 ms、回中停车、离线位移和恢复后转向。沿用 B07/B09 的检查项核对 matchId/tick、DASH、共享敌机及子弹、Boss HP、双方贡献、同一结果、重开及授权续接。B10 后验补传和榜单。记录设备、版本、提交 SHA、步骤、实际结果和未测项。
 
 Android AI 应先读取本指南、协议、分工和实际目标分支源码；不要把 Draft、设计示例或测试夹具当作 main 功能，不虚构设备结果，不更改协议或共享规则来让假数据通过。双方确认 API、错误、生命周期和兼容性后再修改共享代码。后端每次改变 Android 可见行为，须在同一 PR 检查并更新 [PROTOCOL.md](PROTOCOL.md)、本指南和 [开发进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，在 PR 写明版本、影响、样例、迁移方式、已测与未测内容，再通知 Android 负责人开展联合验收。

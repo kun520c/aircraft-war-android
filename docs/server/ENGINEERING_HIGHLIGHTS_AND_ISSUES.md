@@ -1,6 +1,6 @@
 # 飞机大战 Java 后端｜工程亮点、技术难题与设计决策档案
 
-> **2026-11-16 当前状态：** main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，包含 B01～B06-A 与 G03。B06-B/C/D、B07 和 B09 在未合并 Draft 链；B09 `DONE_DRAFT`，[PR #29](https://github.com/kun520c/aircraft-war-android/pull/29)，已验证心跳、RUNNING 恢复、正常 Refresh 安全续战及撤销，Core 464 / Server 527 项全绿。当前入口见[中文导航](../文档导航.md)、[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)与 [Git 收据](GIT_INTEGRATION_TRACKER.md#b09-integration)。B08 OPTIONAL 用户暂缓，B10 PLANNED，个人能力 NEEDS_LEARNING；外部 SQL/多 JVM、Android 双真机、WSS、生产负载仍未验收。历史记录按原时点保留，下方当前 V 清单记录后续进展。
+**当前状态（2026-11-19）**　R1 将持久方向放回双人世界的飞机。B06-B 至 B09 的方向时限保留作历史记录。已有资格校验、心跳、断线恢复和权威结算继续用于本分支。R2～R5 待实施，个人源码掌握和 Android 真机验收仍独立记录。见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)和 [R1 收据](GIT_INTEGRATION_TRACKER.md#r1-integration)。
 
 
 > 长期维护主档案。首次建立：2026-11-12（Asia/Shanghai）。初次归档和 B03-A 发送设计复核的代码基线为 `88267e4aa22d886753e85e1644f8a8635b7d63fc`，分支 `feature/server-room-lobby`。
@@ -1635,6 +1635,8 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 
 恢复快照使用 settledWorld，普通快照仍可丢帧；恢复基线在紧随的自然结果前保留。结果用既有 MatchResult 的 512 条短时缓存，按原会话隔离，不新建持久化表。B10 在循环外设计可靠幂等落库，不能依赖此缓存。完整取舍和六个入口见 [B09 指南](B09_运行中断线恢复与安全续战.md#source-entry)。
 
+**R1 的源码取舍（2026-11-19）。** 原来的 `Control` 同时引用方向、入队时刻和网络 Binding。丢弃旧连接时顺带丢掉了已经生效的方向。现在新输入仍按原 Binding 和 1 秒队列 TTL 复核，采纳后只把方向写入 `PlayerAircraft.moveDirection`。例如，向右已生效时排入向上，若先断线，下一步仍向右。若 DASH 已经开始，先走完它锁定的方向再恢复普通移动。详见 [R1 输入与方向归属](../ARCHITECTURE.md#r1-movement)。
+
 <a id="chapter-5"></a>
 ## 第五章：简历素材草稿
 
@@ -1706,7 +1708,7 @@ DASH 用私有 double 状态保留 6 步/25 单位、短无敌和 125 步冷却�
 - [x] **V-001 心跳超时（B09 后端完成）**：heartbeatTimeoutMs=30000；真实 WS 保持 TCP 打开、停止合法上行后，由真实定时扫描检测并进入离线窗口。确定性时钟验证精确截止及非法 JSON/seq/payload 不续命；Android 休眠/切网和提示仍归 V-007，真实网络分区见 V-009。
 - [ ] **V-002 在线授权撤销与房间提交一致性（部分完成）**：G03-S1/S2 的原 WAITING 门禁和阶段结果保留；B06-B/C/D、B07、B09 已验收当前 JVM 高频输入、方向停止、轮换续战、提交失败及空闲失效扫描。B09 beforeCommit 围住旧 Binding，RESUME 等真实事务结束后重新查库；Logout/新登录/重放/禁用不能恢复原局。外部 SQL、多 JVM、真实提交确认分区及 Android 仍待验收，整项不关闭。
 - [ ] **V-003 双人权威战场与 Boss 战**：B06-A 的双玩家世界已合并，B06-B 的内部双人移动仍在 Draft；B06-C 已完成实际内部开局、共享调度、取消与最小清理，B06-D 分支已接真实网络输入、快照和非排名终止下发。B07 分支已接真实共享敌机/子弹/Boss、伤害归属和单次结果，真实 Java 双客户端通过；B09 后端恢复已完成；Android/C07 双机和协议/规则评审仍未完成。单机 CoreWorld 仍保留单英雄语义，不混同 SharedWorld。
-- [x] **V-004 RUNNING 恢复（B09 后端完成）**：离线清旧输入/方向、停止新射击且保留原子弹与伤害，原会话恢复 ROOM_STATE → GAME_STARTED → settledWorld 全量基线；自然结果短时有界领取，超期 RECONNECT_TIMEOUT。真实 HTTP Refresh/心跳 Boss 胜利、旧 Token 拒绝、事务和发送竞态通过；Android 维度仍在 V-007。
+- [x] **V-004 RUNNING 恢复（B09、R1）**　离线清除旧队列，保留已生效的普通方向。停止新射击，保留原子弹与伤害。原会话恢复 ROOM_STATE → GAME_STARTED → settledWorld 全量基线；自然结果短时有界领取，超期 RECONNECT_TIMEOUT。真实 HTTP Refresh/心跳 Boss 胜利、旧 Token 拒绝、事务和发送竞态通过；Android 维度仍在 V-007。
 - [ ] **V-005 成绩与排行榜**：建表、事务写入、幂等键冲突、SOLO/COOP来源与排名资格、个人历史/离线补传全部单独验收；稳定账号只是前置。
 - [ ] **V-006 账号维护功能**：过期会话/refresh历史清理、密码修改/找回等尚无完整实现；清理须兼顾在线生命周期。
 
