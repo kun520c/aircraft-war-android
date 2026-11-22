@@ -112,14 +112,19 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
     protected Client openSocket(JsonNode login, String query) throws Exception {
         UUID playerId = UUID.fromString(value(login, "playerId"));
         WebSocketSession previous = registry.find(playerId);
+        Client client = openTransport(login, query);
+        await().atMost(Duration.ofSeconds(5)).until(() -> registry.find(playerId) != null
+                && registry.find(playerId) != previous);
+        return client;
+    }
+
+    protected Client openTransport(JsonNode login, String query) throws Exception {
         Inbox listener = new Inbox();
         WebSocket socket = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5))
                 .header("Authorization", "Bearer " + value(login, "accessToken"))
                 .buildAsync(uri(query), listener).get(10, TimeUnit.SECONDS);
         Client client = new Client(socket, listener);
         clients.add(client);
-        await().atMost(Duration.ofSeconds(5)).until(() -> registry.find(playerId) != null
-                && registry.find(playerId) != previous);
         return client;
     }
 
