@@ -242,8 +242,7 @@ class RoomMatchStartTest {
     private void assertWaiting(Lobby lobby) {
         assertThat(rooms.currentMatch(lobby.id())).isNull();
         var snapshot = rooms.connected(connections.binding(lobby.host().id()), true).state();
-        assertThat(snapshot.state()).isEqualTo("WAITING");
-        assertThat(snapshot.matchId()).isNull();
+        assertThat(snapshot.phase()).isEqualTo(RoomPhase.WAITING);
         assertThat(snapshot.members()).hasSize(2).allMatch(member -> member.ready() && member.connected());
     }
 

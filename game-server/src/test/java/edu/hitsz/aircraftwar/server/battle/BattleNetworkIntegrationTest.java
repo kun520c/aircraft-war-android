@@ -92,6 +92,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         JsonNode other = next(lobby.guest, "RUNNING");
         assertThat(first.path("tick")).isEqualTo(other.path("tick"));
         assertThat(first).isEqualTo(other);
+        assertThat(first.required("boss").isNull()).isTrue();
         assertThat(x(first, 0)).isEqualTo(170);
         assertThat(x(first, 1)).isEqualTo(341);
         assertThat(player(first, 0).path("playerId").asText()).isEqualTo(value(lobby.hostTokens, "playerId"));

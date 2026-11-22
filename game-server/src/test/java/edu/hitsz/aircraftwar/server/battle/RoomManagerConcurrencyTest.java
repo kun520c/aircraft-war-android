@@ -48,11 +48,9 @@ class RoomManagerConcurrencyTest {
                 await(cancelled);
                 return attempt(() -> matches.start(id, hostSession));
             });
-            assertThat(cancel.get(5, TimeUnit.SECONDS).state().state()).isEqualTo("WAITING");
-            assertThat(start.get(5, TimeUnit.SECONDS)).isEqualTo("INVALID_STATE");
             var current = cancel.get(5, TimeUnit.SECONDS).state();
-            assertThat(current.state()).isEqualTo("WAITING");
-            assertThat(current.matchId()).isNull();
+            assertThat(current.phase()).isEqualTo(RoomPhase.WAITING);
+            assertThat(start.get(5, TimeUnit.SECONDS)).isEqualTo("INVALID_STATE");
             assertThat(current.members().get(1).ready()).isFalse();
             assertOwnedRoom(id, RoomPhase.WAITING, null);
         } finally {

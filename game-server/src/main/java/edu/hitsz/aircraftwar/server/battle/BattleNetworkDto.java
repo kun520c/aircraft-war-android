@@ -2,7 +2,11 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.hitsz.aircraftwar.core.LogicField;
+import edu.hitsz.aircraftwar.core.world.EntityView;
+import edu.hitsz.aircraftwar.core.world.PlayerAircraftView;
 import edu.hitsz.aircraftwar.core.world.SharedEntityView;
+import edu.hitsz.aircraftwar.core.world.SharedWorldView;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -17,33 +21,44 @@ final class BattleNetworkDto {
             case BattleFrame.Pong pong -> Map.of("type", "PONG", "requestSeq", pong.requestSeq(),
                     "serverTimeMs", pong.serverTimeMs());
             case BattleFrame.Error error -> new Error("ERROR", error.code(), error.message(), error.requestSeq());
-            case BattleFrame.Waiting waiting -> {
-                var lobby = waiting.lobby();
-                yield new Waiting("STATE", "WAITING", waiting.roomId(), lobby.difficulty(), lobby.hostPlayerId(),
-                        lobby.members().stream().map(m -> new Member(m.playerId(), m.nickname(), m.ready(), m.connected())).toList());
-            }
-            case BattleFrame.Running running -> {
-                var world = running.world();
-                var players = world.getPlayers().stream().map(p -> {
-                    var aircraft = p.getAircraft();
-                    return new Player(p.getPlayerId(), p.getEntityId(), p.getX(), p.getY(), aircraft.getWidth(),
-                            aircraft.getHeight(), aircraft.getHp(), aircraft.getMaxHp(), aircraft.isValid(),
-                            p.getScore(), p.getBossDamage(), p.getDashTicks(), p.getInvincibleTicks(),
-                            p.getCooldownTicks(), running.online().contains(p.getPlayerId()));
-                }).toList();
-                yield new Running("STATE", "RUNNING", running.roomId(), world.getMatchId(), world.getTick(),
-                        running.difficulty(), FIELD, RoomGameLoop.TICK_MILLIS, players,
-                        world.getEnemies().stream().map(BattleNetworkDto::entity).toList(),
-                        world.getBullets().stream().map(BattleNetworkDto::entity).toList(), entity(world.getBoss()));
-            }
-            case BattleFrame.Ended ended -> {
-                var result = ended.result();
-                yield new Ended("STATE", "ENDED", ended.roomId(), result.matchId(), result.finalTick(),
-                        result.reason().name(), result.difficulty(), result.outcome().name(), result.endedAt().toEpochMilli(),
-                        result.leaderboardEligible(), result.players().stream()
-                                .map(p -> new Score(p.playerId(), p.score(), p.bossDamage())).toList(), result.bossKillerPlayerId());
-            }
+            case BattleFrame.Waiting waiting -> projectWaiting(waiting);
+            case BattleFrame.Running running -> projectRunning(running);
+            case BattleFrame.Ended ended -> projectEnded(ended);
         };
+    }
+
+    private static Waiting projectWaiting(BattleFrame.Waiting frame) {
+        GameRoom.State lobby = frame.lobby();
+        List<Member> members = lobby.members().stream()
+                .map(member -> new Member(member.playerId(), member.nickname(), member.ready(), member.connected()))
+                .toList();
+        return new Waiting("STATE", "WAITING", frame.roomId(), lobby.difficulty(), lobby.hostPlayerId(), members);
+    }
+
+    private static Running projectRunning(BattleFrame.Running frame) {
+        SharedWorldView world = frame.world();
+        List<Player> players = new ArrayList<>(world.getPlayers().size());
+        for (PlayerAircraftView player : world.getPlayers()) {
+            EntityView aircraft = player.getAircraft();
+            players.add(new Player(player.getPlayerId(), player.getEntityId(), player.getX(), player.getY(),
+                    aircraft.getWidth(), aircraft.getHeight(), aircraft.getHp(), aircraft.getMaxHp(), aircraft.isValid(),
+                    player.getScore(), player.getBossDamage(), player.getDashTicks(), player.getInvincibleTicks(),
+                    player.getCooldownTicks(), frame.online().contains(player.getPlayerId())));
+        }
+        return new Running("STATE", "RUNNING", frame.roomId(), world.getMatchId(), world.getTick(), frame.difficulty(),
+                FIELD, RoomGameLoop.TICK_MILLIS, List.copyOf(players),
+                world.getEnemies().stream().map(BattleNetworkDto::entity).toList(),
+                world.getBullets().stream().map(BattleNetworkDto::entity).toList(), entity(world.getBoss()));
+    }
+
+    private static Ended projectEnded(BattleFrame.Ended frame) {
+        MatchResult result = frame.result();
+        List<Score> scores = result.players().stream()
+                .map(player -> new Score(player.playerId(), player.score(), player.bossDamage()))
+                .toList();
+        return new Ended("STATE", "ENDED", frame.roomId(), result.matchId(), result.finalTick(),
+                result.reason().name(), result.difficulty(), result.outcome().name(), result.endedAt().toEpochMilli(),
+                result.leaderboardEligible(), scores, result.bossKillerPlayerId());
     }
 
     private static Entity entity(SharedEntityView tracked) {

@@ -36,15 +36,14 @@ class RoomManagerTest {
         assertThat(created.state().hostPlayerId()).isEqualTo(host.playerId());
         assertThat(created.state().members()).containsExactly(
                 new GameRoom.MemberView(host.playerId(), "房主", false, true));
-        assertThat(created.state().heartbeatTimeoutMs()).isEqualTo(30_000);
-        assertThat(created.state().reconnectGraceMs()).isEqualTo(30_000);
+        assertThat(created.state().difficulty()).isEqualTo("HARD");
         var joined = rooms.join(guest, created.roomId());
         assertThat(joined.recipients()).containsExactly(hostSession, guestSession);
         rooms.ready(host.playerId(), hostSession, created.roomId(), true);
         var ready = rooms.ready(guest.playerId(), guestSession, created.roomId(), true);
         assertThat(ready.state().members()).allMatch(GameRoom.MemberView::ready);
-        assertThat(ready.state().state()).isEqualTo("WAITING");
-        assertThat(ready.state().matchId()).isNull();
+        assertThat(ready.state().phase()).isEqualTo(RoomPhase.WAITING);
+        assertThat(rooms.currentMatch(created.roomId())).isNull();
         assertThat(created.state().members()).hasSize(1).allMatch(member -> !member.ready());
         assertThat(rooms.ready(guest.playerId(), guestSession, created.roomId(), false)
                 .state().members().get(1).ready()).isFalse();
@@ -74,7 +73,7 @@ class RoomManagerTest {
     void hostLeavesClosesRoomAndReleasesBothIndexes() {
         String id = joinedRoom();
         var closed = rooms.leave(host.playerId(), hostSession, id);
-        assertThat(closed.state().state()).isEqualTo("CLOSED");
+        assertThat(closed.state().phase()).isEqualTo(RoomPhase.CLOSED);
         assertThat(closed.state().members()).isEmpty();
         assertThat(closed.recipients()).containsExactly(hostSession, guestSession);
         rejected("INVALID_STATE", () -> rooms.join(guest, id));
@@ -140,7 +139,7 @@ class RoomManagerTest {
         clock.advance(Duration.ofSeconds(30));
         var updates = rooms.expireDisconnected();
         assertThat(updates).hasSize(1);
-        assertThat(updates.getFirst().state().state()).isEqualTo("CLOSED");
+        assertThat(updates.getFirst().state().phase()).isEqualTo(RoomPhase.CLOSED);
         assertThat(updates.getFirst().state().members()).isEmpty();
         rooms.create(host, "EASY");
         rooms.create(guest, "EASY");

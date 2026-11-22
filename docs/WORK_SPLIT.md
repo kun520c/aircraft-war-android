@@ -1,6 +1,6 @@
 # 任务分工与验收
 
-当前联调分支为 R4。后端提供单 Token 会话、直接 outbox 和 WebSocket v2。Android 负责消费 STATE 与双真机验收。历史阶段条目保留原交付用语。[当前协议](PROTOCOL.md#r4-state)
+当前联调分支为 `review/r5-final-acceptance`。后端提供单 Token 会话、直接 outbox 和 WebSocket v2。Android 负责消费 STATE 与双真机验收，B10 成绩持久化和排行榜待开发。历史阶段条目保留原交付用语。[当前协议](PROTOCOL.md#r4-state) · [R5 后端验收](server/R5_最终验收与Java简洁性审查.md)
 
 - **Java 后端负责人（B）** 维护 `game-server/`，主导多人规则、会话与房间、权威循环、协议和在线数据。
 - **Android 负责人（A）** 维护 `android-app/`，主导单机规则提取、触控与渲染、音频、生命周期、本地成绩、联网界面和真机测试。
@@ -12,8 +12,8 @@
 
 - **B01 Spring Boot 初始化（已合并）。** 服务端独立构建、健康检查测试返回 `UP`，后续认证和大厅回归保留该检查。
 - **B02 REST 与 WebSocket 基础通信。** A1 账号持久化、A2/A3 正式认证、B02.2-A 握手/连接管理/PING-PONG 已合入 main；G03 亦已保护单 JVM 的 WAITING 授权。B09 Draft 已补心跳超时与失效连接扫描；R2 的实时会话撤销限定在单 JVM。测试证据和学习导航统一见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
-- **B03 双人房间操作。** B03-A 已实现创建、加入、准备、退出和 30 秒 WAITING 恢复；B06-D 分支已开放 START_GAME，拒绝非房主、未准备、单人和重复开局；当前已拒绝第三人。
-- **B04 房间状态机。** 四态规则、开局条件与等待关闭已实现，验证和 PR 状态见长期进度；B06-C 已将内部 RUNNING/FINISHED 规则接入真实运行时，B06-D 已接网络 START_GAME 和最小终止。
+- **B03 双人房间操作。** B03-A 已实现创建、加入、准备、退出和 30 秒 WAITING 恢复。当前 v2 使用 START 开局，拒绝非房主、未准备、单人和重复开局，也拒绝第三人加入。
+- **B04 房间状态机。** 四态规则、开局条件与等待关闭已实现。B06-C 将内部 RUNNING/FINISHED 接入实际对局，B06-D 首次接上 v1 的 START_GAME，历史验证和 PR 状态见长期进度。
 - **B05 房间循环与输入队列。** 基于 B03、C03、C04 串行应用本房间的有界指令，测试非法/过期输入、两房间隔离、队列压力及旧连接失效。
 - **B06 权威状态与快照广播。** B06-A 已合入双玩家世界模型与只读快照；B06-B 的内部移动为 `DONE_DRAFT`，B06-C 已实现内部双方授权、原子开局、共享调度和结果/资源清理，见 [B06-C 指南](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)。B06-D 已接可信网络输入、显式两玩家 DTO 与统一异步 outbox，验证同局顺序及受控慢连接/异常，见 [网络指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)。该阶段的 DASH 仅消费、结束无成绩，现由 B07 扩展；C05 双方确认、Android 双机及真实慢 socket 负载仍待验收。
 - **B07 共享敌机、Boss、子弹与伤害（DONE_DRAFT，PR #28）。** `feature/b07-shared-coop-battle` 已实现普通/精英/Boss、双方自动射击、真实伤害、最后一击个人得分、独立 DASH、不可变快照和一次权威结果。完整阶段验收见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。多人道具/升级与音画暂缓；Android 仍需审核协议/规则并完成双机演示。
@@ -49,7 +49,7 @@
 
 ## 当前后端进度
 
-R4 已进入 Draft #33 评审。A08 对接 Bearer 和 v2 握手，A11 按首条 STATE 建模，C05 复核协议。R5 独立验收、C07 双真机与 B10 分别记录。[Android 交接](server/R4-C_WebSocket_v2_STATE与Android接入.md)
+R5 以 R4 Draft #33 为父基线。A08 对接 Bearer 和 v2 握手，A11 按首条 STATE 建模，C05 复核协议。C07 双真机、WSS 和校园弱网仍待验收。[Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md)
 
 实际状态、PR/Commit、完成日期、测试证据、源码学习、Android 联调与预计排期统一维护在[开发进度与路线图](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。本文件保留任务编号、分工和课程验收门槛，不再复制另一套阶段状态。公共契约仍待双方审核，不能以本地后端自动化替代跨端验收。
 

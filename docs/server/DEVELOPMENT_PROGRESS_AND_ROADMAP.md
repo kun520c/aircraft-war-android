@@ -4,9 +4,9 @@
 
 新对话接手入口：[D02 工程交接包](../handoff/2026-11-15-d02-chatgpt/HANDOFF_INDEX.md)。交接包是 2026-11-15 的基线快照；后续阶段仍以本页、协议、工程档案和实时 Git 状态持续维护。
 
-**当前状态（2026-11-20）**　R4-B 与 C 的后端状态为 DONE_DRAFT。R4-B 在 v1 上独立通过开局、终局、慢写与停机门槛。当前分支已切换到单一战斗路径 /ws/v2/battle，原登录自动恢复，正常 RUNNING 接回只需一帧。下一里程碑为 R4 正式评审及 R5 验收；R5 尚未开始，B10 成绩存储待开发，Android 双真机待验收。
+**当前状态（2026-11-20）**　`review/r5-final-acceptance` 基于 R4 Draft #33，完成本轮 Java 源码收口。账号使用内存单 Token，原登录握手自动恢复，运行中的首条 v2 STATE 给出完整战场。房间提交直接选择每个物理连接的 outbox。`main` 尚未包含完整 Draft 链，Android 共管协议评审、双真机、WSS 与校园弱网待验收，B10 成绩持久化待开发。
 
-[源码指南](R4-B_直接投递源码指南.md) · [当前 Android 协议](R4-C_WebSocket_v2_STATE与Android接入.md) · [阶段测试与容量](R4_完整重构交付与测试收据.md) · [Git 收据](GIT_INTEGRATION_TRACKER.md#r4-integration)
+[R5 判定与本轮回归](R5_最终验收与Java简洁性审查.md) · [当前 Android 协议](R4-C_WebSocket_v2_STATE与Android接入.md) · [R4 阶段收据](R4_完整重构交付与测试收据.md) · [当前 Git 集成顺序](GIT_INTEGRATION_TRACKER.md#r5-integration)
 
 ## 1. 状态和证据口径
 

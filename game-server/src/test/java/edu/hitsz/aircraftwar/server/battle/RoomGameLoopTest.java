@@ -597,7 +597,7 @@ class RoomGameLoopTest {
             assertThat(response.path("code").asText()).isEqualTo("INVALID_STATE");
             assertThat(response.path("requestSeq").longValue()).isEqualTo((long) index);
         }
-        assertThat(rooms.ready(pilot.id(), pilot.session(), roomId, false).state().state()).isEqualTo("WAITING");
+        assertThat(rooms.ready(pilot.id(), pilot.session(), roomId, false).state().phase()).isEqualTo(RoomPhase.WAITING);
         handler.close();
     }
 
