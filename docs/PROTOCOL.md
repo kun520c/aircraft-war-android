@@ -14,7 +14,7 @@ R4 建立账号 HTTP v1、战斗 WebSocket v2 基线。当前 Android 联调分�
 
 注册和登录保留严格字段、编码及大小校验。429 带 `Retry-After`，密码计算繁忙为 503 `AUTH_BUSY`，账号库或会话容量不可用为 503 `AUTH_SERVICE_UNAVAILABLE`。受保护接口的 401 带 `WWW-Authenticate: Bearer`，账号响应使用 `Cache-Control: no-store`。
 
-一个账号同时只有一个有效会话。Token 由 32 个安全随机字节生成，前缀 `aw_at_`，后接 43 个规范 Base64URL 字符。固定期限默认两小时，以响应中的 UTC `expiresAt` 为准。到期需重新登录。`/api/v1/auth/refresh` 已退役。应用重启后须重新登录，账号及密码散列保留在 MySQL。[会话边界与测试](server/R2_单Token认证.md)
+一个账号同时只有一个有效会话。Token 由 32 个安全随机字节生成，前缀 `aw_at_`，后接 43 个规范 Base64URL 字符。固定期限默认两小时，以响应中的 UTC `expiresAt` 为准。到期需重新登录。`/api/v1/auth/refresh` 已退役。Java 服务进程重启后，内存会话失效，客户端须重新登录。账号及密码散列保留在 MySQL。[会话边界与测试](server/R2_单Token认证.md)
 
 ### HTTP 联调样例
 
