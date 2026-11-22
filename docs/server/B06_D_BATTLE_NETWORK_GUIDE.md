@@ -1,5 +1,7 @@
 # B06-D｜战斗 WebSocket 与网络生命周期
 
+> **历史阶段记录：** 本文反映 B06-D 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+
 状态：`DONE_DRAFT`，[Draft PR #27](https://github.com/kun520c/aircraft-war-android/pull/27) 为 Open / Draft，尚未合并。基线核实于 2026-11-16：#26 仍 Open / Draft，HEAD `0ff91a1f8f437f882946a11fb96dc8b76211b895`，base `docs/d02-chat-handoff-20261115`；main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`。独立分支 `feature/b06-d-battle-websocket` 以 #26 分支为直接 base，复用干净的 B06-C checkout，原始含用户改动的 checkout 不变。
 
 ## 编码前设计核对

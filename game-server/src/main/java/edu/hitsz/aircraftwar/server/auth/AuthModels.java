@@ -12,7 +12,8 @@ public final class AuthModels {
     }
 
     public record AuthenticatedPlayer(UUID playerId, String username, String nickname,
-            UUID sessionId, long authVersion, Instant accessExpiresAt, Instant createdAt, @com.fasterxml.jackson.annotation.JsonIgnore byte[] accessHash) {
+            UUID sessionId, long authVersion, Instant accessExpiresAt, Instant sessionExpiresAt,
+            Instant createdAt, @com.fasterxml.jackson.annotation.JsonIgnore byte[] accessHash) {
 
         public AuthenticatedPlayer {
             accessHash = accessHash.clone();

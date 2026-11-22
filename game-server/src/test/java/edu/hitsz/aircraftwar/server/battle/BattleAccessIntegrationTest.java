@@ -34,7 +34,7 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"login", "refresh", "logout", "replay", "disable"})
-    void committedAuthMutationAbortsBeforeApplyingMoreInputWithoutWaitingForSocketClose(String mutation) throws Exception {
+    void committedMutationFencesOldInputAndOnlyRotationKeepsMatchRecoverable(String mutation) throws Exception {
         register("battle_host");
         register("battle_guest");
         JsonNode tokens = login("battle_host");
@@ -83,9 +83,21 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
                             error -> assertThat(error.code).isEqualTo("INVALID_STATE"));
             nanos.set(TimeUnit.MILLISECONDS.toNanos(80));
             task.step().run();
+            if (mutation.equals("refresh")) {
+                assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, snapshot -> {
+                    assertThat(snapshot.world().getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-9));
+                    assertThat(snapshot.world().getPlayers().get(0).getY()).isEqualTo(685);
+                    assertThat(snapshot.world().getPlayers().get(1).getY()).isLessThan(675.4);
+                });
+                assertThat(rooms.currentMatch(roomId)).isSameAs(match);
+                error(me(value(tokens, "accessToken")), 401, "UNAUTHENTICATED");
+                clock.advance(java.time.Duration.ofSeconds(30));
+                nanos.set(TimeUnit.MILLISECONDS.toNanos(120)); task.step().run();
+            }
             assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
-                assertThat(ended.finalTick()).isOne();
-                assertThat(ended.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
+                assertThat(ended.finalTick()).isEqualTo(mutation.equals("refresh") ? 2 : 1);
+                assertThat(ended.reason()).isEqualTo(mutation.equals("refresh")
+                        ? MatchEvent.EndReason.RECONNECT_TIMEOUT : MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
             });
             assertThat(MatchTestSupport.poll(rooms)).isNull();
             assertThat(loop.pendingInputs()).isZero();

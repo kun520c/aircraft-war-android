@@ -1,5 +1,7 @@
 # 架构与构建
 
+当前学习入口：[中文文档导航](文档导航.md)。B06-B/C/D、B07、B09 为未合并 Draft 链；main 范围与当前证据见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+
 ## 模块与数据流
 
 - `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移已随 PR #7/#8 合并，包括三档难度、实体/碰撞、射击/道具、Boss、成长/冲刺及不可变世界视图。旧 `CoreWorld` 每世界仍只有一名英雄；B06-A 新增 `SharedWorld` 的双玩家实体、稳定关联与不可变快照，复用现有实体/视图。B06-B Draft 在内部 loop 接入权威移动和按步快照。B06-C 分支把双玩家世界接到内部原子开局和共享调度。B06-D 分支已接入最小战斗网络，game-core 不包含网络 DTO。见 [B06-A](server/B06_A_SHARED_WORLD_GUIDE.md) 和 [B06-B](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md) 指南。
@@ -37,9 +39,9 @@ B06-C 的 `RoomMatchService` 从真实 WAITING 房间捕获候选，在锁外准
 
 ### B06-D 投递与生命周期
 
-RoomManager 在原子开局时同时保存最小 MatchDelivery，固定原 matchId/roomId 和双方 Binding；不保存世界，不按玩家 ID 重查新连接。结束立即设置投递终止状态，防止已出队或未发送快照迟到；原房间索引仍立即清除。单一 Spring SmartLifecycle 消费者从容量 256 的 FIFO 读取，在 Monitor 外显式映射 DTO，再交每连接 outbox。处理 Ended 后释放上下文，最多保留 256 份。
+RoomManager 在原子开局时同时保存最小 MatchDelivery，固定原 matchId/roomId，保留当前双方 Binding；不保存世界，不按玩家 ID 自动转投新连接。B09 仅在通过原会话校验的显式 RESUME 提交中原子替换对应收件人。结束立即设置投递终止状态，防止已出队或未发送快照迟到；原房间索引仍立即清除。单一 Spring SmartLifecycle 消费者从容量 256 的 FIFO 读取，在 Monitor 外显式映射 DTO，再交每连接 outbox。处理 Ended 后释放上下文，最多保留 256 份。
 
-GAME_STARTED 必须先于本局快照；快照 tick 严格递增，关键结束入队时清掉本局积压快照。在途发送可完成，串行发送器保证它不能越过 GAME_ENDED。每次入队和发送准入都复核原 Binding；撤销/到期连接关闭，新连接不接收旧事件。转换或投递异常关闭受影响连接、结束对应局并继续消费；消费者不可恢复故障停止战斗传输并记录日志。停机先停止开局和调度、排入保留结束事件，再排空消费者，限时等待发送，最后关闭连接与执行器。
+GAME_STARTED 必须先于本局快照；快照 tick 严格递增，关键结束入队时清掉本局积压的普通快照；B09 恢复全量基线保留在紧随其后的 GAME_ENDED 之前。在途发送可完成，串行发送器保证它不能越过 GAME_ENDED。每次入队和发送准入都复核原 Binding；撤销/到期连接关闭；新连接仅在 B09 显式恢复成功后取得本局投递资格，不能接收恢复基线之前的迟到快照。转换或投递异常关闭受影响连接、结束对应局并继续消费；消费者不可恢复故障停止战斗传输并记录日志。停机先停止开局和调度、排入保留结束事件，再排空消费者，限时等待发送，最后关闭连接与执行器。
 
 B06-D 交付时的 DTO 只有两架飞机和最小生命周期通知。B07 现已扩展为真实实体、个人分数、DASH 和统一结果，仍使用原消费者/outbox，真实 socket 主链与受控 Mock 反压分别验证。
 
@@ -49,7 +51,15 @@ B06-D 交付时的 DTO 只有两架飞机和最小生命周期通知。B07 现�
 
 RoomGameLoop 原 CAS 覆盖输入应用、全部世界计算和不可变快照。RoomMatch.settledWorld 记录已被生命周期接纳的最新状态，独立于快照 FIFO 是否能排队；RoomManager.completeStep 同锁接纳与条件结束，endMatch 在资源清理前复制 MatchResult。退出先结束则丢弃整个迟到步，正常终局先结束则之后退出不能覆盖。结果只含值，不把实体、连接或凭据带入 DTO。更多顺序、范围与学习入口见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。
 
-B09 继续设计静默黑洞探测、RUNNING 恢复和正常 Refresh 的安全授权续接。B10 在循环外消费 MatchResult，按 matchId/playerId 幂等持久化，双人成绩同事务写入。leaderboardEligible 仅为业务资格，B07 ranked 始终 false。当前没有战斗恢复、成绩数据库、外部 MQ 或新生命周期框架；公共协议和多人规则仍待组员审核。
+### B09 原会话恢复与授权续接
+
+一个房间仍只持有原 SharedWorld、loop 和 matchId。Member 保存原 sessionId/authVersion、绝对会话期限及首次离线截止点；Binding 表示当前 Access 与传输资格。正常 Refresh 的事务 beforeCommit 在 `connections → rooms` 下置 pending、离线/清控制并失效旧 Binding；afterCompletion 区分轮换/撤销，事务结果不明也不复活旧 Binding，恢复必须在玩家协调锁内重新查库。撤销提交直接条件结束原局，数据库永不进入 40 ms 游戏循环。
+
+RESUME 沿原低频认证边界，非阻塞 CAS 检查 loop 已计算 tick 与 settledWorld 一致；忙则 SERVER_BUSY，释放共享 Monitor 后由客户端新 seq 重试。同一恢复提交更新 Member、participants、MatchDelivery、Flight 与 outbox，按 ROOM_STATE → GAME_STARTED → 已接纳不可变全量 SNAPSHOT 排队。恢复的有限 DTO 投影在此短提交内完成；JSON 字符串序列化、网络 I/O 和世界计算均在共享 Monitor 外。不跨线程读取可变世界，不复制第二个战场。
+
+复用每秒扫描：合法活动静默满 30 秒即撤销连接输入资格，首次确认离线起保留 30 秒。离线飞机继续受伤、原子弹继续，停止新自动射击和控制。自然 MatchResult 最多缓存 512 个按账号/原会话隔离的条目，期限为结束后 30 秒与原离线截止的较早者；新建/加入房间和撤销清旧结果。详见 [B09 设计、竞态与证据](server/B09_运行中断线恢复与安全续战.md)。
+
+B10 仍待开发：在循环外消费 MatchResult，按 matchId/playerId 幂等、双人成绩同事务。leaderboardEligible 只是业务资格，ranked 仍 false；短时恢复缓存不是可靠写库队列。没有成绩数据库、外部 MQ 或新生命周期框架；公共协议和多人规则仍待组员审核。
 
 ## 构建取舍
 

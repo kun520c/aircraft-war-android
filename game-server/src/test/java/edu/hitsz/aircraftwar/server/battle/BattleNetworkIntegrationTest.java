@@ -248,11 +248,25 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             case "expiry" -> clock.set(java.time.Instant.parse(value(lobby.guestTokens, "expiresAt")));
             default -> throw new AssertionError(mutation);
         }
+        boolean recoverable = java.util.Set.of("refresh", "replace", "disconnect", "expiry").contains(mutation);
+        if (recoverable) {
+            RoomMatch running = rooms.currentMatch(testRoom);
+            assertThat(running).isNotNull();
+            await().atMost(Duration.ofSeconds(5)).until(() -> {
+                synchronized (rooms) { return running.room.members.get(guestId).reconnectDeadline != null; }
+            });
+            java.time.Instant cutoff;
+            synchronized (rooms) { cutoff = running.room.members.get(guestId).reconnectDeadline; }
+            clock.set(cutoff.minusMillis(1));
+            if (!mutation.equals("expiry")) { send(lobby.host, "PING", null, "{}"); next(lobby.host, "PONG"); }
+            if (replacement != null) barrier(replacement);
+            clock.set(cutoff);
+        }
         if (mutation.equals("expiry")) {
             // Both credentials expire at this controlled wall clock: no old business frames are permitted.
             await().atMost(Duration.ofSeconds(5)).until(() -> rooms.currentMatch(testRoom) == null);
         } else {
-            assertEnd(lobby.host, id, "PARTICIPANT_INELIGIBLE");
+            assertEnd(lobby.host, id, recoverable ? "RECONNECT_TIMEOUT" : "PARTICIPANT_INELIGIBLE");
         }
         assertThat(rooms.currentMatch(testRoom)).isNull();
         await().atMost(Duration.ofSeconds(5)).until(() -> lobby.guest.socket().isInputClosed());
@@ -263,7 +277,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             handler.afterConnectionClosed(old, CloseStatus.NORMAL);
             assertThat(registry.find(guestId)).isSameAs(current);
             barrier(replacement); // Its first downlink must be PONG, never an old battle event.
-            assertThat(downloads.get(replacement)).isOne();
+            assertThat(downloads.get(replacement)).isEqualTo(2);
             send(replacement, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}");
             assertRoom(next(replacement, "ROOM_STATE"), "WAITING", 1);
         }
@@ -358,7 +372,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         for (int i = 0; i < 300; i++) {
             JsonNode message = receive(client);
             if (message.path("type").asText().equals(type)) return message;
-            assertThat(message.path("type").asText()).isEqualTo("SNAPSHOT");
+            assertThat(message.path("type").asText()).isIn("SNAPSHOT", "ROOM_STATE");
         }
         throw new AssertionError("Missing " + type);
     }

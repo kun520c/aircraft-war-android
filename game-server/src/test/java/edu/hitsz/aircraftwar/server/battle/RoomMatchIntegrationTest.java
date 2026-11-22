@@ -47,6 +47,7 @@ import org.springframework.web.socket.WebSocketSession;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.doAnswer;
 
@@ -115,7 +116,7 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void realSocketLossAbortsAnIdleMatchAndLateOldCallbackCannotTouchNewConnection(boolean closeFirst)
+    void realSocketLossKeepsMatchUntilGraceExpiresAndOldCallbackCannotTouchNewConnection(boolean closeFirst)
             throws Exception {
         var lobby = readyLobby(account("match_host"), account("match_guest"));
         var match = matches.start(lobby.id(), lobby.host().socket());
@@ -123,19 +124,25 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         Client replacement;
         if (closeFirst) {
             lobby.guest().client().socket().sendClose(1000, "test disconnect").get(5, TimeUnit.SECONDS);
-            assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+            await().atMost(Duration.ofSeconds(5)).until(() -> {
+                synchronized (rooms) { return match.room.members.get(lobby.guest().id()).session == null; }
+            });
             replacement = connect(lobby.guest().tokens(), "");
         } else {
             replacement = connect(lobby.guest().tokens(), "");
-            assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
         }
+        assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
+        clock.advance(Duration.ofSeconds(29));
+        assertThat(exchange(replacement, ping(1)).path("type").asText()).isEqualTo("PONG");
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(readThroughEnd(match).reason()).isEqualTo(EndReason.RECONNECT_TIMEOUT);
         assertThat(rooms.currentMatch(lobby.id())).isNull();
-        assertRoom(exchange(replacement, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")),
+        assertRoom(exchange(replacement, command("CREATE_ROOM", null, 2, "{\"difficulty\":\"EASY\"}")),
                 "WAITING", 1);
         var current = registry.find(lobby.guest().id());
         handler.afterConnectionClosed(lobby.guest().socket(), CloseStatus.NORMAL);
         assertThat(registry.find(lobby.guest().id())).isSameAs(current);
-        assertThat(exchange(replacement, ping(2)).path("type").asText()).isEqualTo("PONG");
+        assertThat(exchange(replacement, ping(3)).path("type").asText()).isEqualTo("PONG");
     }
 
     @ParameterizedTest
@@ -236,10 +243,14 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
         }
         var match = start.result();
         change.result();
-        assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
+        // Publication wins first; committed logout then ends that exact match without waiting for a tick.
+        assertThat(rooms.currentMatch(lobby.id())).isNull();
         assertThat(nextEvent()).isInstanceOf(MatchEvent.Started.class);
-        assertThat(matches.cancel(match)).isTrue();
-        assertThat(nextEvent()).isInstanceOf(MatchEvent.Ended.class);
+        assertThat(matches.cancel(match)).isFalse();
+        assertThat(nextEvent()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
+            assertThat(ended.matchId()).isEqualTo(match.loop.matchId);
+            assertThat(ended.reason()).isEqualTo(EndReason.PARTICIPANT_INELIGIBLE);
+        });
     }
 
     @Test
@@ -310,15 +321,21 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
             assertThatThrownBy(() -> auth.refresh(codec.hash(value(guest.tokens(), "refreshToken"))))
                     .isInstanceOf(IllegalStateException.class);
             assertThat(me(value(guest.tokens(), "accessToken")).statusCode()).isEqualTo(200);
-            assertThat(registry.find(guest.id())).isSameAs(guest.socket());
+            if (afterInvalidation) {
+                assertThat(registry.battleAccess(guest.id(), guest.socket(), clock.instant())).isNull();
+                handler.cleanExpiredRooms(); // Make the new scan/cleanup branch deterministic before publication.
+            } else {
+                assertThat(registry.find(guest.id())).isSameAs(guest.socket());
+            }
         } finally {
             building.open();
         }
 
         if (afterInvalidation) {
-            assertRejected(start, fixture, lobby, AuthFailure.class);
+            assertRejected(start, fixture, lobby, RoomManager.RoomException.class);
             assertThatThrownBy(() -> matches.start(lobby.id(), lobby.host().socket()))
-                    .isInstanceOf(AuthFailure.class);
+                    .isInstanceOfSatisfying(RoomManager.RoomException.class,
+                            failure -> assertThat(failure.code).isEqualTo("INVALID_STATE"));
             var replacement = connect(guest.tokens(), "");
             receive(lobby.host().client());
             assertRoom(exchange(replacement, command("RESUME", lobby.id(), 1, "{}")), "WAITING", 2);
@@ -333,7 +350,14 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
 
     private void assertRejected(Work<RoomMatch> work, TestService service, Lobby lobby,
             Class<? extends Throwable> cause) {
-        assertThatThrownBy(work::result).isInstanceOf(ExecutionException.class).hasCauseInstanceOf(cause);
+        Throwable rejected = catchThrowable(work::result);
+        assertThat(rejected).isInstanceOf(ExecutionException.class);
+        if (rejected.getCause() instanceof RoomManager.RoomException invalid) {
+            assertThat(invalid.code).isEqualTo("INVALID_STATE");
+            // A scanner can invalidate the candidate revision before its final in-memory check.
+            assertThat(registry.battleAccess(lobby.host().id(), lobby.host().socket(), clock.instant()) == null
+                    || registry.battleAccess(lobby.guest().id(), lobby.guest().socket(), clock.instant()) == null).isTrue();
+        } else assertThat(rejected).hasCauseInstanceOf(cause);
         assertThat(service.scheduler().registrations).hasSize(1);
         assertThat(service.scheduler().registrations.getFirst().cancellations().get()).isOne();
         assertThat(MatchTestSupport.poll(rooms)).isNull();
@@ -341,11 +365,27 @@ class RoomMatchIntegrationTest extends OnlineAuthorizationSupport {
     }
 
     private void assertWaiting(Lobby lobby) {
-        assertThat(rooms.currentMatch(lobby.id())).isNull();
-        var state = rooms.resume(lobby.host().id(), lobby.host().socket(), lobby.id()).state();
-        assertThat(state.state()).isEqualTo("WAITING");
-        assertThat(state.members()).hasSize(2).allMatch(member -> member.ready() && member.connected());
-        assertThat(state.matchId()).isNull();
+        synchronized (registry) {
+            synchronized (rooms) {
+                assertThat(rooms.currentMatch(lobby.id())).isNull();
+                var index = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(rooms, "rooms");
+                GameRoom room = (GameRoom) index.get(lobby.id());
+                assertThat(room.phase()).isEqualTo(RoomPhase.WAITING);
+                assertThat(room.members).hasSize(2);
+                assertThat(room.matchId()).isNull();
+                for (Pilot pilot : List.of(lobby.host(), lobby.guest())) {
+                    var member = room.members.get(pilot.id());
+                    if (member.session != null) {
+                        assertThat(member.session).isSameAs(pilot.socket());
+                        assertThat(member.ready).isTrue();
+                    } else {
+                        assertThat(member.ready).isFalse();
+                        assertThat(member.reconnectDeadline).isNotNull();
+                        assertThat(registry.battleAccess(pilot.id(), pilot.socket(), clock.instant())).isNull();
+                    }
+                }
+            }
+        }
     }
 
     private Lobby readyLobby(JsonNode hostTokens, JsonNode guestTokens) throws Exception {

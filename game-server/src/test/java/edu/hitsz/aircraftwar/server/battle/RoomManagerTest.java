@@ -30,7 +30,7 @@ class RoomManagerTest {
         assertThat(created.state().hostPlayerId()).isEqualTo(host.playerId());
         assertThat(created.state().members()).containsExactly(
                 new GameRoom.MemberView(host.playerId(), "房主", false, true));
-        assertThat(created.state().heartbeatTimeoutMs()).isNull();
+        assertThat(created.state().heartbeatTimeoutMs()).isEqualTo(30_000);
         assertThat(created.state().reconnectGraceMs()).isEqualTo(30_000);
         var joined = rooms.join(guest, guestSession, created.roomId());
         assertThat(joined.recipients()).containsExactly(hostSession, guestSession);
@@ -197,6 +197,6 @@ class RoomManagerTest {
 
     private AuthenticatedPlayer player(String nickname) {
         return new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant(), new byte[32]);
+                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
     }
 }

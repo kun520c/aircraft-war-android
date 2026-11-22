@@ -1,6 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Identity and resources for one candidate, transferred to its room at publication. */
@@ -13,7 +13,7 @@ final class RoomMatch {
     MatchScheduler.Task task;
     // Written under the RoomManager monitor. Early scheduler callbacks only inspect state.
     volatile State state = State.PREPARED;
-    Instant deadline;
+    MatchEvent.EndReason ineligibleReason;
     long lastPublishedTick;
     // Accepted world state, even when the bounded event queue drops a snapshot. Never a mutable world.
     edu.hitsz.aircraftwar.core.world.SharedWorldView settledWorld;
@@ -24,6 +24,7 @@ final class RoomMatch {
     RoomMatch(GameRoom room, RoomGameLoop loop, List<ConnectionRegistry.Binding> participants) {
         this.room = room;
         this.loop = loop;
-        this.participants = List.copyOf(participants);
+        this.participants = new ArrayList<>(participants);
+        this.settledWorld = loop.initialWorld();
     }
 }

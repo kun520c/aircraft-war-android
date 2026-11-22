@@ -180,7 +180,7 @@ class RoomGameLoopTest {
         }
 
         rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 3, 0, -1)));
-        assertAbortedAtNextStep(room, 1);
+        assertOfflineThenTimeout(room, 1);
     }
 
     @Test
@@ -192,7 +192,7 @@ class RoomGameLoopTest {
         room.loop().submit(axes(room, host, 2, 0, -1));
         when(clock.instant()).thenReturn(host.player().accessExpiresAt());
         rejected("INVALID_STATE", () -> room.loop().submit(axes(room, host, 3, 0, -1)));
-        assertAbortedAtNextStep(room, 1);
+        assertOfflineThenTimeout(room, 1);
     }
 
     @Test
@@ -203,9 +203,12 @@ class RoomGameLoopTest {
         Battle room = startFixture(readyRoom(host, guest), host, guest, (matchId, ids) -> {
             SharedWorld world = spy(SharedWorld.create(matchId, ids, 900));
             doAnswer(call -> {
-                gate.entered().countDown();
-                await(gate.release());
-                return call.callRealMethod();
+                var snapshot = (edu.hitsz.aircraftwar.core.world.SharedWorldView) call.callRealMethod();
+                if (snapshot.getTick() > 0) {
+                    gate.entered().countDown();
+                    await(gate.release());
+                }
+                return snapshot;
             }).when(world).snapshot();
             return world;
         });
@@ -373,14 +376,14 @@ class RoomGameLoopTest {
             rejected("INVALID_STATE", () -> room.loop().submit(
                     PlayerInput.dash(room.id(), room.loop().matchId, host.id(), replacement, 1)));
         });
-        assertThat(result.status()).isEqualTo(Status.INELIGIBLE);
-        assertThat(result.inputs()).isEmpty();
-        assertThat(result.snapshot()).isNull();
-        assertAbortedAtNextStep(room, 0);
+        assertThat(result.status()).isEqualTo(Status.ADVANCED);
+        assertThat(result.inputs()).containsExactly(valid);
+        assertThat(result.snapshot().getPlayers().get(0).getX()).isEqualTo(170);
+        assertOfflineThenTimeout(room, 1);
     }
 
     @Test
-    void disconnectedOrClosedTransportAbortsBeforeConsumingEitherPlayersInputs() {
+    void disconnectedOrClosedTransportClearsBothInputsAndKeepsWorldUntilTimeout() {
         Battle room = runningRoom();
         Pilot host = room.host();
         Pilot guest = room.guest();
@@ -395,7 +398,7 @@ class RoomGameLoopTest {
         rejected("INVALID_STATE", () -> room.loop().submit(move(room, host, 2)));
         rejected("INVALID_STATE", () -> room.loop().submit(dash(room, guest, 2)));
 
-        assertAbortedAtNextStep(room, 0);
+        assertOfflineThenTimeout(room, 0);
     }
 
     @Test
@@ -583,18 +586,28 @@ class RoomGameLoopTest {
         return new Battle(roomId, host, guest, time, match, service, scheduler.registrations.getFirst().step());
     }
 
-    private void assertAbortedAtNextStep(Battle room, long expectedTick) {
+    private void assertOfflineThenTimeout(Battle room, long expectedTick) {
+        room.time().advanceMillis(RoomGameLoop.TICK_MILLIS);
+        room.step().run();
+        assertThat(rooms.currentMatch(room.id())).isSameAs(room.match());
+        assertThat(room.match().settledWorld.getTick()).isEqualTo(expectedTick + 1);
+        assertThat(room.loop().pendingInputs()).isZero();
+        Instant cutoff = clock.instant().plusMillis(RoomManager.RECONNECT_GRACE_MS);
+        when(clock.instant()).thenReturn(cutoff);
         room.time().advanceMillis(RoomGameLoop.TICK_MILLIS);
         room.step().run();
         assertThat(rooms.currentMatch(room.id())).isNull();
         assertThat(room.loop().pendingInputs()).isZero();
         var stopped = room.loop().tickOnce();
         assertThat(stopped.status()).isEqualTo(Status.STOPPED);
-        assertThat(stopped.tick()).isEqualTo(expectedTick);
+        assertThat(stopped.tick()).isEqualTo(expectedTick + 1);
         assertThat(stopped.snapshot()).isNull();
         assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Started.class);
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, event ->
-                assertThat(event.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE));
+        assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Snapshot.class);
+        assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, event -> {
+            assertThat(event.reason()).isEqualTo(MatchEvent.EndReason.RECONNECT_TIMEOUT);
+            assertThat(event.result().leaderboardEligible()).isFalse();
+        });
     }
 
     private String readyRoom(Pilot host, Pilot guest) {
@@ -650,7 +663,7 @@ class RoomGameLoopTest {
 
     private Pilot pilot(String nickname) {
         var player = new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant(), new byte[32]);
+                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
         return new Pilot(player, openSession());
     }
 

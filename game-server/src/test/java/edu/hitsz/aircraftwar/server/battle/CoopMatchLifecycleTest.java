@@ -29,8 +29,10 @@ class CoopMatchLifecycleTest {
     private final ManualScheduler scheduler = new ManualScheduler();
     private final AtomicLong nanos = new AtomicLong();
 
-    @ParameterizedTest @ValueSource(booleans = {true, false})
-    void naturalBossVictoryAndParticipantLeaveHaveOnlyOneWinner(boolean leaveFirst) throws Exception {
+    @ParameterizedTest @ValueSource(strings = {"leave_first", "win_before_leave", "revoke_first", "win_before_revoke"})
+    void naturalBossVictoryAndLeaveOrRevocationHaveOnlyOneWinner(String scenario) throws Exception {
+        boolean leaveFirst = scenario.endsWith("_first");
+        boolean revocation = scenario.contains("revoke");
         var lobby = readyRoom(rooms, connections, clock, "MEDIUM");
         CountDownLatch terminalCopy = new CountDownLatch(1), release = new CountDownLatch(1);
         AtomicReference<SharedWorldView> winningStep = new AtomicReference<>();
@@ -62,12 +64,17 @@ class CoopMatchLifecycleTest {
                 await(terminalCopy);
                 assertThat(winningStep.get().getBoss().getEntity().getHp()).isZero();
                 assertThat(match.loop.tickOnce().status()).isEqualTo(RoomGameLoop.Status.BUSY);
-                if (leaveFirst) service.cancelParticipant(match, match.participants.getFirst());
+                if (leaveFirst) {
+                    if (revocation) revoke(lobby.host().id());
+                    else service.cancelParticipant(match, match.participants.getFirst());
+                }
             } finally { release.countDown(); }
             running.get(5, TimeUnit.SECONDS);
         }
         var result = match.result;
-        assertThat(result.reason()).isEqualTo(leaveFirst ? MatchEvent.EndReason.CANCELLED : MatchEvent.EndReason.BOSS_DEFEATED);
+        if (revocation && !leaveFirst) revoke(lobby.host().id());
+        assertThat(result.reason()).isEqualTo(leaveFirst ? (revocation ? MatchEvent.EndReason.PARTICIPANT_INELIGIBLE : MatchEvent.EndReason.CANCELLED)
+                : MatchEvent.EndReason.BOSS_DEFEATED);
         assertThat(result.leaderboardEligible()).isEqualTo(!leaveFirst);
         if (leaveFirst) {
             assertThat(result.finalTick()).isLessThan(winningStep.get().getTick());
@@ -128,6 +135,16 @@ class CoopMatchLifecycleTest {
         assertThat(events).hasSize(RoomManager.MATCH_EVENT_CAPACITY);
         assertThat(events.getLast()).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> assertThat(ended.result()).isSameAs(match.result));
         assertThat(events.stream().filter(event -> event instanceof MatchEvent.Ended)).hasSize(1);
+    }
+
+    private void revoke(java.util.UUID player) {
+        Runnable cancel;
+        synchronized (connections) {
+            rooms.authorizationChanging(player);
+            connections.invalidateBattleAccess(player);
+            cancel = rooms.authorizationCompleted(player, true);
+        }
+        cancel.run();
     }
 
     private void advance(RoomMatch match) {

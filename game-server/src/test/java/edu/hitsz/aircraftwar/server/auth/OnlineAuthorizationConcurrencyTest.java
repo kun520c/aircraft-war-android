@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.socket.TextMessage;
 import edu.hitsz.aircraftwar.server.battle.ConnectionRegistry;
+import edu.hitsz.aircraftwar.server.battle.RoomManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -26,6 +27,7 @@ class OnlineAuthorizationConcurrencyTest extends OnlineAuthorizationSupport {
     @Autowired private AuthMapper mapper;
     @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired private CommitGate commitGate;
+    @Autowired private RoomManager rooms;
 
     @Test
     void logoutCannotCommitBetweenAcceptedAuthorizationAndRoomMutation() throws Exception {
@@ -34,13 +36,15 @@ class OnlineAuthorizationConcurrencyTest extends OnlineAuthorizationSupport {
         var session = registry.find(players.getFirst());
         Gate checked = new Gate();
         AtomicBoolean armed = new AtomicBoolean(true);
-        doAnswer(call -> {
-            Object current = call.callRealMethod();
-            if (Thread.currentThread().getName().equals("s1-room-command") && armed.compareAndSet(true, false)) {
-                checked.pause();
-            }
-            return current;
-        }).when(observedRegistry).isCurrent(any(), any());
+        synchronized (registry) {
+            doAnswer(call -> {
+                Object current = call.callRealMethod();
+                if (Thread.currentThread().getName().equals("s1-room-command") && armed.compareAndSet(true, false)) {
+                    checked.pause();
+                }
+                return current;
+            }).when(observedRegistry).isCurrent(any(), any());
+        }
         Task command = start("s1-room-command", () -> handler.handleMessage(session,
                 new TextMessage(command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}"))));
         Task logout = null;
@@ -54,7 +58,13 @@ class OnlineAuthorizationConcurrencyTest extends OnlineAuthorizationSupport {
             if (logout != null) logout.finish();
         }
         String room = receive(client).path("roomId").asText();
-        denied(client, command("READY", room, 2, "{\"ready\":true}"), "UNAUTHENTICATED", 1008);
+        handler.handleMessage(session, new TextMessage(command("READY", room, 2, "{\"ready\":true}")));
+        assertRejected(client, room);
+        synchronized (rooms) {
+            var index = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(rooms, "rooms");
+            var members = (java.util.Map<?, ?>) org.springframework.test.util.ReflectionTestUtils.getField(index.get(room), "members");
+            assertThat(org.springframework.test.util.ReflectionTestUtils.getField(members.get(players.getFirst()), "ready")).isEqualTo(false);
+        }
     }
 
     @Test
@@ -77,8 +87,7 @@ class OnlineAuthorizationConcurrencyTest extends OnlineAuthorizationSupport {
             logout.finish();
             if (command != null) command.finish();
         }
-        assertThat(receive(client).path("payload").path("code").asText()).isEqualTo("UNAUTHENTICATED");
-        assertThat(client.listener().closed.get(5, TimeUnit.SECONDS)).isEqualTo(1008);
+        assertRejectedWithoutRoom(client);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -117,8 +126,7 @@ class OnlineAuthorizationConcurrencyTest extends OnlineAuthorizationSupport {
             gate.release.countDown(); change.finish();
             if (command != null) command.finish();
         }
-        assertThat(receive(client).path("payload").path("code").asText()).isEqualTo("UNAUTHENTICATED");
-        assertThat(client.listener().closed.get(5, TimeUnit.SECONDS)).isEqualTo(1008);
+        assertRejectedWithoutRoom(client);
     }
 
     @Test
@@ -142,9 +150,15 @@ class OnlineAuthorizationConcurrencyTest extends OnlineAuthorizationSupport {
             if (command != null) command.finish();
         }
         assertThat(commitGate.killed).isTrue();
-        assertRoom(receive(client), "WAITING", 1);
         assertThat(me(value(tokens, "accessToken")).statusCode()).isEqualTo(200);
         assertThat(count("auth_refresh_token")).isOne();
+        // B09 may close the fenced transport while commit is pending. A fresh DB-verified
+        // handshake must still recover any admitted lobby, or create it if cleanup won first.
+        Client verified = connect(tokens, "");
+        String admittedRoom = ownedRoom();
+        assertRoom(exchange(verified, admittedRoom == null
+                ? command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")
+                : command("RESUME", admittedRoom, 1, "{}")), "WAITING", 1);
     }
 
     @Test
@@ -187,7 +201,32 @@ class OnlineAuthorizationConcurrencyTest extends OnlineAuthorizationSupport {
             if (command != null) command.finish();
         }
         assertThat(jdbc.queryForObject("SELECT revoked_at IS NULL FROM auth_session", Boolean.class)).isTrue();
-        assertThat(receive(client).path("payload").path("code").asText()).isEqualTo("UNAUTHENTICATED");
+        assertRejectedWithoutRoom(client);
+    }
+
+    private void assertRejectedWithoutRoom(Client client) throws Exception {
+        assertRejected(client, null);
+    }
+
+    private void assertRejected(Client client, String previouslyAdmittedRoom) throws Exception {
+        assertThat(client.listener().closed.get(5, TimeUnit.SECONDS)).isEqualTo(1008);
+        // Either the scanner or the rejected command may close first; an ERROR is best effort.
+        String text;
+        while ((text = client.listener().messages.poll()) != null) {
+            var message = json.readTree(text);
+            assertThat(message.path("type").asText()).isEqualTo("ERROR");
+            assertThat(message.path("payload").path("code").asText()).isEqualTo("UNAUTHENTICATED");
+        }
+        assertThat(ownedRoom()).as("revoked command must not create/change room ownership").isEqualTo(previouslyAdmittedRoom);
+    }
+
+    @SuppressWarnings("unchecked")
+    private String ownedRoom() {
+        synchronized (rooms) {
+            var index = (java.util.Map<java.util.UUID, String>)
+                    org.springframework.test.util.ReflectionTestUtils.getField(rooms, "playerRooms");
+            return index.get(players.getFirst());
+        }
     }
 
     // Observe either completion (old baseline) or the actual coordinator wait; never infer ordering from sleep.

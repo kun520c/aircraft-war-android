@@ -117,7 +117,7 @@ class OnlineAuthorizationBoundaryTest extends OnlineAuthorizationSupport {
         assertThat(serialized).doesNotContain("accessHash", value(tokens, "accessToken"));
         assertThat(player.toString()).doesNotContain(value(tokens, "accessToken"), java.util.HexFormat.of().formatHex(expected));
         var constructed = new AuthModels.AuthenticatedPlayer(player.playerId(), player.username(), player.nickname(),
-                player.sessionId(), player.authVersion(), player.accessExpiresAt(), player.createdAt(), expected);
+                player.sessionId(), player.authVersion(), player.accessExpiresAt(), player.sessionExpiresAt(), player.createdAt(), expected);
         java.util.Arrays.fill(expected, (byte) 0);
         assertThat(constructed.accessHash()).containsExactly(player.accessHash());
     }

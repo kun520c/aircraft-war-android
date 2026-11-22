@@ -1,5 +1,7 @@
 # B05 / B05.1 房间输入队列与 360° 摇杆方向｜生产源码学习指南
 
+> **历史阶段记录：** 本文反映 B05/B05.1 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+
 本篇从 B04 的房间与连接规则出发，说明怎样把玩家操作交给房间按固定逻辑步处理。客户端可用消息以[协议](../PROTOCOL.md)为准。B05 的测试结果和 B06 接线条件见[开发进度与路线图](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b05-room-loop)。
 
 B05.1 阶段源码基线为 [36665a8](https://github.com/kun520c/aircraft-war-android/commit/36665a860a1cc9ee7eab90156692aca48df0577d)，输入重构见 [2e46e85](https://github.com/kun520c/aircraft-war-android/commit/2e46e8529ee48c89bbf5fb6ea30238e77ab9c0c4) / [PR #19](https://github.com/kun520c/aircraft-war-android/pull/19)。第一轮生产源码讲解完成，部分关键场景已口头复核；独立编码、调试与修改能力尚待验收。

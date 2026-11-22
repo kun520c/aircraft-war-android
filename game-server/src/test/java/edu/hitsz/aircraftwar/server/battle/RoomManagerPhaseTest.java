@@ -55,8 +55,15 @@ class RoomManagerPhaseTest {
         String id = joinedRoom();
         GameRoom room = advanceRoomForTest(id, phase);
 
-        assertThat(rooms.disconnected(host.playerId(), hostSession)).isNull();
-        assertThat(room.members.get(host.playerId()).session).isSameAs(hostSession);
+        var disconnected = rooms.disconnected(host.playerId(), hostSession);
+        if (phase == RoomPhase.RUNNING) {
+            assertThat(disconnected.state().members().getFirst().connected()).isFalse();
+            assertThat(room.members.get(host.playerId()).session).isNull();
+            assertThat(room.members.get(host.playerId()).reconnectDeadline).isEqualTo(clock.instant().plusSeconds(30));
+        } else {
+            assertThat(disconnected).isNull();
+            assertThat(room.members.get(host.playerId()).session).isSameAs(hostSession);
+        }
 
         synchronized (rooms) {
             // 构造恰好到期的房主，单独验证扫描不会套用 WAITING 的关闭规则。
@@ -124,7 +131,7 @@ class RoomManagerPhaseTest {
 
     private AuthenticatedPlayer player(String nickname) {
         return new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(), 1,
-                clock.instant().plusSeconds(900), clock.instant(), new byte[32]);
+                clock.instant().plusSeconds(900), clock.instant().plusSeconds(604800), clock.instant(), new byte[32]);
     }
 
     private WebSocketSession openSession() {

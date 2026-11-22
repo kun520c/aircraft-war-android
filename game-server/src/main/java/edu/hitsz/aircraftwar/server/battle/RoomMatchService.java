@@ -146,7 +146,7 @@ final class RoomMatchService implements AutoCloseable {
                     MatchScheduler.Task completed = rooms.completeStep(match, result);
                     if (completed != null) completed.cancel();
                 }
-                case INELIGIBLE -> end(match, EndReason.PARTICIPANT_INELIGIBLE);
+                case INELIGIBLE -> end(match, match.ineligibleReason);
                 case STOPPED -> end(match, EndReason.SCHEDULER_FAILED);
                 case BUSY, NOT_DUE -> { }
             }

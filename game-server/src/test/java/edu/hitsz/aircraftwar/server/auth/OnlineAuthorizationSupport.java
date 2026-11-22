@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.battle.BattleWebSocketHandler;
 import edu.hitsz.aircraftwar.server.battle.ConnectionRegistry;
+import edu.hitsz.aircraftwar.server.battle.RoomManager;
 import java.net.URI;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
@@ -36,6 +37,7 @@ import static org.awaitility.Awaitility.await;
 public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
     @Autowired protected ConnectionRegistry registry;
     @Autowired protected BattleWebSocketHandler handler;
+    @Autowired private RoomManager authorizationRooms;
     protected final List<Client> clients = new ArrayList<>();
     protected final List<UUID> players = new ArrayList<>();
 
@@ -51,10 +53,33 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
     }
 
     protected void denied(Client client, String command, String code, int closeCode) throws Exception {
-        JsonNode reply = exchange(client, command);
-        assertThat(reply.path("type").asText()).isEqualTo("ERROR");
-        assertThat(reply.path("payload").path("code").asText()).isEqualTo(code);
+        var ownership = roomOwnership();
+        try {
+            client.socket.sendText(command, true).get(5, TimeUnit.SECONDS);
+        } catch (ExecutionException closedFirst) {
+            // B09's scanner may close a revoked connection before this attempted write.
+            assertThat(code).isEqualTo("UNAUTHENTICATED");
+            assertThat(closedFirst.getCause()).isInstanceOf(java.io.IOException.class);
+        }
         assertThat(client.listener().closed.get(5, TimeUnit.SECONDS)).isEqualTo(closeCode);
+        int errors = 0;
+        String text;
+        while ((text = client.listener().messages.poll()) != null) {
+            JsonNode reply = json.readTree(text);
+            assertThat(reply.path("type").asText()).isEqualTo("ERROR");
+            assertThat(reply.path("payload").path("code").asText()).isEqualTo(code);
+            errors++;
+        }
+        if (!code.equals("UNAUTHENTICATED")) assertThat(errors).isOne();
+        assertThat(roomOwnership()).as("rejected room commands cannot change either player's ownership").isEqualTo(ownership);
+    }
+
+    @SuppressWarnings("unchecked")
+    private java.util.Map<UUID, String> roomOwnership() {
+        synchronized (authorizationRooms) {
+            return java.util.Map.copyOf((java.util.Map<UUID, String>)
+                    org.springframework.test.util.ReflectionTestUtils.getField(authorizationRooms, "playerRooms"));
+        }
     }
 
     protected void assertRoom(JsonNode message, String state, int members) {
@@ -66,7 +91,7 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
         assertThat(message.path("payload").path("state").asText()).isEqualTo(state);
         assertThat(message.path("payload").path("members").size()).isEqualTo(members);
         assertThat(message.path("payload").path("matchId").isNull()).isTrue();
-        assertThat(message.path("payload").path("heartbeatTimeoutMs").isNull()).isTrue();
+        assertThat(message.path("payload").path("heartbeatTimeoutMs").asInt()).isEqualTo(30_000);
         assertThat(message.path("payload").path("reconnectGraceMs").asLong()).isEqualTo(30_000);
     }
 

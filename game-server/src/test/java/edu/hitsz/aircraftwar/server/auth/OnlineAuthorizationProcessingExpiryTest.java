@@ -27,6 +27,8 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
     @ValueSource(strings = {"CREATE_ROOM", "JOIN_ROOM", "READY", "LEAVE_ROOM", "RESUME"})
     void expiryDuringCleanupRejectsEveryProtectedCommand(String type) throws Exception {
         var tokens = account("s2_expiring");
+        // The peer stays authenticated and heartbeat-active when only this credential crosses expiry.
+        clock.set(Instant.parse(value(tokens, "expiresAt")).minusSeconds(5));
         Client client = connect(tokens, "");
         Client peer = connect(account("s2_peer"), "");
         String room = null;
@@ -89,30 +91,37 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
         Client client = connect(tokens, "");
         Thread caller = Thread.currentThread();
         AtomicBoolean advanced = new AtomicBoolean();
-        doAnswer(invocation -> {
-            if (Thread.currentThread() == caller && advanced.compareAndSet(false, true)) {
-                clock.set(Instant.parse(value(tokens, "expiresAt")));
-            }
-            return invocation.callRealMethod();
-        }).when(observedRooms).create(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.anyString());
-        handler.handleMessage(registry.find(players.getFirst()),
+        // Keep the scheduled scanner from consuming Mockito's pending doAnswer during spy setup.
+        synchronized (registry) {
+            doAnswer(invocation -> {
+                if (Thread.currentThread() == caller && advanced.compareAndSet(false, true)) {
+                    clock.set(Instant.parse(value(tokens, "expiresAt")));
+                }
+                return invocation.callRealMethod();
+            }).when(observedRooms).create(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.anyString());
+        }
+        var session = registry.find(players.getFirst());
+        handler.handleMessage(session,
                 new TextMessage(command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")));
         assertThat(advanced).isTrue();
         var created = receive(client);
         assertRoom(created, "WAITING", 1);
-        denied(client, command("READY", created.path("roomId").asText(), 2, "{\"ready\":true}"),
-                "UNAUTHENTICATED", 1008);
+        handler.handleMessage(session, new TextMessage(command("READY", created.path("roomId").asText(), 2, "{\"ready\":true}")));
+        assertThat(client.listener().closed.get(5, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1008);
+        verify(observedRooms, never()).ready(any(), any(), anyString(), anyBoolean());
     }
 
     private AtomicBoolean expireInsideCleanup(Instant expiry) {
         Thread caller = Thread.currentThread();
         AtomicBoolean advanced = new AtomicBoolean();
-        doAnswer(invocation -> {
-            Object updates = invocation.callRealMethod();
-            if (Thread.currentThread() == caller && advanced.compareAndSet(false, true)) clock.set(expiry);
-            return updates;
-        }).when(observedRooms).expireDisconnected();
+        synchronized (registry) {
+            doAnswer(invocation -> {
+                Object updates = invocation.callRealMethod();
+                if (Thread.currentThread() == caller && advanced.compareAndSet(false, true)) clock.set(expiry);
+                return updates;
+            }).when(observedRooms).expireDisconnected();
+        }
         return advanced;
     }
 }

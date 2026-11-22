@@ -1,5 +1,7 @@
 # B02-A1：账号持久化实现与源码学习导航
 
+> **历史阶段记录：** 本文反映 B02-A1 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+
 日期：2026-11-11（Asia/Shanghai）。范围：仅 `game-server` 的账号数据库基础及配套文档。本页记录 A1 实施时点。实现已随 #12 合入 main，原技术选型与验证范围保留。
 
 后端负责人已正式决定：所有业务数据库访问统一采用 **MyBatis + Mapper + MySQL + Flyway + Spring 事务**。A1 阶段在当时的 Draft #12 分支追加普通提交，把生产 JdbcTemplate 实现迁移到 Mapper；不进入 A2，不改变已有表约束、安全边界和公开接口。

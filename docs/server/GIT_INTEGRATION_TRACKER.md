@@ -1,10 +1,14 @@
-# Git 收口记录 G01 / G02 / G03
+# Git 集成跟踪与历史收据
 
-最新增量：2026-11-16 B06-D，见文末 [本轮收据](#b06-d-integration)。
+**当前状态（2026-11-16，北京时间）。** B09 `DONE_DRAFT`，[Draft PR #29](https://github.com/kun520c/aircraft-war-android/pull/29)，分支 `feature/b09-running-recovery`；直接 base 为 B07 `feature/b07-shared-coop-battle` / `4de13ade736888c506dd02159f7c08b39eaf9043`。已验收代码 `966e9669636a4a9310af16bc1751aa27482dda62`，Core 464 / Server 527 项通过，失败、错误、跳过均为 0。支持静默心跳超时、原会话 RUNNING 恢复及正常 Refresh 安全续战；旧凭据及撤销仍受严格校验。
+
+main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`，包含 B01～B06-A 与 G03，尚无 Draft 战斗链。开放 Draft 依赖：main → #23（B06-B）→ #24（D01）→ #25（D02）→ #26（B06-C）→ #27（B06-D）→ #28（B07）→ #29（B09）。B08 `OPTIONAL`：用户暂缓，等待与 Android 组员商量；B10 `PLANNED`：下一后端阶段为 MySQL 战绩与在线排行榜。Android 联调及本人独立学习仍未验收，`NEEDS_LEARNING` 不变。
+
+最新收据：[B09 集成与验收](#b09-integration)。完整中文入口：[文档导航](../文档导航.md)。本页下方 G01～B07 是历史收据，旧的阻塞、分支和“下一步”按当时保留；D01 是 11 月 15 日快照，不能覆盖本页最新结论。
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
-截至 2026-11-15，远端 main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`；#22 已合入 #15，#15～#21 均已合入 main，业务集成提交为 `902403ffec472833810899072dc30dae9f237f29`。[PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，base main、head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，main 是该 head 的祖先。详见 [D01 当前收据](DOCUMENTATION_ALIGNMENT_20261115.md)和 [G03-S2 最终集成](#g03-s2-integration)。以下 G01/G02/G03 各段保留当时结论，不代表当前仍阻塞。
+截至 2026-11-15，远端 main 为 `10fafc1a225640cb13aeb2120b543ec740f7479f`；#22 已合入 #15，#15～#21 均已合入 main，业务集成提交为 `902403ffec472833810899072dc30dae9f237f29`。[PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，base main、head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，main 是该 head 的祖先。详见 [D01 历史收据](DOCUMENTATION_ALIGNMENT_20261115.md)和 [G03-S2 最终集成](#g03-s2-integration)。以下 G01/G02/G03 各段保留当时结论，不代表当前仍阻塞。
 
 - 整理前及本次结束时远端 main：`7124539f094001ff28c4b949549fd6372c4c300c`；本地 main 为 `ce2d0647c99d08f3d8376acc5b7ca46e249e4498`，未更新。
 - 正式依赖顺序：#12 → #13 → #14 → #15 → #16 → #17 → #18 → #19 → #20。每个 head 包含前一 head；当前 #12 base 为 main，后续 PR 的 base 是前一 PR 的 head 分支。
@@ -104,3 +108,15 @@
 - 实现/测试提交 `ccde81fe3ccce590b0382e00a4b133f8addbfb54`。[B07 PR #28](https://github.com/kun520c/aircraft-war-android/pull/28) 已创建为 Open/Draft，状态 `DONE_DRAFT`；直接 base 为 `feature/b06-d-battle-websocket` / `02622ed659fda628c853c20e663bb1d02fa84107`，不跨过未合并前置。文档提交 `11423ccb07766210c787c8d876418e19f1383ac2`；回填 PR 链接后的最终 SHA 保存于证据目录 `final-git-receipt.json`，并再次核对本地、远端和 PR HEAD。
 - 在 `ccde81f` 按 Core → Server 执行 clean test build：Core 41/460，Server 39/491（套件/用例），失败/错误/跳过均 0；后续仅文档提交，最终 HEAD 以 PR 和本地 final-git-receipt.json 为准。证据目录为 `/Users/kun/Documents/University/实验课/软件构造实验/2026-11-16-B07-测试证据.qjImws/`。实际规则、失败/修复、测试层次和源码学习见 [B07 指南](B07_SHARED_COOP_BATTLE_GUIDE.md)。
 - 共享协议/规则仍待 Android 组员审核，Draft 不是双方确认或真机验收。B09 安全续接和 B10 持久化未实现；个人 `NEEDS_LEARNING` 不变。
+
+
+<a id="b09-integration"></a>
+## 2026-11-16 B09 集成与验收收据
+
+- **状态** `DONE_DRAFT`，[PR #29](https://github.com/kun520c/aircraft-war-android/pull/29)，OPEN / Draft，未合并。head 分支 `feature/b09-running-recovery`；base `feature/b07-shared-coop-battle` / `4de13ade736888c506dd02159f7c08b39eaf9043`。已验收代码 HEAD 为 `966e9669636a4a9310af16bc1751aa27482dda62`；其后只更新文档，最终分支 HEAD 可在 PR Commits 核对。本地最终完整 HEAD / PR/base 收据在下述证据目录 `final-git-receipt.json`，避免把尚未生成的文档提交 SHA 写成事实。
+- **当前远端复核** main `10fafc1a225640cb13aeb2120b543ec740f7479f`；#23 `ca0db13790b38617896d9a4e8b08ef8600f6f43d` → #24 `fe0907f01d6ea35b7676b6f13ca918b19295f584` → #25 `5d3c7444d8846b248d2b6c114680ca9e9f237178` → #26 `0ff91a1f8f437f882946a11fb96dc8b76211b895` → #27 `02622ed659fda628c853c20e663bb1d02fa84107` → #28 `4de13ade736888c506dd02159f7c08b39eaf9043` → #29。相邻 PR 的 head 分支是下一项 base；全部 OPEN / Draft。#9/#10 CLOSED 且未合并，#11 仍 OPEN / Draft；#12～#21 已合并，#22 先合入 #15 再进入 main。本轮无 merge、rebase、强推或删分支。
+- **提交** `c3b88e0` 实现与专项；`04ea609` 将恢复围栏限定于恢复消息并保留 G03 已准入大厅响应；`c8020b8` 让并发测试以授权/房间不变量验证扫描先关闭；`966e966` 补齐原认证/开局用例的只读不变量和受控扫描分支。后续文档提交见 PR，不改变已测代码。
+- **测试** 在上述代码 HEAD 按 Core → Server 分别执行 `./gradlew clean test build --offline --no-daemon --console=plain`。Core 41 suites / 464 tests，Server 42 suites / 527 tests；两个 BUILD SUCCESSFUL，失败、错误、跳过均为 0。XML 属性汇总与 testcase 实数一致。2026-11-16 19:24（北京时间）完成；环境 macOS 26.7.1 arm64、Temurin 21.0.13、Gradle 8.14.3、Docker Desktop 4.96.3 / Engine 29.9.2、Testcontainers mysql:8.4.7。不是 GitHub CI 或 Android 验收。
+- **证据** `/Users/kun/Documents/University/实验课/软件构造实验/2026-11-16-B09-测试证据/`：manifest、最终日志/XML、保留的失败记录、GitHub 元数据、文档链接检查及哈希清单。构建产物与可能含测试凭据的原始日志留本地，不上传仓库；摘要及可重跑源码见 [B09 指南](B09_运行中断线恢复与安全续战.md)。
+- **工作区** 在原本干净的 `aircraft-war-android-b06-c` checkout 创建独立 B09 分支。`aircraft-war-android` 的 `feature/server-shared-world`、用户未提交/未跟踪资料及其他工作区均未修改。
+- **文档整改** 顶部“最新 B06-D”更新为 B09，并补全 B07/#28 与 B09/#29 的真实依赖；旧 B05/B06 下一步、D01/D02 和阶段指南加历史标识，原测试数字不回写。中文导航为唯一目录入口，既有内容源未复制/重命名。B08 OPTIONAL 用户暂缓，B10 PLANNED；Android/C05 及个人学习仍待验收。

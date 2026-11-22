@@ -51,8 +51,10 @@ class RoomMatchLifecycleTest {
             doAnswer(call -> {
                 var view = call.callRealMethod();
                 assertThat(Thread.holdsLock(rooms) || Thread.holdsLock(connections)).isFalse();
-                copying.countDown();
-                await(release);
+                if (((edu.hitsz.aircraftwar.core.world.SharedWorldView) view).getTick() > 0) {
+                    copying.countDown();
+                    await(release);
+                }
                 return view;
             }).when(world).snapshot();
             return world;
@@ -149,7 +151,7 @@ class RoomMatchLifecycleTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"remove", "replace", "binding", "expiry", "closed", "detached"})
-    void qualificationLossWithNoQueueOrDirectionStillAbortsAndReleasesBothIndexes(String fault) {
+    void transportLossWithNoInputsKeepsWorldThenTimesOutAndReleasesBothIndexes(String fault) {
         Lobby lobby = readyRoom(rooms, connections, clock, "EASY");
         var service = service(WORLDS);
         var match = service.start(lobby.id(), lobby.host().socket());
@@ -167,7 +169,13 @@ class RoomMatchLifecycleTest {
 
         advance();
         task(match).step().run();
-        assertClosed(match, EndReason.PARTICIPANT_INELIGIBLE, 0);
+        assertThat(rooms.currentMatch(lobby.id())).isSameAs(match);
+        assertThat(poll(rooms)).isInstanceOf(MatchEvent.Snapshot.class);
+        assertThat(match.settledWorld.getTick()).isOne();
+        clock.advance(java.time.Duration.ofSeconds(30));
+        advance(); task(match).step().run();
+        assertClosed(match, EndReason.RECONNECT_TIMEOUT, 1);
+        assertThat(match.result.leaderboardEligible()).isFalse();
         assertThat(poll(rooms)).isNull();
         assertBothCanCreate(lobby);
     }
@@ -188,7 +196,7 @@ class RoomMatchLifecycleTest {
                 }).when(observed).movePlayer(any(), any());
             }
             if (fault.equals("snapshot")) {
-                doThrow(new IllegalStateException("copy failed")).when(observed).snapshot();
+                org.mockito.Mockito.doCallRealMethod().doThrow(new IllegalStateException("copy failed")).when(observed).snapshot();
             }
             return observed;
         });
@@ -315,6 +323,8 @@ class RoomMatchLifecycleTest {
                     if (!ids.contains(failing.host().id())) return world;
                     var observed = spy(world);
                     doAnswer(call -> {
+                        var view = (edu.hitsz.aircraftwar.core.world.SharedWorldView) call.callRealMethod();
+                        if (view.getTick() == 0) return view;
                         copying.countDown();
                         await(release);
                         throw new IllegalStateException("controlled copy failure");

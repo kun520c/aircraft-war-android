@@ -1,5 +1,7 @@
 # 开发与两机联调指南
 
+[中文文档导航](文档导航.md) · [当前状态](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。需要 B09 共享战斗/恢复时使用 `feature/b09-running-recovery`（Draft #29），main 尚无 Draft 战斗链；先检查当前目录与 Git 状态，保留已有未提交内容。
+
 ## 获取代码与准备环境
 
 仓库为私有。仓库所有者在 GitHub 的 **Settings → Collaborators → Add people** 中邀请已确认的组员 GitHub 用户名，授予正常推送分支和提交 PR 的协作者权限。组员接受邀请并完成 GitHub SSH 或 HTTPS 登录后 Clone。
@@ -16,7 +18,7 @@ cd aircraft-war-android
 - Android 在 Android Studio 打开 `android-app/`。在 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0 和 Platform Tools；按需配置 API 26 或以上的模拟器或真机。IDE 会生成本机 `local.properties`，也可通过 `ANDROID_HOME` 指向 SDK。
 - 保留相邻的 `game-core/`。首次同步须下载 Gradle 和依赖，服务端与核心构建无需 Android SDK。
 
-后端业务数据库访问统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 `mybatis-spring-boot-starter` 固定 3.0.5，适配当前 Boot 3.5.16。SQL 按业务放在 Mapper XML，明确参数和字段映射；生产业务不直接使用 JdbcTemplate，不引入 MyBatis-Plus。测试可保留 JDBC 对数据库约束、原始时间和事务可见性的独立检查。本轮直接在已打开的固定 Local 目录开发：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android`，分支 `feature/server-account-auth`。IDEA Reload Gradle 后即可阅读源码，不需要另建或覆盖学习目录；[A2/A3 导航](server/B02_A2_A3_AUTH_GUIDE.md) 给出阅读顺序。
+后端业务数据库访问统一使用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 `mybatis-spring-boot-starter` 固定 3.0.5，适配当前 Boot 3.5.16。SQL 按业务放在 Mapper XML，明确参数和字段映射；生产业务不直接使用 JdbcTemplate，不引入 MyBatis-Plus。测试可保留 JDBC 对数据库约束、原始时间和事务可见性的独立检查。A2/A3 当时使用的历史开发目录为：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android`，分支 `feature/server-account-auth`。这不是要求今天切换或覆盖该目录；在自己的目标分支 IDEA Reload Gradle 后阅读源码，[A2/A3 导航](server/B02_A2_A3_AUTH_GUIDE.md) 给出阅读顺序。
 
 ## 构建、运行和测试
 
