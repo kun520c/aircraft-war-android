@@ -1,6 +1,6 @@
 # Android 与 Java 后端交接指南
 
-当前联调分支 `feature/b10-score-leaderboard` 依赖 R5 Draft #34。登录使用 HTTP v1，战斗使用 `/ws/v2/battle`，成绩页使用下方三个 REST 接口。Android 正式开发和跨端联调尚未开始，双真机、WSS 和校园网络待联合验收。[v2 完整报文](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [成绩契约](PROTOCOL.md#b10-scores)
+从私有仓库克隆 `main`：`git clone --branch main https://github.com/kun520c/aircraft-war-android.git`。已有干净的 `main` 可执行 `git pull --ff-only origin main`。账号和成绩使用 HTTP v1，握手路径为 `/ws/v2/battle`。Android 正式客户端尚待开发，双真机、WSS 和校园网络待联合验收。[固定主线与测试证据](server/最终main集成与后端交付报告.md) · [JDK、数据库与可达地址](DEVELOPMENT_GUIDE.md) · [v2 完整报文](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 <a id="b10-android"></a>
 ## 用两个响应判断单机同步状态
@@ -25,7 +25,7 @@ curl -fsS "$api/leaderboards?mode=COOP&difficulty=HARD&page=0&size=20" -H "Autho
 
 1. Android 在本地一次保存 playerId、clientMatchId、难度、分数和完成毫秒，显示“仅本地”。断网、超时或 503 时保留记录。恢复连接后只用同一账号和同一内容重试。
 2. 201/created=true 或 200/created=false 均表示该记录已提交。将返回的 recordId 写回本地，再显示“已同步”。401 时重新登录原账号。409 显示内容冲突并保留原始记录供核对。400/413/415 应修正请求。错误总有 code、message。[请求、响应与错误 JSON](PROTOCOL.md#b10-scores)
-3. WebSocket 握手携带同一 Bearer。Android 用首条 STATE 决定大厅、战场、结果或空闲。ENDED 直接显示双方结果。有排名资格时可刷新个人历史，找到相同 matchId 后显示“已同步”。退出或认证失效等 ABORTED 结束只显示对局结果。客户端只上报 SOLO。[双端握手、RUNNING 和 ENDED 样例](server/R4-C_WebSocket_v2_STATE与Android接入.md)
+3. WebSocket 握手携带同一 Bearer。Android 用首条 STATE 决定大厅、战场、结果或空闲。ENDED 直接显示双方结果。有排名资格时刷新原账号的个人历史，查到相同 matchId 后显示“已同步”，尚未查到则显示“待确认”。退出或认证失效等 ABORTED 结束只显示对局结果。客户端只上报 SOLO。COOP 成绩由一个后台线程写入，最多 64 场等待，每场最多尝试三次。两名玩家的成绩同一事务提交。JVM 崩溃、队满或重试耗尽时，尚未提交的成绩可能丢失。[双端握手、RUNNING 和 ENDED 样例](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 ## 结构、职责与 Android 顺序
 
@@ -38,7 +38,7 @@ curl -fsS "$api/leaderboards?mode=COOP&difficulty=HARD&page=0&size=20" -H "Autho
 5. **A05** 单机闭环：从菜单到移动、自动射击、碰撞、死亡与结果，接入共享核心。
 6. **A06** 完整单机：按旧规则验收三难度、Boss、道具、升级、冲刺和音效。
 7. **A07** 本地成绩：Room 保存、排序、删除、重启与离线状态；与联网成绩分离。
-8. **A08** 账号及 WebSocket：配置地址，完成注册/登录/安全存储、过期重新登录、握手、心跳和错误处理；使用本轮分支联调。
+8. **A08** 账号及 WebSocket：配置地址，完成注册/登录/安全存储、过期重新登录、握手、心跳和错误处理；使用 `main` 的协议联调。
 9. **A09** 房间。验证两人创建、加入、准备、离开、认证拒绝与 WAITING 恢复。Android 实现后由两位成员共同验收。
 10. **A10** 联机渲染：用一条 RUNNING 重建两架飞机、敌机、子弹与 Boss，ENDED 展示双方得分。
 11. **A11** 插值与恢复。对接 WebSocket v2，验证掉线提示、全量状态重建和旧缓存清除。按首帧 phase 恢复 WAITING 名单或 RUNNING 战场。

@@ -1,6 +1,6 @@
 # 联机协议与成绩 REST
 
-R4 建立账号 HTTP v1、战斗 WebSocket v2 基线。当前 Android 联调分支 `feature/b10-score-leaderboard` 沿用 v2 并接入成绩 REST，旧战斗地址拒绝升级。[完整消息示例与接入指南](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [R5 验收](server/R5_最终验收与Java简洁性审查.md)
+`main` 提供账号和成绩 HTTP v1，以及 `/ws/v2/battle` 战斗 WebSocket。Android 使用本页现行字段与 v2 示例。页末按日期保留协议演变记录。[v2 完整消息](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [主线验收](server/最终main集成与后端交付报告.md)
 
 <a id="r2-auth"></a>
 ## 正式账号 HTTP
@@ -138,7 +138,7 @@ Content-Length: 0
 {"code":"SCORE_CONFLICT","message":"该对局已保存不同的成绩"}
 ```
 
-ENDED 的 leaderboardEligible 仅表达自然结算资格。Android 可通过个人历史中同一个 matchId 确认联机成绩已经提交。暂未查到时显示待确认，客户端只补传 SOLO。[可执行请求和本地重试流程](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
+ENDED 的 `leaderboardEligible` 表示自然结算资格。COOP 成绩由一个后台线程写入，最多 64 场等待，每场最多尝试三次。两名玩家的成绩同一事务提交。JVM 崩溃、队满或重试耗尽时，尚未提交的成绩可能丢失。Android 可通过个人历史中同一个 matchId 确认联机成绩已经提交。暂未查到时显示待确认，客户端只补传 SOLO。[可执行请求和本地重试流程](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
 
 ## 协议版本
 
