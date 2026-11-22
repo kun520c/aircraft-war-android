@@ -29,7 +29,7 @@ import static org.mockito.Mockito.*;
 class RunningRecoveryTest {
     private final MutableClock clock = new MutableClock();
     private final ConnectionRegistry registry = new ConnectionRegistry();
-    private final RoomManager rooms = new RoomManager(clock);
+    private final RoomManager rooms = new RoomManager(clock, registry, event -> { });
     private final ObjectMapper json = new ObjectMapper();
     private final AtomicLong nanos = new AtomicLong();
     private final ManualScheduler scheduler = new ManualScheduler();
@@ -44,15 +44,15 @@ class RunningRecoveryTest {
 
     @Test void legalPingRenewsActivityButDetectionStartsAnIndependentWaitingGrace() throws Exception {
         Peer a = peer(null);
-        String room = rooms.create(a.player, a.socket, "MEDIUM").roomId();
+        String room = rooms.create(a.player, "MEDIUM").roomId();
         clock.advance(Duration.ofSeconds(29)); send(a, "PING", null, "{}"); idle();
-        assertThat(types(a)).containsExactly("PONG");
+        assertThat(types(a)).containsExactly("IDLE", "PONG");
         clock.advance(Duration.ofMillis(29_999)); handler.cleanExpiredRooms(); idle();
         assertThat(a.open).isTrue();
         clock.advance(Duration.ofMillis(1)); handler.cleanExpiredRooms(); idle();
         assertThat(a.open).isFalse();
         clock.advance(Duration.ofMillis(29_999));
-        Peer next = peer(a.player); send(next, "RESUME", room, "{}"); idle();
+        Peer next = peer(a.player); idle();
         assertThat(types(next)).containsExactly("ROOM_STATE");
         assertThat(next.messages.getFirst().path("payload").path("heartbeatTimeoutMs").asInt()).isEqualTo(30_000);
         handler.afterConnectionClosed(a.socket, CloseStatus.NORMAL);
@@ -95,6 +95,7 @@ class RunningRecoveryTest {
 
     @Test void recoveryTransfersOriginalWorldAndRejectsQueuedOldSnapshotsAndInputs() throws Exception {
         Battle battle = battle();
+        var oldBinding = registry.binding(battle.a.player.playerId());
         send(battle.a, "MOVE_INPUT", battle.room, axes(battle.match, 0, -1));
         advance(battle.match); MatchEvent delayed = poll(rooms);
         send(battle.a, "MOVE_INPUT", battle.room, axes(battle.match, 1, 0));
@@ -108,22 +109,21 @@ class RunningRecoveryTest {
         assertThat(offline.getX()).isEqualTo(170);
         assertThat(offline.getY()).isCloseTo(685 - 23 * 9.6, within(1e-8));
         Peer replacement = peer(battle.a.player);
-        send(replacement, "RESUME", battle.room, "{}"); idle();
+        idle();
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
         JsonNode full = replacement.messages.getLast();
         assertThat(full.path("tick").asLong()).isEqualTo(23);
         assertThat(full.path("payload")).isEqualTo(json.readTree(BattleNetworkDto.from(
                 new MatchEvent.Snapshot(battle.room, battle.match.loop.matchId, 23, accepted), json).payload().toString()));
-        assertThat(battle.match.participants.getFirst().session()).isSameAs(replacement.socket);
+        assertThat(registry.find(battle.a.player.playerId())).isSameAs(replacement.socket);
         dispatcher.dispatch(delayed); dispatch(); idle();
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
         send(replacement, "MOVE_INPUT", battle.room, axes(battle.match, -1, 0));
-        UUID id = battle.a.player.playerId();
         assertThatThrownBy(() -> battle.match.loop.submit(PlayerInput.move(battle.room, battle.match.loop.matchId,
-                id, battle.a.socket, 99, 1, 0))).isInstanceOfSatisfying(RoomManager.RoomException.class,
+                oldBinding, 99, 1, 0))).isInstanceOfSatisfying(RoomManager.RoomException.class,
                         failure -> assertThat(failure.code).isEqualTo("INVALID_STATE"));
         assertThatThrownBy(() -> battle.match.loop.submit(PlayerInput.dash(battle.room, battle.match.loop.matchId,
-                id, battle.a.socket, 100))).isInstanceOfSatisfying(RoomManager.RoomException.class,
+                oldBinding, 100))).isInstanceOfSatisfying(RoomManager.RoomException.class,
                         failure -> assertThat(failure.code).isEqualTo("INVALID_STATE"));
         handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
         advance(battle.match); dispatch(); idle();
@@ -132,31 +132,38 @@ class RunningRecoveryTest {
         assertThat(resumed.getX()).isCloseTo(160.4, within(1e-8));
         assertThat(resumed.getY()).isCloseTo(offline.getY(), within(1e-8));
         assertThat(resumed.getDashTicks()).isZero();
-        send(replacement, "RESUME", battle.room, "{}"); idle();
-        assertThat(types(replacement).subList(4, 7)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
-        assertThat(battle.match.settledWorld).isNotNull();
+        idle();
+        assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "SNAPSHOT");
         for (int i = 0; i < replacement.messages.size(); i++) assertThat(replacement.messages.get(i).path("seq").asLong()).isEqualTo(i + 1);
     }
 
     @Test void recoveryBeforeFirstStepUsesInitialImmutableSnapshot() throws Exception {
         Battle battle = battle();
         Peer replacement = peer(battle.a.player);
-        send(replacement, "RESUME", battle.room, "{}"); idle();
+        idle();
         assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
         assertThat(replacement.messages.getLast().path("tick").asLong()).isZero();
         assertThat(replacement.messages.getLast().path("payload").path("players")).hasSize(2);
         assertThat(battle.match.settledWorld.getTick()).isZero();
     }
 
-    @Test void repeatedReplacementCannotExtendGraceAndExactDeadlineEndsOnlyOnce() throws Exception {
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void repeatedReplacementCannotExtendGraceAndExactDeadlineEndsOnlyOnce(boolean rejectedStart) throws Exception {
         Battle battle = battle();
-        Peer first = peer(battle.a.player);
+        handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
         Instant deadline = battle.match.room.members.get(battle.a.player.playerId()).reconnectDeadline;
-        clock.advance(Duration.ofSeconds(29)); Peer second = peer(battle.a.player);
+        clock.advance(Duration.ofSeconds(20));
+        Peer first = peer(battle.a.player); idle();
+        assertThat(types(first)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
+        if (rejectedStart) {
+            send(first, "START_GAME", battle.room, "{}"); idle();
+            assertThat(first.messages.getLast().path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
+        }
+        handler.afterConnectionClosed(first.socket, CloseStatus.NORMAL);
         assertThat(battle.match.room.members.get(battle.a.player.playerId()).reconnectDeadline).isEqualTo(deadline);
-        clock.advance(Duration.ofSeconds(1));
-        send(second, "RESUME", battle.room, "{}"); idle();
-        assertThat(second.messages.getLast().path("payload").path("code").asText()).isEqualTo("RESUME_EXPIRED");
+        clock.advance(Duration.ofSeconds(10));
+        Peer second = peer(battle.a.player); idle();
+        assertThat(types(second)).containsExactly("IDLE");
         advance(battle.match); dispatch(); idle();
         assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.RECONNECT_TIMEOUT);
         assertThat(battle.match.result.outcome()).isEqualTo(MatchResult.Outcome.ABORTED);
@@ -168,7 +175,7 @@ class RunningRecoveryTest {
         assertThat(types(battle.b).stream().filter("GAME_ENDED"::equals)).hasSize(1);
         assertThat(rooms.pendingDeliveries()).isZero();
         assertThat(((Registration) battle.match.task).cancellations().get()).isOne();
-        rooms.create(second.player, second.socket, "EASY"); rooms.create(battle.b.player, battle.b.socket, "EASY");
+        rooms.create(second.player, "EASY"); rooms.create(battle.b.player, "EASY");
     }
 
     @Test
@@ -176,14 +183,14 @@ class RunningRecoveryTest {
         Battle battle = battle(); AuthenticatedPlayer old = battle.a.player;
         var other = new AuthenticatedPlayer(old.playerId(), old.username(), old.nickname(),
                 UUID.randomUUID(), old.expiresAt(), old.createdAt());
-        Peer replacement = peer(other); send(replacement, "RESUME", battle.room, "{}"); idle();
-        assertThat(replacement.messages.getLast().path("payload").path("code").asText()).isEqualTo("RESUME_EXPIRED");
+        Peer replacement = peer(other); idle();
+        assertThat(types(replacement)).containsExactly("IDLE");
         advance(battle.match); dispatch();
         assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void recoveryWaitsForComputationAndForItsAcceptedImmutableState(boolean beforeAcceptance) throws Exception {
+    void handshakeDuringComputationOrBeforeCommitStartsAtLastAcceptedTick(boolean beforeAcceptance) throws Exception {
         CountDownLatch computing = new CountDownLatch(1), release = new CountDownLatch(1);
         worlds = (id, ids, difficulty) -> {
             SharedWorld world = spy(SharedWorld.create(id, ids, difficulty, 2));
@@ -203,13 +210,14 @@ class RunningRecoveryTest {
             if (beforeAcceptance) calculated = tick.get(5, TimeUnit.SECONDS); else await(computing);
             Peer replacement = peer(battle.a.player);
             try {
-                send(replacement, "RESUME", battle.room, "{}"); idle();
-                assertThat(replacement.messages.getLast().path("payload").path("code").asText()).isEqualTo("SERVER_BUSY");
+                idle();
+                assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
+                assertThat(replacement.messages.getLast().path("tick").asLong()).isZero();
                 assertThat(battle.match.settledWorld.getTick()).isZero();
             } finally { release.countDown(); }
             if (calculated == null) calculated = tick.get(5, TimeUnit.SECONDS);
             rooms.completeStep(battle.match, calculated);
-            send(replacement, "RESUME", battle.room, "{}"); idle();
+            dispatch(); idle();
             assertThat(replacement.messages.getLast().path("tick").asLong()).isOne();
             assertThat(battle.match.settledWorld.getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-8));
             advance(battle.match);
@@ -219,17 +227,18 @@ class RunningRecoveryTest {
 
     @Test void naturalResultCanBeClaimedByOriginalSessionButExpiresAndNeverPollutesNextRoom() throws Exception {
         worlds = (id, ids, difficulty) -> SharedWorld.create(id, ids, Difficulty.EASY, 2, 500, 1);
-        Battle battle = battle(); Peer replacement = peer(battle.a.player);
+        Battle battle = battle();
+        handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
         advance(battle.match); dispatch(); idle();
         assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.TIME_LIMIT);
-        send(replacement, "RESUME", battle.room, "{}"); idle();
+        Peer replacement = peer(battle.a.player); idle();
         assertThat(types(replacement)).containsExactly("GAME_ENDED");
         assertThat(replacement.messages.getFirst().path("payload")).isEqualTo(battle.b.messages.getLast().path("payload"));
         assertThat(rooms.retainedResultCount()).isEqualTo(2);
-        rooms.create(replacement.player, replacement.socket, "EASY");
+        rooms.create(replacement.player, "EASY");
         assertThat(rooms.retainedResultCount()).isOne();
-        send(replacement, "RESUME", battle.room, "{}"); idle();
-        assertThat(replacement.messages.getLast().path("payload").path("code").asText()).isEqualTo("RESUME_EXPIRED");
+        Peer nextRoom = peer(battle.a.player); idle();
+        assertThat(types(nextRoom)).containsExactly("ROOM_STATE");
         clock.advance(Duration.ofSeconds(30)); rooms.expireDisconnected();
         assertThat(rooms.retainedResultCount()).isZero();
     }
@@ -238,29 +247,29 @@ class RunningRecoveryTest {
     void queuedRecoveryBaselinePrecedesNaturalEndButCannotSurviveReplacement(boolean replaceAgain) throws Exception {
         worlds = (id, ids, difficulty) -> SharedWorld.create(id, ids, Difficulty.EASY, 2, 500, 1);
         Battle battle = battle();
-        Peer replacement = peer(battle.a.player);
+        Peer replacement = transport(battle.a.player);
         CountDownLatch sending = new CountDownLatch(1), release = new CountDownLatch(1);
         doAnswer(call -> {
             JsonNode frame = json.readTree(((TextMessage) call.getArgument(0)).getPayload());
-            if (frame.path("type").asText().equals("PONG")) { sending.countDown(); await(release); }
+            if (frame.path("type").asText().equals("ROOM_STATE")) { sending.countDown(); await(release); }
             replacement.messages.add(frame); return null;
         }).when(replacement.socket).sendMessage(any());
         Peer finalConnection = null;
         try {
-            send(replacement, "PING", null, "{}"); await(sending);
-            send(replacement, "RESUME", battle.room, "{}");
-            if (replaceAgain) finalConnection = peer(battle.a.player);
-            advance(battle.match); dispatch();
+            handler.afterConnectionEstablished(replacement.socket); await(sending);
+            advance(battle.match);
+            if (replaceAgain) finalConnection = peer(battle.a.player); // End committed, global Ended still queued.
+            dispatch();
+            assertThat(types(battle.b)).as("healthy peer may drain independently").doesNotContain("ERROR");
         } finally { release.countDown(); }
         idle();
         if (replaceAgain) {
-            assertThat(types(replacement)).containsExactly("PONG"); // Only the previously admitted send can finish.
-            send(finalConnection, "RESUME", battle.room, "{}"); idle();
+            assertThat(types(replacement)).containsExactly("ROOM_STATE"); // Only the previously admitted send can finish.
             assertThat(types(finalConnection)).containsExactly("GAME_ENDED");
         } else {
-            assertThat(types(replacement)).containsExactly("PONG", "ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "GAME_ENDED");
-            assertThat(replacement.messages.get(3).path("tick").asLong()).isZero();
-            assertThat(replacement.messages.get(4).path("tick").asLong()).isOne();
+            assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "GAME_ENDED");
+            assertThat(replacement.messages.get(2).path("tick").asLong()).isZero();
+            assertThat(replacement.messages.get(3).path("tick").asLong()).isOne();
         }
     }
 
@@ -287,25 +296,140 @@ class RunningRecoveryTest {
         }
         assertThat(rooms.retainedResultCount()).isEqualTo(RoomManager.RESULT_CAPACITY);
         Lobby evicted = first;
-        assertThatThrownBy(() -> rooms.resumeResult(evicted.host().player(), evicted.id())).isInstanceOf(RoomManager.RoomException.class);
-        assertThat(rooms.resumeResult(last.host().player(), last.id()).reason()).isEqualTo(MatchEvent.EndReason.TIME_LIMIT);
+        assertThat(rooms.retainedEnd(evicted.host().player())).isNull();
+        assertThat(rooms.retainedEnd(last.host().player()).reason()).isEqualTo(MatchEvent.EndReason.TIME_LIMIT);
         rooms.sessionRevoked(last.host().id()).run();
         Lobby revoked = last;
-        assertThatThrownBy(() -> rooms.resumeResult(revoked.host().player(), revoked.id())).isInstanceOf(RoomManager.RoomException.class);
+        assertThat(rooms.retainedEnd(revoked.host().player())).isNull();
         clock.advance(Duration.ofSeconds(30)); rooms.expireDisconnected();
         assertThat(rooms.retainedResultCount()).isZero();
     }
 
+    @Test void handshakeDuringWinningBossHitGetsAcceptedBaselineThenTheOnlyFinalResult() throws Exception {
+        CountDownLatch winningHit = new CountDownLatch(1), commit = new CountDownLatch(1);
+        worlds = (id, ids, difficulty) -> {
+            SharedWorld world = spy(aimedAtBoss(id, ids, difficulty));
+            doAnswer(call -> {
+                SharedWorldView view = (SharedWorldView) call.callRealMethod();
+                if (view.getEndReason() == SharedWorldView.EndReason.BOSS_DEFEATED) {
+                    winningHit.countDown(); await(commit);
+                }
+                return view;
+            }).when(world).snapshot();
+            return world;
+        };
+        Battle battle = battle();
+        Peer replacement;
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var steps = worker.submit(() -> {
+                for (int i = 0; i < 200 && battle.match.state == RoomMatch.State.ACTIVE; i++) advance(battle.match);
+            });
+            try {
+                await(winningHit);
+                handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
+                replacement = peer(battle.a.player); idle();
+                assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
+                assertThat(replacement.messages.getLast().path("tick").asLong()).isEqualTo(battle.match.settledWorld.getTick());
+            } finally { commit.countDown(); }
+            steps.get(5, TimeUnit.SECONDS);
+        }
+        dispatch(); idle();
+        assertThat(types(replacement)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT", "GAME_ENDED");
+        assertThat(replacement.messages.getLast().path("payload")).isEqualTo(battle.b.messages.getLast().path("payload"));
+        assertThat(battle.match.result.reason()).isEqualTo(MatchEvent.EndReason.BOSS_DEFEATED);
+        assertThat(rooms.retainedEnd(replacement.player).result()).isSameAs(battle.match.result);
+        assertThat(((Registration) battle.match.task).cancellations().get()).isOne();
+    }
+
+    @Test void simultaneousHandshakesLeaveOnlyOneControllerAndOneWorld() throws Exception {
+        Battle battle = battle();
+        Peer left = transport(battle.a.player), right = transport(battle.a.player);
+        CountDownLatch ready = new CountDownLatch(2), start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var futures = List.of(left, right).stream().map(peer -> workers.submit(() -> {
+                ready.countDown(); await(start);
+                handler.afterConnectionEstablished(peer.socket);
+            })).toList();
+            await(ready); start.countDown();
+            for (var future : futures) future.get(5, TimeUnit.SECONDS);
+        }
+        idle();
+        Peer current = registry.find(left.player.playerId()) == left.socket ? left : right;
+        Peer other = current == left ? right : left;
+        assertThat(types(current)).containsExactly("ROOM_STATE", "GAME_STARTED", "SNAPSHOT");
+        assertThat(other.open.get()).isFalse();
+        send(other, "MOVE_INPUT", battle.room, axes(battle.match, 1, 0));
+        handler.afterConnectionClosed(other.socket, CloseStatus.NORMAL);
+        assertThat(battle.match.loop.pendingInputs()).isZero();
+        send(current, "MOVE_INPUT", battle.room, axes(battle.match, -1, 0));
+        advance(battle.match);
+        assertThat(battle.match.settledWorld.getPlayers().getFirst().getX()).isCloseTo(160.4, within(1e-8));
+        assertThat(rooms.currentMatch(battle.room)).isSameAs(battle.match);
+    }
+
+    @ParameterizedTest @ValueSource(ints = {2, 7, 14})
+    void reconnectKeepsTheCurrentDashInvincibilityOrCooldownPhase(int tick) throws Exception {
+        Battle battle = battle();
+        send(battle.a, "MOVE_INPUT", battle.room, axes(battle.match, 1, 0));
+        send(battle.a, "ACTION_INPUT", battle.room, "{\"matchId\":\"" + battle.match.loop.matchId + "\",\"action\":\"DASH\"}");
+        advance(battle.match);
+        handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
+        for (int i = 1; i < tick; i++) advance(battle.match);
+        var accepted = battle.match.settledWorld;
+        var pilot = accepted.getPlayers().getFirst();
+        Peer replacement = peer(battle.a.player); idle();
+        JsonNode recovered = replacement.messages.getLast().path("payload").path("players").get(0);
+        assertThat(recovered.path("dashTicks").asInt()).isEqualTo(pilot.getDashTicks());
+        assertThat(recovered.path("invincibleTicks").asInt()).isEqualTo(pilot.getInvincibleTicks());
+        assertThat(recovered.path("cooldownTicks").asInt()).isEqualTo(pilot.getCooldownTicks());
+        String activeCounter = tick == 2 ? "dashTicks" : tick == 7 ? "invincibleTicks" : "cooldownTicks";
+        assertThat(recovered.path(activeCounter).asInt()).isPositive();
+        assertThat(recovered.path("invincible").asBoolean()).isEqualTo(pilot.isInvincible());
+        assertThat(recovered.path("x").asDouble()).isEqualTo(pilot.getX());
+        assertThat(recovered.path("hp").asInt()).isEqualTo(pilot.getAircraft().getHp());
+        send(replacement, "MOVE_INPUT", battle.room, axes(battle.match, 0, 0));
+        advance(battle.match);
+        var next = battle.match.settledWorld.getPlayers().getFirst();
+        if (tick == 2) {
+            assertThat(next.getDashTicks()).isEqualTo(pilot.getDashTicks() - 1);
+            assertThat(next.getX()).isGreaterThan(pilot.getX());
+        } else {
+            assertThat(next.getX()).isEqualTo(pilot.getX());
+            if (tick == 7) assertThat(next.getInvincibleTicks()).isEqualTo(pilot.getInvincibleTicks() - 1);
+            else assertThat(next.getCooldownTicks()).isEqualTo(pilot.getCooldownTicks() - 1);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void heartbeatAndCloseNotifyPeerOfOneOutage(boolean heartbeatFirst) throws Exception {
+        Battle battle = battle();
+        clock.advance(Duration.ofSeconds(29));
+        send(battle.b, "PING", null, "{}"); idle();
+        clock.advance(Duration.ofSeconds(1));
+        if (heartbeatFirst) handler.cleanExpiredRooms();
+        handler.afterConnectionClosed(battle.a.socket, CloseStatus.NORMAL);
+        handler.cleanExpiredRooms(); idle();
+        assertThat(types(battle.b)).filteredOn("ROOM_STATE"::equals).hasSize(1);
+        assertThat(battle.match.room.members.get(battle.a.player.playerId()).reconnectDeadline)
+                .isEqualTo(clock.instant().plusSeconds(30));
+    }
+
     private Battle battle() throws Exception {
         Peer a = peer(null), b = peer(null);
-        String room = rooms.create(a.player, a.socket, "MEDIUM").roomId();
-        rooms.join(b.player, b.socket, room);
+        String room = rooms.create(a.player, "MEDIUM").roomId();
+        rooms.join(b.player, room);
         rooms.ready(a.player.playerId(), a.socket, room, true); rooms.ready(b.player.playerId(), b.socket, room, true);
         RoomMatch match = matches.start(room, a.socket); dispatch(); idle();
         return new Battle(room, a, b, match);
     }
 
     private Peer peer(AuthenticatedPlayer existing) throws Exception {
+        Peer peer = transport(existing);
+        handler.afterConnectionEstablished(peer.socket);
+        return peer;
+    }
+
+    private Peer transport(AuthenticatedPlayer existing) throws Exception {
         var player = existing != null ? existing : new AuthenticatedPlayer(UUID.randomUUID(), "pilot", "玩家",
                 UUID.randomUUID(), clock.instant().plusSeconds(900), clock.instant());
         Peer peer = new Peer(player, mock(WebSocketSession.class));
@@ -316,7 +440,6 @@ class RunningRecoveryTest {
             peer.messages.add(json.readTree(((TextMessage) call.getArgument(0)).getPayload())); return null;
         }).when(peer.socket).sendMessage(any());
         doAnswer(call -> { peer.open.set(false); return null; }).when(peer.socket).close(any());
-        handler.afterConnectionEstablished(peer.socket);
         return peer;
     }
 

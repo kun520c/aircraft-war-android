@@ -19,7 +19,8 @@ import static org.mockito.Mockito.when;
 // 单线程规则测试均遵守所属 Manager 锁约定；真实 Manager 入口的竞争另见 RoomManagerConcurrencyTest。
 class GameRoomLifecycleTest {
     private static final String MATCH_ID = "lifecycle-test-match";
-    private final RoomManager owner = new RoomManager(Clock.systemUTC());
+    private final ConnectionRegistry connections = new ConnectionRegistry();
+    private final RoomManager owner = new RoomManager(Clock.systemUTC(), connections, event -> { });
     private final UUID hostId = UUID.randomUUID();
     private final UUID guestId = UUID.randomUUID();
     private final WebSocketSession hostSession = openSession();
@@ -64,10 +65,10 @@ class GameRoomLifecycleTest {
             assertStartRejected(room, "INVALID_STATE", hostId, null);
 
             WebSocketSession replacement = openSession();
-            room.members.get(hostId).session = replacement;
+            connections.replace(new ConnectionRegistry.Binding(replacement, room.members.get(hostId).player));
             assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
-            room.members.get(hostId).session = null;
+            connections.remove(hostId, replacement);
             assertStartRejected(room, "INVALID_STATE", hostId, null);
         }
     }
@@ -92,10 +93,10 @@ class GameRoomLifecycleTest {
         synchronized (owner) {
             GameRoom room = readyRoom();
             GameRoom.Member guest = room.members.get(guestId);
-            guest.session = null;
+            connections.remove(guestId, guestSession);
             assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
-            guest.session = guestSession;
+            connections.replace(new ConnectionRegistry.Binding(guestSession, guest.player));
             when(guestSession.isOpen()).thenReturn(false);
             assertStartRejected(room, "INVALID_STATE", hostId, hostSession);
 
@@ -245,7 +246,7 @@ class GameRoomLifecycleTest {
             assertThatThrownBy(() -> room.start(prepared(room, MATCH_ID)))
                     .isInstanceOf(IllegalStateException.class);
         }
-        RoomManager otherManager = new RoomManager(Clock.systemUTC());
+        RoomManager otherManager = new RoomManager(Clock.systemUTC(), connections, event -> { });
         synchronized (otherManager) {
             assertThatThrownBy(room::close).isInstanceOf(IllegalStateException.class);
         }
@@ -283,8 +284,8 @@ class GameRoomLifecycleTest {
 
     private RoomMatch prepared(GameRoom room, String matchId) {
         SharedWorld world = SharedWorld.create(matchId, List.of(hostId, guestId), 900);
-        var loop = new RoomGameLoop(owner, new ConnectionRegistry(), room.roomId, matchId, () -> 0L, world);
-        var match = new RoomMatch(room, loop, List.of());
+        var loop = new RoomGameLoop(owner, connections, room.roomId, matchId, () -> 0L, world);
+        var match = new RoomMatch(room, loop);
         match.task = () -> { };
         return match;
     }
@@ -297,7 +298,10 @@ class GameRoomLifecycleTest {
     }
 
     private void addReadyMember(GameRoom room, UUID playerId, String name, WebSocketSession session) {
-        GameRoom.Member member = new GameRoom.Member(playerId, name, session);
+        var player = new edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer(playerId, "pilot", name,
+                UUID.randomUUID(), java.time.Instant.MAX, java.time.Instant.EPOCH);
+        connections.replace(new ConnectionRegistry.Binding(session, player));
+        GameRoom.Member member = new GameRoom.Member(player);
         member.ready = true;
         room.members.put(playerId, member);
     }

@@ -53,8 +53,8 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         } else {
             a.socket().sendClose(1000, "temporary loss").get(5, TimeUnit.SECONDS);
         }
-        a = connect(accessA, "");
-        JsonNode recovered = resume(a, b);
+        a = openSocket(accessA, "");
+        JsonNode recovered = readRecovery(a);
         assertThat(recovered.path("tick").asLong()).isGreaterThanOrEqualTo(before.path("tick").asLong());
         assertThat(rooms.currentMatch(room)).isSameAs(battle.runtime());
         assertThat(recovered.path("payload").path("boss").path("hp").asInt())
@@ -73,12 +73,12 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         move(a, 0, 0); move(b, 0, 0);
         JsonNode result = win(a, b, recovered.path("tick").asLong());
         assertThat(battle.runtime().result.finalTick()).isEqualTo(result.path("finalTick").asLong());
-        System.out.println("R2 HTTP/MySQL/WS: scenario=" + scenario + " resumeTick=" + recovered.path("tick")
+        System.out.println("R3 HTTP/MySQL/WS: scenario=" + scenario + " resumeTick=" + recovered.path("tick")
                 + " finalTick=" + result.path("finalTick") + " bossDamage=180 sameWorld=true");
     }
 
     @ParameterizedTest @ValueSource(strings = {"logout", "login", "disable", "offline_logout"})
-    void realRevocationCannotBeBypassedByResumeOrCachedIdentity(String scenario) throws Exception {
+    void revokedLoginCannotRecoverOriginalWorld(String scenario) throws Exception {
         Battle battle = startBattle("deny_" + scenario);
         JsonNode tokens = battle.a(); Client a = battle.host();
         next(a, "SNAPSHOT");
@@ -87,7 +87,7 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         if (scenario.equals("offline_logout")) {
             a.socket().sendClose(1000, "temporary loss").get(5, TimeUnit.SECONDS);
             await().atMost(Duration.ofSeconds(5)).until(() -> {
-                synchronized (rooms) { return battle.runtime().room.members.get(players.getFirst()).session == null; }
+                synchronized (rooms) { return battle.runtime().room.members.get(players.getFirst()).reconnectDeadline != null; }
             });
         }
         switch (scenario) {
@@ -105,8 +105,9 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         assertThat(matches.cancel(battle.runtime())).isFalse();
         pingBarrier(battle.guest());
         if (newLogin != null) {
-            Client replacement = connect(newLogin, ""); sendWs(replacement, "RESUME", room, "{}");
-            assertThat(receive(replacement).path("payload").path("code").asText()).isEqualTo("RESUME_EXPIRED");
+            Client replacement = connect(newLogin, "");
+            sendWs(replacement, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}");
+            assertThat(receive(replacement).path("roomId").asText()).isNotEqualTo(room);
         }
     }
 
@@ -125,7 +126,7 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         }
         assertThat(ended).isNotNull();
         assertThat(ended.path("payload").path("reason").asText()).isEqualTo("BOSS_DEFEATED");
-        Client restored = connect(battle.a(), ""); sendWs(restored, "RESUME", room, "{}");
+        Client restored = openSocket(battle.a(), "");
         JsonNode claimed = receive(restored);
         assertThat(claimed.path("type").asText()).isEqualTo("GAME_ENDED");
         assertThat(claimed.path("payload")).isEqualTo(ended.path("payload"));

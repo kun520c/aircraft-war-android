@@ -33,9 +33,9 @@ import static org.mockito.Mockito.when;
 
 class RoomBroadcastTest {
     private final ObjectMapper json = new ObjectMapper();
-    private final ConnectionRegistry registry = new ConnectionRegistry();
     private final MutableClock clock = new MutableClock();
-    private final RoomManager rooms = new RoomManager(clock);
+    private final ConnectionRegistry registry = new ConnectionRegistry();
+    private final RoomManager rooms = new RoomManager(clock, registry, event -> { });
     private final SessionRegistry auth = mock(SessionRegistry.class);
     private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth);
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
@@ -111,10 +111,10 @@ class RoomBroadcastTest {
             }
             hostReady.get(5, TimeUnit.SECONDS);
         }
-        assertSequence(host, 4);
-        assertSequence(guest, 3);
-        assertThat(host.messages.get(2).path("payload").path("members").get(1).path("ready").asBoolean()).isFalse();
-        assertThat(host.messages.get(3).path("payload").path("members").get(1).path("ready").asBoolean()).isTrue();
+        assertSequence(host, 5);
+        assertSequence(guest, 4);
+        assertThat(host.messages.get(3).path("payload").path("members").get(1).path("ready").asBoolean()).isFalse();
+        assertThat(host.messages.get(4).path("payload").path("members").get(1).path("ready").asBoolean()).isTrue();
     }
 
     @Test
@@ -130,8 +130,8 @@ class RoomBroadcastTest {
             first.get(10, TimeUnit.SECONDS);
             second.get(10, TimeUnit.SECONDS);
         }
-        assertSequence(host, 152);
-        assertSequence(guest, 151);
+        assertSequence(host, 153);
+        assertSequence(guest, 152);
         assertThat(host.messages).noneMatch(message -> message.path("type").asText().equals("ERROR"));
         assertThat(guest.messages).noneMatch(message -> message.path("type").asText().equals("ERROR"));
     }
@@ -159,11 +159,12 @@ class RoomBroadcastTest {
         Client oldGuest = client(UUID.randomUUID());
         String id = joined(host, oldGuest);
         Client guest = client(oldGuest.id);
-        send(guest, "RESUME", id, 1, "{}");
+        idle(guest);
+        assertThat(guest.messages.getFirst().path("roomId").asText()).isEqualTo(id);
         int oldCount = oldGuest.messages.size();
         send(oldGuest, "LEAVE_ROOM", id, 2, "{}");
         handler.afterConnectionClosed(oldGuest.session, CloseStatus.NORMAL);
-        send(guest, "READY", id, 2, "{\"ready\":true}");
+        send(guest, "READY", id, 1, "{\"ready\":true}");
         assertThat(oldGuest.messages).hasSize(oldCount);
         idle(host);
         assertThat(host.messages.getLast().path("payload").path("members").get(1).path("connected").asBoolean()).isTrue();
@@ -171,24 +172,27 @@ class RoomBroadcastTest {
         when(guest.session.isOpen()).thenReturn(false);
         send(host, "READY", id, 2, "{\"ready\":true}");
         assertThat(guest.messages).hasSize(sent);
+        handler.cleanExpiredRooms();
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5))
                 .untilAsserted(() -> assertThat(registry.find(guest.id)).isNull());
         idle(host);
     }
 
     @Test
-    void reconnectWithoutResumeCannotExtendDeadlineAndRequestCleansBeforeScheduledPass() throws Exception {
+    void repeatedHandshakeWithoutActivityCannotExtendFirstGrace() throws Exception {
         Client host = client(UUID.randomUUID());
         Client guest = client(UUID.randomUUID());
         String id = joined(host, guest);
         handler.afterConnectionClosed(guest.session, CloseStatus.NORMAL);
         clock.advance(Duration.ofSeconds(20));
         Client replacement = client(guest.id);
+        handler.afterConnectionClosed(replacement.session, CloseStatus.NORMAL);
         clock.advance(Duration.ofSeconds(10));
-        send(replacement, "RESUME", id, 1, "{}");
-        assertThat(replacement.messages.getLast().path("payload").path("code").asText()).isEqualTo("RESUME_EXPIRED");
+        replacement = client(guest.id);
+        idle(replacement); idle(host);
+        assertThat(replacement.messages.getLast().path("type").asText()).isEqualTo("IDLE");
         assertThat(host.messages.getLast().path("payload").path("members")).hasSize(1);
-        send(replacement, "JOIN_ROOM", id, 2, "{}");
+        send(replacement, "JOIN_ROOM", id, 1, "{}");
         assertThat(replacement.messages.getLast().path("payload").path("members")).hasSize(2);
     }
 
@@ -245,7 +249,7 @@ class RoomBroadcastTest {
 
     private String joined(Client host, Client guest) {
         send(host, "CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}");
-        String id = host.messages.getFirst().path("roomId").asText();
+        String id = host.messages.getLast().path("roomId").asText();
         send(guest, "JOIN_ROOM", id, 1, "{}");
         return id;
     }
@@ -262,6 +266,8 @@ class RoomBroadcastTest {
         handler.handleTextMessage(client.session, new TextMessage(request));
     }
 
+    private final java.util.Map<UUID, AuthenticatedPlayer> players = new HashMap<>();
+
     private Client client(UUID id) throws Exception {
         return client(id, clock.instant().plusSeconds(900));
     }
@@ -270,8 +276,8 @@ class RoomBroadcastTest {
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.isOpen()).thenReturn(true);
         when(session.getAttributes()).thenReturn(new HashMap<>());
-        var player = new AuthenticatedPlayer(id, "pilot", "玩家", UUID.randomUUID(),
-                expiry, clock.instant());
+        var player = players.computeIfAbsent(id, key -> new AuthenticatedPlayer(key, "pilot", "玩家", UUID.randomUUID(),
+                expiry, clock.instant()));
         when(session.getPrincipal()).thenReturn(UsernamePasswordAuthenticationToken.authenticated(player, null, List.of()));
         Client client = new Client(id, session, new CopyOnWriteArrayList<>());
         AtomicBoolean sending = new AtomicBoolean();

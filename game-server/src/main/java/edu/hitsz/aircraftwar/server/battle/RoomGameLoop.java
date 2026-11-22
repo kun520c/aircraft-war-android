@@ -13,7 +13,6 @@ import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
-import org.springframework.web.socket.WebSocketSession;
 
 /**
  * Owns one match's world. Each due tick commits a bounded input batch, then moves and copies
@@ -67,18 +66,6 @@ final class RoomGameLoop {
 
     SharedWorldView initialWorld() { return initialWorld; }
 
-    // Non-blocking under business monitors: no lock inversion with a tick waiting for those monitors.
-    boolean beginRecovery(long settledTick) {
-        if (!ticking.compareAndSet(false, true)) return false;
-        if (tick != settledTick) {
-            ticking.set(false);
-            return false;
-        }
-        return true;
-    }
-
-    void endRecovery() { ticking.set(false); }
-
     void detach(UUID playerId) {
         if (!Thread.holdsLock(rooms)) throw new IllegalStateException("RoomManager monitor required");
         inputs.removeIf(queued -> queued.input().playerId().equals(playerId));
@@ -104,16 +91,16 @@ final class RoomGameLoop {
                 }
                 long now = nanoTime.getAsLong();
                 Instant accessTime = rooms.controlTime();
-                if (!rooms.participantsEligible(this, connections, accessTime)) {
+                if (!rooms.participantsEligible(this, accessTime)) {
                     throw RoomManager.error("INVALID_STATE", "对局参与资格已失效");
                 }
-                ConnectionRegistry.Binding binding = currentAccess(input.playerId(), input.session(), accessTime);
-                if (binding == null) {
+                ConnectionRegistry.Binding binding = input.binding();
+                if (!rooms.acceptsControl(this, binding, accessTime)) {
                     throw RoomManager.error("INVALID_STATE", "输入成员或连接已失效");
                 }
                 Admission admission = admissions.get(input.playerId());
-                if (admission == null || admission.session != input.session()) {
-                    admission = new Admission(input.session(), now);
+                if (admission == null || admission.binding != binding) {
+                    admission = new Admission(binding, now);
                     admissions.put(input.playerId(), admission);
                 }
                 if (input.seq() <= admission.lastSeq) {
@@ -130,7 +117,7 @@ final class RoomGameLoop {
                     throw RoomManager.error("RATE_LIMITED", "本连接的玩家输入过于频繁");
                 }
                 admission.attempts++;
-                if (!inputs.offer(new QueuedInput(input, binding, now))) {
+                if (!inputs.offer(new QueuedInput(input, now))) {
                     // 满时拒绝最新请求，保留原 FIFO；不合并 MOVE，不覆盖 DASH。
                     throw RoomManager.error("INPUT_QUEUE_FULL", "房间输入队列已满");
                 }
@@ -168,7 +155,7 @@ final class RoomGameLoop {
                     }
                     delay = now - lastTickNanos - TICK_NANOS;
                     Instant accessTime = rooms.controlTime();
-                    if (!rooms.participantsEligible(this, connections, accessTime)) {
+                    if (!rooms.participantsEligible(this, accessTime)) {
                         return skipped(Status.INELIGIBLE);
                     }
                     for (int i = 0; i < MAX_INPUTS_PER_TICK; i++) {
@@ -179,7 +166,7 @@ final class RoomGameLoop {
                         PlayerInput input = queued.input();
                         long age = now - queued.enqueuedAtNanos();
                         if (age >= INPUT_TTL_NANOS
-                                || !validAccess(input.playerId(), queued.binding(), accessTime)) {
+                                || !rooms.acceptsControl(this, input.binding(), accessTime)) {
                             discarded++;
                             continue;
                         }
@@ -228,14 +215,6 @@ final class RoomGameLoop {
         return inputs.size();
     }
 
-    private ConnectionRegistry.Binding currentAccess(UUID playerId, WebSocketSession session, Instant now) {
-        return rooms.acceptsControl(this, playerId, session) ? connections.battleAccess(playerId, session, now) : null;
-    }
-
-    private boolean validAccess(UUID playerId, ConnectionRegistry.Binding binding, Instant now) {
-        return currentAccess(playerId, binding.session(), now) == binding;
-    }
-
     private TickResult skipped(Status status) {
         return new TickResult(status, tick, List.of(), 0, 0, null);
     }
@@ -250,16 +229,16 @@ final class RoomGameLoop {
         }
     }
 
-    private record QueuedInput(PlayerInput input, ConnectionRegistry.Binding binding, long enqueuedAtNanos) { }
+    private record QueuedInput(PlayerInput input, long enqueuedAtNanos) { }
 
     private static final class Admission {
-        final WebSocketSession session;
+        final ConnectionRegistry.Binding binding;
         long lastSeq;
         long windowStartNanos;
         int attempts;
 
-        Admission(WebSocketSession session, long now) {
-            this.session = session;
+        Admission(ConnectionRegistry.Binding binding, long now) {
+            this.binding = binding;
             windowStartNanos = now;
         }
     }

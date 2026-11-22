@@ -42,7 +42,7 @@ import static org.mockito.Mockito.when;
 class RoomGameLoopTest {
     private final Clock clock = mock(Clock.class);
     private final ConnectionRegistry connections = new ConnectionRegistry();
-    private final RoomManager rooms = new RoomManager(clock);
+    private final RoomManager rooms = new RoomManager(clock, connections, event -> { });
 
     @BeforeEach
     void setAccessClock() {
@@ -80,8 +80,8 @@ class RoomGameLoopTest {
         Pilot host = room.host();
         PlayerInput initial = move(room, host, 1);
         PlayerInput dash = dash(room, host, 2);
-        PlayerInput turn = PlayerInput.move(room.id(), room.loop().matchId, host.id(), host.session(), 3, -0.2, 0.7);
-        PlayerInput stop = PlayerInput.move(room.id(), room.loop().matchId, host.id(), host.session(), 4, 0, 0);
+        PlayerInput turn = PlayerInput.move(room.id(), room.loop().matchId, host.binding(), 3, -0.2, 0.7);
+        PlayerInput stop = PlayerInput.move(room.id(), room.loop().matchId, host.binding(), 4, 0, 0);
         room.loop().submit(initial);
         room.loop().submit(dash);
         room.loop().submit(turn);
@@ -173,7 +173,7 @@ class RoomGameLoopTest {
         room.loop().submit(axes(room, host, 3, 0, -1));
         assertAt(view(nextStep(room), host), 204.6, 685);
         room.loop().submit(axes(room, host, 4, -1, 0));
-        rooms.disconnected(host.id(), host.session());
+        MatchTestSupport.disconnect(rooms, connections, host.id(), host.session());
 
         for (int step = 1; step <= 5; step++) {
             var pilot = view(nextStep(room), host);
@@ -197,12 +197,12 @@ class RoomGameLoopTest {
         room.loop().submit(axes(room, host, 2, 0, -1));
         room.loop().submit(dash(room, host, 3));
         switch (invalidation) {
-            case "replace" -> connections.replace(host.player(), openSession());
+            case "replace" -> connections.replace(new ConnectionRegistry.Binding(openSession(), host.player()));
             case "remove" -> connections.remove(host.id(), host.session());
             case "closed" -> when(host.session().isOpen()).thenReturn(false);
-            case "detach" -> rooms.disconnected(host.id(), host.session());
+            case "detach" -> MatchTestSupport.disconnect(rooms, connections, host.id(), host.session());
             case "revoke" -> connections.invalidateBattleAccess(host.id());
-            case "lease generation" -> connections.replace(host.player(), host.session());
+            case "lease generation" -> connections.replace(new ConnectionRegistry.Binding(host.session(), host.player()));
             default -> throw new AssertionError(invalidation);
         }
 
@@ -212,6 +212,10 @@ class RoomGameLoopTest {
         assertThat(offline.inputs()).isEmpty();
         assertAt(view(offline, host), 189.2, 685);
         assertAt(view(offline, room.guest()), 341, 665.8);
+        if (invalidation.equals("replace") || invalidation.equals("lease generation")) {
+            assertThat(rooms.currentMatch(room.id())).isSameAs(room.match());
+            MatchTestSupport.disconnect(rooms, connections, host.id(), connections.find(host.id()));
+        }
         assertOfflineThenTimeout(room, 2);
     }
 
@@ -282,7 +286,7 @@ class RoomGameLoopTest {
     }
 
     private PlayerInput axes(Battle room, Pilot pilot, long seq, double x, double y) {
-        return PlayerInput.move(room.id(), room.loop().matchId, pilot.id(), pilot.session(), seq, x, y);
+        return PlayerInput.move(room.id(), room.loop().matchId, pilot.binding(), seq, x, y);
     }
 
     @Test
@@ -336,10 +340,10 @@ class RoomGameLoopTest {
         Battle second = runningRoom();
         rejected("INVALID_STATE", () -> first.loop().submit(move(second, second.host(), 1)));
         rejected("INVALID_STATE", () -> first.loop().submit(
-                PlayerInput.dash(first.id(), "previous-match", first.host().id(), first.host().session(), 1)));
+                PlayerInput.dash(first.id(), "previous-match", first.host().binding(), 1)));
         rejected("INVALID_STATE", () -> first.loop().submit(move(first, second.host(), 1)));
         rejected("INVALID_STATE", () -> first.loop().submit(
-                PlayerInput.dash(first.id(), first.loop().matchId, first.host().id(), first.guest().session(), 1)));
+                PlayerInput.dash(first.id(), first.loop().matchId, new ConnectionRegistry.Binding(first.guest().session(), first.host().player()), 1)));
 
         PlayerInput firstInput = move(first, first.host(), 1);
         PlayerInput secondInput = dash(second, second.host(), 1);
@@ -404,16 +408,18 @@ class RoomGameLoopTest {
         room.time().advanceMillis(RoomGameLoop.TICK_MILLIS);
         var result = tickPausedBeforeCutoff(room, () -> {
             WebSocketSession replacement = openSession();
-            assertThat(connections.replace(host.player(), replacement)).isSameAs(host.session());
+            assertThat(connections.replace(new ConnectionRegistry.Binding(replacement, host.player()))).isSameAs(host.session());
             assertThat(host.session().isOpen()).isTrue();
             rejected("INVALID_STATE", () -> room.loop().submit(move(room, host, 2)));
-            // 新连接尚未绑定 RUNNING 房间，仍然不能提交战斗输入。
-            rejected("INVALID_STATE", () -> room.loop().submit(
-                    PlayerInput.dash(room.id(), room.loop().matchId, host.id(), replacement, 1)));
+            var binding = connections.binding(host.id());
+            rooms.connected(binding, true, clock.instant());
+            room.loop().submit(PlayerInput.move(room.id(), room.loop().matchId, binding, 1, 0, -1));
         });
         assertThat(result.status()).isEqualTo(Status.ADVANCED);
-        assertThat(result.inputs()).containsExactly(valid);
-        assertThat(result.snapshot().getPlayers().get(0).getX()).isEqualTo(170);
+        assertThat(result.inputs()).hasSize(2).startsWith(valid);
+        assertThat(result.inputs().getLast().binding()).isSameAs(connections.binding(host.id()));
+        assertAt(view(result, host), 170, 675.4);
+        MatchTestSupport.disconnect(rooms, connections, host.id(), connections.find(host.id()));
         assertOfflineThenTimeout(room, 1);
     }
 
@@ -426,7 +432,7 @@ class RoomGameLoopTest {
         room.loop().submit(dash(room, guest, 1));
 
         assertThat(connections.remove(host.id(), host.session())).isTrue();
-        rooms.disconnected(host.id(), host.session());
+        MatchTestSupport.disconnect(rooms, connections, host.id(), host.session());
         // 容器已将连接标记为关闭，但关闭回调还未把它移出 Registry。
         when(guest.session().isOpen()).thenReturn(false);
         assertThat(connections.isCurrent(guest.id(), guest.session())).isTrue();
@@ -496,9 +502,9 @@ class RoomGameLoopTest {
         rejected("INVALID_STATE", () -> room.service().start(room.id(), room.host().session()));
         rejected("INVALID_STATE", () -> room.loop().submit(move(room, room.host(), 3)));
         assertThat(nextStep(room).tick()).isZero();
-        assertThat(rooms.create(room.host().player(), room.host().session(), "EASY").state().hostPlayerId())
+        assertThat(rooms.create(room.host().player(), "EASY").state().hostPlayerId())
                 .isEqualTo(room.host().id());
-        assertThat(rooms.create(room.guest().player(), room.guest().session(), "EASY").state().hostPlayerId())
+        assertThat(rooms.create(room.guest().player(), "EASY").state().hostPlayerId())
                 .isEqualTo(room.guest().id());
     }
 
@@ -571,7 +577,7 @@ class RoomGameLoopTest {
         when(pilot.session().getPrincipal()).thenReturn(
                 UsernamePasswordAuthenticationToken.authenticated(pilot.player(), null, List.of()));
         handler.afterConnectionEstablished(pilot.session());
-        String roomId = rooms.create(pilot.player(), pilot.session(), "EASY").roomId();
+        String roomId = rooms.create(pilot.player(), "EASY").roomId();
 
         handler.handleTextMessage(pilot.session(), command("START_GAME", roomId, 1, "{}"));
         handler.handleTextMessage(pilot.session(), command("MOVE_INPUT", roomId, 2,
@@ -581,16 +587,17 @@ class RoomGameLoopTest {
 
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5))
                 .until(() -> handler.senderIdle(pilot.session()));
-        handler.close();
         var responses = ArgumentCaptor.forClass(TextMessage.class);
-        verify(pilot.session(), times(3)).sendMessage(responses.capture());
-        for (int index = 0; index < responses.getAllValues().size(); index++) {
+        verify(pilot.session(), times(4)).sendMessage(responses.capture());
+        assertThat(json.readTree(responses.getAllValues().getFirst().getPayload()).path("type").asText()).isEqualTo("IDLE");
+        for (int index = 1; index < responses.getAllValues().size(); index++) {
             var response = json.readTree(responses.getAllValues().get(index).getPayload());
             assertThat(response.path("type").asText()).isEqualTo("ERROR");
             assertThat(response.path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
-            assertThat(response.path("payload").path("requestSeq").longValue()).isEqualTo(index + 1L);
+            assertThat(response.path("payload").path("requestSeq").longValue()).isEqualTo((long) index);
         }
-        assertThat(rooms.resume(pilot.id(), pilot.session(), roomId).state().state()).isEqualTo("WAITING");
+        assertThat(rooms.ready(pilot.id(), pilot.session(), roomId, false).state().state()).isEqualTo("WAITING");
+        handler.close();
     }
 
     private TextMessage command(String type, String roomId, long seq, String payload) {
@@ -641,10 +648,10 @@ class RoomGameLoopTest {
     }
 
     private String readyRoom(Pilot host, Pilot guest) {
-        connections.replace(host.player(), host.session());
-        connections.replace(guest.player(), guest.session());
-        String roomId = rooms.create(host.player(), host.session(), "EASY").roomId();
-        rooms.join(guest.player(), guest.session(), roomId);
+        connections.replace(host.binding());
+        connections.replace(guest.binding());
+        String roomId = rooms.create(host.player(), "EASY").roomId();
+        rooms.join(guest.player(), roomId);
         rooms.ready(host.id(), host.session(), roomId, true);
         rooms.ready(guest.id(), guest.session(), roomId, true);
         return roomId;
@@ -670,11 +677,11 @@ class RoomGameLoopTest {
     }
 
     private PlayerInput move(Battle room, Pilot pilot, long seq) {
-        return PlayerInput.move(room.id(), room.loop().matchId, pilot.id(), pilot.session(), seq, 0.6, -0.8);
+        return PlayerInput.move(room.id(), room.loop().matchId, pilot.binding(), seq, 0.6, -0.8);
     }
 
     private PlayerInput dash(Battle room, Pilot pilot, long seq) {
-        return PlayerInput.dash(room.id(), room.loop().matchId, pilot.id(), pilot.session(), seq);
+        return PlayerInput.dash(room.id(), room.loop().matchId, pilot.binding(), seq);
     }
 
     private void rejected(String code, Runnable action) {
@@ -694,7 +701,7 @@ class RoomGameLoopTest {
     private Pilot pilot(String nickname) {
         var player = new AuthenticatedPlayer(UUID.randomUUID(), "pilot", nickname, UUID.randomUUID(),
                 clock.instant().plusSeconds(900), clock.instant());
-        return new Pilot(player, openSession());
+        return new Pilot(new ConnectionRegistry.Binding(openSession(), player));
     }
 
     private WebSocketSession openSession() {
@@ -703,9 +710,11 @@ class RoomGameLoopTest {
         return session;
     }
 
-    private record Pilot(AuthenticatedPlayer player, WebSocketSession session) {
+    private record Pilot(ConnectionRegistry.Binding binding) {
+        AuthenticatedPlayer player() { return binding.player(); }
+        WebSocketSession session() { return binding.session(); }
         UUID id() {
-            return player.playerId();
+            return player().playerId();
         }
     }
 

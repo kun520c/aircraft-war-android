@@ -1,8 +1,8 @@
 # Git 集成跟踪与历史收据
 
-**当前交付（2026-11-19）**　R2 分支为 `refactor/r2-single-token-auth`，直接基线为 R1 的 `5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb`。[R1 Draft #30](https://github.com/kun520c/aircraft-war-android/pull/30) 仍以 [B09 Draft #29](https://github.com/kun520c/aircraft-war-android/pull/29) 为 base。
+**当前交付（2026-11-19）**　R3 分支为 `refactor/r3-auto-resume`，直接基线为 R2 的 `0e33918e6562df4554fcd1d64dc990904dd03743`。[R2 Draft #31](https://github.com/kun520c/aircraft-war-android/pull/31) 以 R1 为 base。
 
-最新收据见 [R2 单 Token](#r2-integration)。[R1 收据](#r1-integration)与下方 G01～B09 记录保留各自交付时点的结论。
+最新收据见 [R3 握手自动恢复](#r3-integration)。R1、R2 和 B09 各节记录对应提交的规则及验收结果。
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -138,3 +138,15 @@ R2 的直接基线是 R1 Draft #30 的 `5bc30c7d8783ab41dcf1f1d517812bfa333ddcfb
 - 以类名和规范化 JUnit 显示名按出现次数比较 R1 的既有 XML，Server 450 项匹配，R2 有 30 项新增或改名，R1 有 78 项退役或改名。原 Core 465、Server 528 属于历史收据。中途两次回归分别发现开局测试的门闩放错阶段、广播过滤妨碍物理断连清理，均保留原断言后修复。[业务映射、源码与并发说明](R2_单Token认证.md)
 
 B10 成绩与排行榜尚未开发，Android 双真机尚未验收。
+
+<a id="r3-integration"></a>
+## 2026-11-19 R3 连接归属与自动恢复
+
+原 Token 握手后按首帧恢复，沿用 WebSocket v1 和单 JVM 会话。[源码学习指南](R3_握手自动恢复.md) · [可执行的协议示例](../PROTOCOL.md#r3-auto-recovery)
+
+直接基线为 R2 的 `0e33918e6562df4554fcd1d64dc990904dd03743`。R3 实现与回归提交为 `1bfcbdce597b923e5341ac99ab5863cf83c47312`。R3 以 `refactor/r2-single-token-auth` 为目标分支。[R3 Draft PR #32](https://github.com/kun520c/aircraft-war-android/pull/32) · [R2 Draft PR #31](https://github.com/kun520c/aircraft-war-android/pull/31)
+
+- **完整构建。** 2026-11-19 在 macOS 26.7.1 arm64、Temurin 21.0.13、Gradle 8.14.3 和 Docker Engine 29.9.2 上依次进入 `game-core`、`game-server` 运行 `./gradlew clean test build --offline --no-daemon --console=plain`。Core 41 套件、465/465 项通过。Server 41 套件、491/491 项通过。两个构建均成功，XML 的测试项实数与套件属性一致，失败、错误、跳过均为 0。Server 使用隔离的 Testcontainers `mysql:8.4.7`。
+- **真实双 WebSocket。** 两个新账号经 HTTP 登录、建房、准备、开局、移动并共同击败 Boss，再次开局。普通和困难分别比对 157、211 份双端快照，在 tick 158、212 结束。实际 Boss 伤害分别为 180、250，两局队伍总分均为 150。传输断开在 tick 87、心跳静默在 tick 117 自动接回同一世界，均于 tick 156 获胜。独立测试还校验了原大厅席位恢复、撤销立即释放，以及队友在玩家离线时获胜后重连首帧交付完整相同的结果。[双人主链](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java) · [自动恢复网络测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RecoveryNetworkIntegrationTest.java)
+- **并发边界。** `RunningRecoveryTest` 26 项、`BattleNetworkConcurrencyTest` 16 项。可控时钟、游戏步门闩与阻塞发送器覆盖最后一击和恢复同时发生、旧输入和迟到快照、同 Token 双握手、慢端与终局、拒绝操作不得延长原有期限，以及初始投递失败后下一条连接仍能接回原局。Android 双真机尚待移动端验收。[恢复竞争](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RunningRecoveryTest.java) · [发送竞争](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkConcurrencyTest.java)
+- **R3 文档校验。** 14 份变更 Markdown 的本地路径、锚点与引用均可解析；39 个 JSON 代码块解析成功。7 条自动恢复样例另外使用本轮编译的 Java 类核验了房间字段、首帧顺序、原世界 tick 0 投影、回中输入及终局内容。

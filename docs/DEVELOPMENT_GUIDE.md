@@ -1,6 +1,6 @@
 # 开发与两机联调指南
 
-[中文文档导航](文档导航.md) · [当前状态](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。联调 R2 单 Token、共享战斗和显式恢复时使用 `refactor/r2-single-token-auth`，main 尚无 Draft 战斗链；先检查当前目录与 Git 状态，保留已有未提交内容。
+[中文文档导航](文档导航.md) · [当前状态](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。联调原 Token 握手自动恢复时使用 `refactor/r3-auto-resume`，main 尚无 Draft 战斗链；先检查当前目录与 Git 状态，保留已有未提交内容。
 
 ## 获取代码与准备环境
 
@@ -138,14 +138,14 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-R2 分支包含 B07 共享战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
+R3 分支包含 B07 共享战斗网络，main 尚未包含 Draft 依赖链。两个支持 Authorization Header 的原生 WebSocket 客户端使用不同账号，通过 HTTP 注册/登录取得 Access 后各自连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享服务器须使用已验收的 HTTPS/WSS；不要把 Token 放在 URL 或日志。
 
 1. A CREATE_ROOM，B 以返回 roomId JOIN_ROOM；双方分别 READY。上行 seq 各自从 1 开始并严格递增。
 2. A START_GAME，roomId 为当前房间，payload={}。双方核对 GAME_STARTED 的真实 matchId、512×768、40 ms。
 3. 两端各发 MOVE_INPUT，观察同局 SNAPSHOT 中两架飞机向各自方向移动；松杆发 (0,0)，持续保持最后已采纳方向，直到收到新方向或 CENTER。比较同 tick 的完整两玩家状态。
 4. ACTION_INPUT/DASH 触发真实位移、无敌和冷却；按快照显示。移动时双方自动射击，比对同 tick 的敌机、子弹和 Boss HP，确认两名玩家贡献均增长。
 5. 协作击败首个 Boss，双方收到相同 results 和 VICTORY；ranked=false、leaderboardEligible=true。另测主动 LEAVE_ROOM 为 ABORTED、无资格。封闭本局并停止操作，双方可重新建房；旧 matchId 拒绝。
-6. 临时断网后，以原有效 Token 在 30 秒窗口内建立新连接并显式 RESUME。另开一局验证 Logout 或重登中止原局，有效同伴收到 GAME_ENDED。
+6. 临时断网后，以原有效 Token 在 30 秒窗口内建立新连接，先读 ROOM_STATE、GAME_ENDED 或 IDLE。另开一局验证 Logout 或重登中止原局，有效同伴收到 GAME_ENDED。
 
 自动化真实 HTTP/MySQL/双 WebSocket 的完整入口：在 `game-server/` 执行（依赖齐全可加 --offline）：
 
@@ -155,7 +155,7 @@ R2 分支包含 B07 共享战斗网络，main 尚未包含 Draft 依赖链。两
 
 测试自动创建隔离 Testcontainers MySQL，不需要启动个人数据库或 bootRun。`BattleNetworkConcurrencyTest` 是可控 Mock Session 与门闩实验，用于发送阻塞、队列上限、终止顺序及失败，不等同于真实慢 socket 性能测试。B06-C 的 `RoomMatchIntegrationTest` 保留内部授权/调度测试，测试中独占内部事件队列；生产和 B06-D 网络套件使用真实 Spring 消费者。完整日志、XML、源码 SHA 和未测项见 [B06-D 指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)。
 
-Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 后端验证见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)，R2 验证原会话恢复和撤销，B10 再验榜单。
+Android 真机、设备互通、WSS、部署及真实慢接收负载仍待验证。B07 后端验证见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)，R3 验证自动接管、原会话恢复和主动撤销，B10 再验榜单。
 
 ## 阶段完成的文档与证据门禁
 

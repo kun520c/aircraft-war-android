@@ -238,12 +238,21 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             case "logout" -> assertThat(logout(value(lobby.guestTokens, "accessToken")).statusCode()).isEqualTo(204);
             case "login" -> login("net_guest");
             case "disable" -> sessions.disablePlayer(guestId);
-            case "replace" -> replacement = connect(lobby.guestTokens, "");
+            case "replace" -> replacement = openSocket(lobby.guestTokens, "");
             case "disconnect" -> lobby.guest.socket().sendClose(1000, "test").get(5, TimeUnit.SECONDS);
             case "expiry" -> clock.set(java.time.Instant.parse(value(lobby.guestTokens, "expiresAt")));
             default -> throw new AssertionError(mutation);
         }
-        boolean recoverable = java.util.Set.of("replace", "disconnect").contains(mutation);
+        if (replacement != null) {
+            for (String type : java.util.List.of("ROOM_STATE", "GAME_STARTED", "SNAPSHOT")) {
+                assertThat(receive(replacement).path("type").asText()).isEqualTo(type);
+            }
+            WebSocketSession current = registry.find(guestId);
+            handler.afterConnectionClosed(old, CloseStatus.NORMAL);
+            assertThat(registry.find(guestId)).isSameAs(current);
+            send(replacement, "LEAVE_ROOM", testRoom, "{}");
+        }
+        boolean recoverable = mutation.equals("disconnect");
         if (recoverable) {
             RoomMatch running = rooms.currentMatch(testRoom);
             assertThat(running).isNotNull();
@@ -254,25 +263,21 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             synchronized (rooms) { cutoff = running.room.members.get(guestId).reconnectDeadline; }
             clock.set(cutoff.minusMillis(1));
             send(lobby.host, "PING", null, "{}"); next(lobby.host, "PONG");
-            if (replacement != null) barrier(replacement);
             clock.set(cutoff);
         }
         if (mutation.equals("expiry")) {
             // Both credentials expire at this controlled wall clock: no old business frames are permitted.
             await().atMost(Duration.ofSeconds(5)).until(() -> rooms.currentMatch(testRoom) == null);
         } else {
-            assertEnd(lobby.host, id, recoverable ? "RECONNECT_TIMEOUT" : "PARTICIPANT_INELIGIBLE");
+            String reason = replacement != null ? "CANCELLED" : recoverable ? "RECONNECT_TIMEOUT" : "PARTICIPANT_INELIGIBLE";
+            assertEnd(lobby.host, id, reason);
         }
         assertThat(rooms.currentMatch(testRoom)).isNull();
         await().atMost(Duration.ofSeconds(5)).until(() -> lobby.guest.socket().isInputClosed());
         if (mutation.equals("expiry"))
             await().atMost(Duration.ofSeconds(5)).until(() -> lobby.host.socket().isInputClosed());
         if (replacement != null) {
-            WebSocketSession current = registry.find(guestId);
-            handler.afterConnectionClosed(old, CloseStatus.NORMAL);
-            assertThat(registry.find(guestId)).isSameAs(current);
-            barrier(replacement); // Its first downlink must be PONG, never an old battle event.
-            assertThat(downloads.get(replacement)).isEqualTo(2);
+            assertEnd(replacement, id, "CANCELLED");
             send(replacement, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}");
             assertRoom(next(replacement, "ROOM_STATE"), "WAITING", 1);
         }
@@ -284,7 +289,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         Lobby lobby = lobby(true);
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        var rejected = new CompletableFuture<AuthFailure.Code>();
+        var rejected = new CompletableFuture<String>();
         doAnswer(call -> {
             assertThat(Thread.holdsLock(registry) || Thread.holdsLock(rooms)).isFalse();
             entered.countDown();
@@ -292,7 +297,10 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             try {
                 return call.callRealMethod();
             } catch (AuthFailure failure) {
-                rejected.complete(failure.code());
+                rejected.complete(failure.code().name());
+                throw failure;
+            } catch (RoomManager.RoomException failure) {
+                rejected.complete(failure.code);
                 throw failure;
             }
         }).when(matches).start(anyString(), any(WebSocketSession.class), any(ConnectionRegistry.Binding.class));
@@ -306,12 +314,13 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
                 default -> throw new AssertionError(mutation);
             }
         } finally { release.countDown(); }
-        assertThat(rejected.get(5, TimeUnit.SECONDS)).isEqualTo(AuthFailure.Code.UNAUTHENTICATED);
+        assertThat(rejected.get(5, TimeUnit.SECONDS)).isEqualTo(mutation.equals("disable") ? "INVALID_STATE" : "UNAUTHENTICATED");
         if (mutation.equals("login") || mutation.equals("logout")) {
             // The B09 scanner can close the revoked requester before the refusal frame is sent.
             assertDenialAndClose(lobby.host, "UNAUTHENTICATED", 1008);
         } else {
-            assertCode(next(lobby.host, "ERROR"), "UNAUTHENTICATED");
+            assertRoom(next(lobby.host, "ROOM_STATE"), "WAITING", 1);
+            assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
         }
         assertThat(rooms.currentMatch(testRoom)).isNull();
         assertThat(rooms.pendingDeliveries()).isZero();

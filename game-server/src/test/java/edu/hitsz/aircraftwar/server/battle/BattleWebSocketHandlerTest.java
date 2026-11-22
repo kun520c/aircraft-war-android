@@ -27,7 +27,7 @@ class BattleWebSocketHandlerTest {
 
     private final UUID playerId = UUID.randomUUID();
     private final ConnectionRegistry registry = new ConnectionRegistry();
-    private final RoomManager rooms = new RoomManager(Clock.systemUTC());
+    private final RoomManager rooms = new RoomManager(Clock.systemUTC(), registry, event -> { });
     private final SessionRegistry auth = mock(SessionRegistry.class);
     private final RoomMatchService matches = new RoomMatchService(registry, rooms, auth);
     private final BattleWebSocketHandler handler =
@@ -65,6 +65,9 @@ class BattleWebSocketHandlerTest {
         WebSocketSession oldSession = session();
         WebSocketSession newSession = session();
         handler.afterConnectionEstablished(oldSession);
+        handler.awaitDrained(5000);
+        verify(oldSession).sendMessage(any(TextMessage.class)); // Initial IDLE.
+        org.mockito.Mockito.clearInvocations(oldSession);
         handler.afterConnectionEstablished(newSession);
         handler.handleTextMessage(oldSession, ping());
         handler.afterConnectionClosed(oldSession, CloseStatus.NORMAL);
@@ -73,7 +76,7 @@ class BattleWebSocketHandlerTest {
         verify(oldSession, never()).sendMessage(any());
         assertThat(registry.find(playerId)).isSameAs(newSession);
         handler.handleTextMessage(newSession, ping());
-        verify(newSession, org.mockito.Mockito.timeout(5000)).sendMessage(any(TextMessage.class));
+        verify(newSession, org.mockito.Mockito.timeout(5000).times(2)).sendMessage(any(TextMessage.class));
     }
 
     @Test

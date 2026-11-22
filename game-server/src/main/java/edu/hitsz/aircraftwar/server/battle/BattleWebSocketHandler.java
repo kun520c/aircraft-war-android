@@ -99,40 +99,52 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             standard.getNativeSession().getUserProperties()
                     .put("org.apache.tomcat.websocket.BLOCKING_SEND_TIMEOUT", 2_000L);
         }
-        ConnectionState state = new ConnectionState(player);
+        var binding = new ConnectionRegistry.Binding(session, player);
+        var state = new ConnectionState(binding);
         session.getAttributes().put(STATE_KEY, state);
-        boolean admitted;
+        WebSocketSession previous = null;
+        CloseStatus refusal = null;
         synchronized (connections) {
-            admitted = !stopping && sendingConnections.size() < MAX_CONNECTIONS;
-            if (admitted) sendingConnections.put(session, state);
-            else {
-                state.closing = true;
-                state.transportClosed = true;
+            if (stopping || sendingConnections.size() >= MAX_CONNECTIONS) {
+                refusal = SEND_QUEUE_FULL;
+            } else {
+                synchronized (rooms) {
+                    expireRooms();
+                    if (state.transportClosed || !session.isOpen()) return;
+                    try {
+                        Instant now = clock.instant();
+                        authorization.requireCurrent(player);
+                        Instant previousActivity = previousActivity(player, session, now);
+                        state.lastActivity = previousActivity == null ? now : previousActivity;
+                        previous = connections.replace(binding);
+                        sendingConnections.put(session, state);
+                        initialState(state, rooms.connected(binding, previousActivity != null, now));
+                    } catch (AuthFailure invalid) {
+                        refusal = CloseStatus.POLICY_VIOLATION;
+                    } catch (RuntimeException failure) {
+                        log.warn("Initial battle state failed ({})", failure.getClass().getSimpleName());
+                        detach(session, state);
+                        refusal = CloseStatus.SERVER_ERROR;
+                    }
+                }
             }
-        }
-        if (!admitted) {
-            ConnectionRegistry.close(session, SEND_QUEUE_FULL);
-            return;
-        }
-        WebSocketSession previous;
-        try {
-            synchronized (connections) {
-                expireRooms();
-                if (stopping || state.closing || !session.isOpen()) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
-                authorization.requireCurrent(player);
-                previous = connections.replace(player, session);
-                state.binding = connections.binding(player.playerId());
-                state.lastActivity = clock.instant();
-                if (previous != null && previous != session) broadcast(rooms.disconnected(player.playerId(), previous));
-            }
-        } catch (AuthFailure invalid) {
-            requestClose(session, CloseStatus.POLICY_VIOLATION);
-            return;
         }
         if (previous != null && previous != session) requestClose(previous, ConnectionRegistry.REPLACED);
-        if (!session.isOpen()) {
-            afterConnectionClosed(session, CloseStatus.NORMAL);
-        }
+        if (refusal != null) disconnect(session, refusal);
+        else if (!session.isOpen()) afterConnectionClosed(session, CloseStatus.NORMAL);
+    }
+
+    /** A live socket transfers its heartbeat as well as control. An already lost transport starts an outage. */
+    private Instant previousActivity(AuthenticatedPlayer player, WebSocketSession incoming, Instant now) {
+        var previous = connections.binding(player.playerId());
+        if (previous == null || previous.player() != player || previous.session() == incoming) return null;
+        var prior = state(previous.session());
+        if (prior == null) return null;
+        if (!previous.session().isOpen()) detach(previous.session(), prior);
+        else if (!now.isBefore(prior.lastActivity.plusMillis(RoomManager.HEARTBEAT_TIMEOUT_MS))) {
+            enqueueClose(previous.session(), prior, HEARTBEAT_TIMEOUT);
+        } else return prior.lastActivity;
+        return null;
     }
 
     @Override
@@ -150,7 +162,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             catch (JsonProcessingException invalidJson) { /* handled as invalid envelope below */ }
         }
         JsonNode parsed = request;
-        if (connections.find(state.player.playerId()) != session) {
+        if (connections.find(state.binding.player().playerId()) != session) {
             requestClose(session, ConnectionRegistry.REPLACED);
             return;
         }
@@ -160,7 +172,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         } catch (AuthFailure invalid) {
             rejectAuthorization(session, state, parsed, "UNAUTHENTICATED", CloseStatus.POLICY_VIOLATION);
         }
-        if (!connections.isCurrent(state.player.playerId(), session)) {
+        if (!connections.isCurrent(state.binding.player().playerId(), session)) {
             requestClose(session, ConnectionRegistry.REPLACED);
         }
     }
@@ -168,9 +180,9 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     private Deferred processCurrent(WebSocketSession session, ConnectionState state, JsonNode request,
             boolean oversized) {
         synchronized (connections) {
-            if (connections.isCurrent(state.player.playerId(), session) && session.isOpen() && !state.closing) {
+            if (connections.isCurrent(state.binding.player().playerId(), session) && session.isOpen() && !state.closing) {
                 expireRooms();
-                if (state.binding == null || connections.battleAccess(state.player.playerId(), session, clock.instant()) != state.binding) {
+                if (connections.battleAccess(state.binding.player().playerId(), session, clock.instant()) != state.binding) {
                     throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
                 }
                 if (oversized) enqueueClose(session, state, CloseStatus.TOO_BIG_TO_PROCESS);
@@ -187,11 +199,9 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     private void rejectAuthorization(WebSocketSession session, ConnectionState state, JsonNode request,
             String code, CloseStatus closeStatus) {
         synchronized (connections) {
-            if (connections.isCurrent(state.player.playerId(), session) && !state.closing) {
+            if (connections.isCurrent(state.binding.player().playerId(), session) && !state.closing) {
                 sendError(session, state, code, "请重新认证并建立连接", safeSequence(request));
-                // Detach immediately, even if a slow transport delays the close frame. Keep WAITING grace rules.
                 enqueueClose(session, state, closeStatus);
-                broadcast(rooms.disconnected(state.player.playerId(), session));
             }
         }
     }
@@ -220,9 +230,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         state.lastClientSeq = requestSeq;
         try {
             Deferred deferred = processBusiness(session, state, request, requestSeq);
-            // Only a valid, accepted application message with current memory authorization renews activity.
-            if (connections.battleAccess(state.player.playerId(), session, clock.instant()) == state.binding
-                    && state.binding != null && !state.closing) state.lastActivity = clock.instant();
+            if (deferred == null) recordActivity(state);
             return deferred;
         } catch (RoomManager.RoomException invalid) {
             sendError(session, state, invalid.code, invalid.getMessage(), requestSeq);
@@ -230,11 +238,21 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         return null;
     }
 
+    // A deferred START/LEAVE counts only after its final admission, just like a synchronous command.
+    private void recordActivity(ConnectionState state) {
+        var binding = state.binding;
+        Instant now = clock.instant();
+        if (!state.closing && connections.battleAccess(binding.player().playerId(), binding.session(), now) == binding) {
+            state.lastActivity = now;
+            rooms.activity(binding.player().playerId());
+        }
+    }
+
     private Deferred processBusiness(WebSocketSession session, ConnectionState state, JsonNode request, long requestSeq) {
         String type = request.path("type").asText();
         JsonNode payload = request.path("payload");
         String roomId = request.path("roomId").isNull() ? null : request.path("roomId").asText();
-        UUID playerId = state.player.playerId();
+        UUID playerId = state.binding.player().playerId();
         switch (type) {
             case "PING" -> {
                 require(roomId == null && payload.isEmpty(), "PING 使用 null roomId 和空 payload");
@@ -247,13 +265,13 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                 require(roomId == null && payload.size() == 1 && payload.path("difficulty").isTextual(),
                         "CREATE_ROOM 需要 null roomId 和 difficulty 字符串");
                 // Final admission after cleanup and payload validation; expiry does not cancel an admitted call.
-                requireUnexpired(state.player.expiresAt());
-                broadcast(rooms.create(state.player, session, payload.path("difficulty").asText()), session, null);
+                requireUnexpired(state.binding.player().expiresAt());
+                broadcast(rooms.create(state.binding.player(), payload.path("difficulty").asText()), session, null);
             }
             case "START_GAME" -> {
                 requireRoomId(roomId);
                 require(payload.isEmpty(), "START_GAME 的 payload 必须为空对象");
-                requireUnexpired(state.player.expiresAt());
+                requireUnexpired(state.binding.player().expiresAt());
                 var binding = connections.battleAccess(playerId, session, clock.instant());
                 if (binding == null) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
                 return new Deferred(type, roomId, requestSeq, binding, null);
@@ -267,38 +285,37 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                 if (type.equals("MOVE_INPUT")) {
                     require(payload.size() == 3 && payload.path("axisX").isNumber()
                             && payload.path("axisY").isNumber(), "MOVE_INPUT 只接受 matchId 与数值 axisX/axisY");
-                    input = PlayerInput.move(roomId, matchId, playerId, session, requestSeq,
+                    input = PlayerInput.move(roomId, matchId, state.binding, requestSeq,
                             payload.path("axisX").doubleValue(), payload.path("axisY").doubleValue());
                 } else {
                     require(payload.size() == 2 && payload.path("action").isTextual()
                             && payload.path("action").textValue().equals("DASH"), "ACTION_INPUT 只接受 matchId 和 DASH");
-                    input = PlayerInput.dash(roomId, matchId, playerId, session, requestSeq);
+                    input = PlayerInput.dash(roomId, matchId, state.binding, requestSeq);
                 }
                 RoomMatch match = rooms.currentMatch(roomId);
                 if (match == null) throw RoomManager.error("INVALID_STATE", "没有运行中的对局");
                 match.loop.submit(input);
             }
-            case "JOIN_ROOM", "LEAVE_ROOM", "RESUME", "READY" -> {
-                require(roomId != null && roomId.matches("[A-Za-z0-9_-]{12}"), "需要有效的 12 位房间码");
+            case "JOIN_ROOM", "LEAVE_ROOM", "READY" -> {
+                requireRoomId(roomId);
                 if (type.equals("READY")) {
                     require(payload.size() == 1 && payload.path("ready").isBoolean(), "ready 必须是布尔值");
-                    requireUnexpired(state.player.expiresAt());
+                    requireUnexpired(state.binding.player().expiresAt());
                     broadcast(rooms.ready(playerId, session, roomId, payload.path("ready").booleanValue()), session, null);
                 } else {
                     require(payload.isEmpty(), "此消息的 payload 必须为空对象");
-                    requireUnexpired(state.player.expiresAt());
+                    requireUnexpired(state.binding.player().expiresAt());
                     switch (type) {
-                        case "JOIN_ROOM" -> broadcast(rooms.join(state.player, session, roomId), session, null);
+                        case "JOIN_ROOM" -> broadcast(rooms.join(state.binding.player(), roomId), session, null);
                         case "LEAVE_ROOM" -> {
                             RoomMatch match = rooms.currentMatch(roomId);
                             if (match != null) {
                                 var binding = connections.battleAccess(playerId, session, clock.instant());
-                                rooms.requireParticipant(match, binding, connections);
+                                rooms.requireParticipant(match, binding);
                                 return new Deferred(type, roomId, requestSeq, binding, match);
                             }
                             broadcast(rooms.leave(playerId, session, roomId), session, null);
                         }
-                        case "RESUME" -> resume(session, state, roomId);
                         default -> throw new IllegalStateException("Unexpected room command");
                     }
                 }
@@ -308,47 +325,37 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         return null;
     }
 
-    private void resume(WebSocketSession session, ConnectionState state, String roomId) {
-        synchronized (rooms) {
-            if (rooms.isWaiting(roomId)) {
-                broadcast(rooms.resume(state.player.playerId(), session, roomId), session, null);
-                return;
-            }
-            var binding = connections.battleAccess(state.player.playerId(), session, clock.instant());
-            if (binding == null || binding != state.binding) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
-            if (rooms.currentMatch(roomId) == null) {
-                MatchEvent.Ended ended = rooms.resumeResult(state.player, roomId);
-                Flight flight = installFlight(state,
-                        new RoomManager.MatchDelivery(roomId, ended.matchId(), List.of(binding)), binding);
-                flight.ended = true;
-                var frame = BattleNetworkDto.from(ended, json);
-                offerCritical(session, state, new Outbound(frame.type(), roomId, frame.tick(), frame.payload(), null, flight));
-                return;
-            }
-            if (state.outbox.remainingCapacity() < 3) {
-                throw RoomManager.error("SERVER_BUSY", "发送队列暂满，请用下一序号重试恢复");
-            }
-            var recovery = rooms.resumeBattle(binding, roomId, connections);
-            Flight flight = installFlight(state, recovery.context(), binding);
-            flight.lastTick = recovery.snapshot().tick();
-            // This small immutable projection/queue commit shares the room lifecycle boundary; no I/O or world read.
-            broadcast(recovery.room(), session, flight);
-            var started = BattleNetworkDto.from(recovery.started(), json);
-            offerCritical(session, state, new Outbound(started.type(), roomId, started.tick(), started.payload(), null, flight));
-            var snapshot = BattleNetworkDto.from(recovery.snapshot(), json);
-            offerCritical(session, state, new Outbound(snapshot.type(), roomId, snapshot.tick(), snapshot.payload(), null, flight, true));
+    /** A fresh outbox and the room lifecycle share one admission point. Only project accepted, immutable state. */
+    private void initialState(ConnectionState state, RoomManager.Update update) {
+        var binding = state.binding;
+        var session = binding.session();
+        if (update == null) {
+            var end = rooms.retainedEnd(binding.player());
+            if (end == null) enqueue(session, state, "IDLE", null, json.createObjectNode());
+            else offerFrame(state, end, null, false);
+            return;
         }
+        var match = rooms.currentMatch(update.roomId());
+        if (match == null) {
+            broadcast(update, session, null);
+            return;
+        }
+        var roomId = update.roomId();
+        var matchId = match.loop.matchId;
+        var world = match.settledWorld;
+        var flight = new Flight(rooms.delivery(matchId), binding);
+        flight.lastTick = world.getTick();
+        state.flight = flight;
+        broadcast(update, session, flight);
+        offerFrame(state, new MatchEvent.Started(roomId, matchId, match.room.difficulty,
+                List.copyOf(match.room.members.keySet())), flight, false);
+        offerFrame(state, new MatchEvent.Snapshot(roomId, matchId, world.getTick(), world), flight, true);
     }
 
-    private Flight installFlight(ConnectionState state, RoomManager.MatchDelivery context, ConnectionRegistry.Binding binding) {
-        if (state.flight != null) {
-            state.flight.ended = true;
-            Flight previous = state.flight;
-            state.outbox.removeIf(item -> item.flight() == previous);
-        }
-        Flight flight = new Flight(context, binding);
-        state.flight = flight;
-        return flight;
+    private void offerFrame(ConnectionState state, MatchEvent event, Flight flight, boolean baseline) {
+        var frame = BattleNetworkDto.from(event, json);
+        offerCritical(state.binding.session(), state, new Outbound(frame.type(), event.roomId(), frame.tick(),
+                frame.payload(), null, flight, baseline));
     }
 
     private void requireRoomId(String roomId) {
@@ -362,14 +369,15 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             } else {
                 matches.cancelParticipant(command.match(), command.binding());
             }
+            synchronized (connections) { recordActivity(state); }
         } catch (RoomManager.RoomException invalid) {
             synchronized (connections) {
-                if (connections.isCurrent(state.player.playerId(), session) && !state.closing)
+                if (connections.isCurrent(state.binding.player().playerId(), session) && !state.closing)
                     sendError(session, state, invalid.code, invalid.getMessage(), command.seq());
             }
         } catch (RejectedExecutionException busy) {
             synchronized (connections) {
-                if (connections.isCurrent(state.player.playerId(), session) && !state.closing)
+                if (connections.isCurrent(state.binding.player().playerId(), session) && !state.closing)
                     sendError(session, state, "SERVER_BUSY", "战斗服务容量暂满", command.seq());
             }
         } catch (AuthFailure authorizationFailure) {
@@ -377,7 +385,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         } catch (RuntimeException failure) {
             log.warn("Battle command failed ({})", failure.getClass().getSimpleName());
             synchronized (connections) {
-                if (connections.isCurrent(state.player.playerId(), session) && !state.closing) {
+                if (connections.isCurrent(state.binding.player().playerId(), session) && !state.closing) {
                     sendError(session, state, "INTERNAL_ERROR", "战斗服务执行失败", command.seq());
                     enqueueClose(session, state, CloseStatus.SERVER_ERROR);
                 }
@@ -445,7 +453,9 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         session.sendMessage(new TextMessage(json.writeValueAsString(response)));
     }
 
-    private void broadcast(RoomManager.Update update) {
+    // SessionRegistry revocation publishes a WAITING update synchronously under the connection monitor.
+    @org.springframework.context.event.EventListener
+    void broadcast(RoomManager.Update update) {
         broadcast(update, null, null);
     }
 
@@ -456,10 +466,10 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
         ObjectNode payload = json.valueToTree(update.state());
         for (WebSocketSession recipient : update.recipients()) {
             ConnectionState state = state(recipient);
-            if (state == null || state.closing || state.binding == null) continue;
+            if (state == null || state.closing) continue;
             // The caller's command was admitted under this lock. Check every other recipient independently.
-            if (connections.binding(state.player.playerId()) != state.binding) continue;
-            if (recipient != admitted && !clock.instant().isBefore(state.player.expiresAt())) continue;
+            if (connections.binding(state.binding.player().playerId()) != state.binding) continue;
+            if (recipient != admitted && !clock.instant().isBefore(state.binding.player().expiresAt())) continue;
             // The sender detects a physically closed transport and removes its room membership.
             if (recipient == admitted && recoveryFlight != null) {
                 offerCritical(recipient, state,
@@ -537,8 +547,8 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
 
     private void closeInvalidBinding(WebSocketSession session, ConnectionState state) {
         // Close a revoked/expired original connection; never close a newer valid Binding for an old event.
-        if (connections.isCurrent(state.player.playerId(), session)
-                && connections.battleAccess(state.player.playerId(), session, clock.instant()) == null) {
+        if (connections.isCurrent(state.binding.player().playerId(), session)
+                && connections.battleAccess(state.binding.player().playerId(), session, clock.instant()) == null) {
             enqueueClose(session, state, CloseStatus.POLICY_VIOLATION);
         }
     }
@@ -556,7 +566,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     private void enqueueClose(WebSocketSession session, ConnectionState state, CloseStatus status) {
         if (state.closing) return;
         state.closing = true;
-        connections.invalidateBattleAccess(state.player.playerId(), session);
+        detach(session, state);
         if (state.flight != null) state.flight.ended = true;
         state.outbox.removeIf(item -> item.flight() != null);
         Outbound close = new Outbound(null, null, null, null, status, null);
@@ -564,9 +574,13 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             state.outbox.clear();
             state.outbox.add(close);
         }
-        // Revoke logical membership immediately, before a possibly blocked transport can complete.
-        broadcast(rooms.disconnected(state.player.playerId(), session));
         wake(session, state);
+    }
+
+    private void detach(WebSocketSession session, ConnectionState state) {
+        if (state != null && connections.invalidateBattleAccess(state.binding.player().playerId(), session)) {
+            broadcast(rooms.disconnected(state.binding.player().playerId()));
+        }
     }
 
     private void requestClose(WebSocketSession session, CloseStatus status) {
@@ -608,14 +622,15 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                         return;
                     }
                     if (outbound.closeStatus() == null) {
-                        if (state.transportClosed || !connections.isCurrent(state.player.playerId(), session)) continue;
+                        if (state.transportClosed || !connections.isCurrent(state.binding.player().playerId(), session)) continue;
                         if (!session.isOpen()) {
                             afterConnectionClosed(session, CloseStatus.NORMAL);
                             continue;
                         }
                         // A logout may have revoked this binding while a lobby update was in the outbox.
-                        if ("ROOM_STATE".equals(outbound.type())
-                                && connections.binding(state.player.playerId()) != state.binding) continue;
+                        if (outbound.type().equals("ROOM_STATE") && connections.binding(state.binding.player().playerId()) != state.binding) continue;
+                        if ((outbound.type().equals("IDLE") || outbound.type().equals("GAME_ENDED"))
+                                && !validBinding(state.binding)) continue;
                         Flight flight = outbound.flight();
                         if (flight != null) {
                             if (state.flight != flight && !outbound.type().equals("GAME_ENDED")) continue;
@@ -711,8 +726,8 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
             for (var entry : List.copyOf(sendingConnections.entrySet())) {
                 var session = entry.getKey();
                 var state = entry.getValue();
-                if (state.closing || state.binding == null || !connections.isCurrent(state.player.playerId(), session)) continue;
-                if (connections.battleAccess(state.player.playerId(), session, now) != state.binding) {
+                if (state.closing || !connections.isCurrent(state.binding.player().playerId(), session)) continue;
+                if (connections.battleAccess(state.binding.player().playerId(), session, now) != state.binding) {
                     enqueueClose(session, state, CloseStatus.POLICY_VIOLATION);
                 } else if (!now.isBefore(state.lastActivity.plusMillis(RoomManager.HEARTBEAT_TIMEOUT_MS))) {
                     enqueueClose(session, state, HEARTBEAT_TIMEOUT);
@@ -739,8 +754,9 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
                 if (state.flight != null) state.flight.ended = true;
                 if (!state.sending.get()) sendingConnections.remove(session);
             }
-            if (state != null && connections.remove(state.player.playerId(), session)) {
-                broadcast(rooms.disconnected(state.player.playerId(), session));
+            if (state != null) {
+                detach(session, state);
+                connections.remove(state.binding.player().playerId(), session);
             }
         }
     }
@@ -761,19 +777,18 @@ public class BattleWebSocketHandler extends TextWebSocketHandler implements Auto
     }
 
     private static final class ConnectionState {
-        private final AuthenticatedPlayer player;
         private final ArrayBlockingQueue<Outbound> outbox = new ArrayBlockingQueue<>(MAX_PENDING_MESSAGES);
         private final AtomicBoolean sending = new AtomicBoolean();
         private boolean closing;
         private boolean transportClosed;
         private Flight flight;
-        private ConnectionRegistry.Binding binding;
+        private final ConnectionRegistry.Binding binding;
         private Instant lastActivity;
         private long lastClientSeq;
         private long serverSeq;
 
-        private ConnectionState(AuthenticatedPlayer player) {
-            this.player = player;
+        private ConnectionState(ConnectionRegistry.Binding binding) {
+            this.binding = binding;
         }
     }
 

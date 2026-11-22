@@ -46,27 +46,17 @@ abstract class RecoveryNetworkTestSupport extends OnlineAuthorizationSupport {
         throw new AssertionError("Boss was never damaged by actual bullets");
     }
 
-    protected JsonNode resume(Client client, Client progressingPeer) throws Exception {
-        for (int attempt = 0; attempt < 20; attempt++) {
-            sendWs(client, "RESUME", room, "{}");
-            JsonNode first = receive(client);
-            if (first.path("type").asText().equals("ERROR")) {
-                assertThat(first.path("payload").path("code").asText()).isEqualTo("SERVER_BUSY");
-                // A real next snapshot is a synchronization point, not a sleep or fake world mutation.
-                next(progressingPeer, "SNAPSHOT");
-                continue;
-            }
-            assertThat(first.path("type").asText()).isEqualTo("ROOM_STATE");
-            assertThat(first.path("payload").path("matchId").asText()).isEqualTo(matchId);
-            assertThat(first.path("payload").path("heartbeatTimeoutMs").asInt()).isEqualTo(30_000);
-            JsonNode started = receive(client), snapshot = receive(client);
-            assertThat(started.path("type").asText()).isEqualTo("GAME_STARTED");
-            assertThat(started.path("payload").path("matchId").asText()).isEqualTo(matchId);
-            assertThat(snapshot.path("type").asText()).isEqualTo("SNAPSHOT");
-            assertThat(snapshot.path("payload").path("matchId").asText()).isEqualTo(matchId);
-            return snapshot;
-        }
-        throw new AssertionError("Recovery never reached a settled step boundary");
+    protected JsonNode readRecovery(Client client) throws Exception {
+        JsonNode first = receive(client);
+        assertThat(first.path("type").asText()).isEqualTo("ROOM_STATE");
+        assertThat(first.path("payload").path("matchId").asText()).isEqualTo(matchId);
+        assertThat(first.path("payload").path("heartbeatTimeoutMs").asInt()).isEqualTo(30_000);
+        JsonNode started = receive(client), snapshot = receive(client);
+        assertThat(started.path("type").asText()).isEqualTo("GAME_STARTED");
+        assertThat(started.path("payload").path("matchId").asText()).isEqualTo(matchId);
+        assertThat(snapshot.path("type").asText()).isEqualTo("SNAPSHOT");
+        assertThat(snapshot.path("payload").path("matchId").asText()).isEqualTo(matchId);
+        return snapshot;
     }
 
     protected JsonNode win(Client a, Client b, long resumedTick) throws Exception {

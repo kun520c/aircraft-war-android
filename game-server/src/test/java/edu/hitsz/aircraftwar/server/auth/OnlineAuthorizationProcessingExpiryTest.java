@@ -23,7 +23,7 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
     @MockitoSpyBean private RoomManager observedRooms;
 
     @ParameterizedTest
-    @ValueSource(strings = {"CREATE_ROOM", "JOIN_ROOM", "READY", "LEAVE_ROOM", "RESUME"})
+    @ValueSource(strings = {"CREATE_ROOM", "JOIN_ROOM", "READY", "LEAVE_ROOM"})
     void expiryDuringCleanupRejectsEveryProtectedCommand(String type) throws Exception {
         var tokens = account("s2_expiring");
         // The peer stays authenticated and heartbeat-active when only this credential crosses expiry.
@@ -38,13 +38,6 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
             if (!type.equals("JOIN_ROOM")) {
                 exchange(client, command("JOIN_ROOM", room, 1, "{}")); receive(peer);
                 seq = 2;
-                if (type.equals("RESUME")) {
-                    var previous = registry.find(players.getFirst());
-                    client = connect(tokens, "");
-                    receive(peer);
-                    handler.afterConnectionClosed(previous, CloseStatus.NORMAL);
-                    seq = 1;
-                }
             }
         }
         var session = registry.find(players.getFirst());
@@ -123,7 +116,7 @@ class OnlineAuthorizationProcessingExpiryTest extends OnlineAuthorizationSupport
                     clock.set(Instant.parse(value(tokens, "expiresAt")));
                 }
                 return invocation.callRealMethod();
-            }).when(observedRooms).create(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            }).when(observedRooms).create(org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.anyString());
         }
         var session = registry.find(players.getFirst());

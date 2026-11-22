@@ -1,5 +1,7 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
@@ -30,14 +32,31 @@ final class MatchTestSupport {
     }
 
     static void register(ConnectionRegistry connections, AuthenticatedPlayer player, WebSocketSession session) {
-        connections.replace(player, session);
+        connections.replace(new ConnectionRegistry.Binding(session, player));
+    }
+
+    static RoomManager.Update disconnect(RoomManager rooms, ConnectionRegistry connections, UUID player, WebSocketSession socket) {
+        synchronized (connections) {
+            if (!connections.remove(player, socket)) return null;
+            return rooms.disconnected(player);
+        }
+    }
+
+    static SharedWorld aimedAtBoss(String id, List<UUID> ids, Difficulty difficulty) {
+        SharedWorld world = SharedWorld.create(id, ids, difficulty, 2, 1, 1500);
+        for (var player : ids) for (int i = 0; i < 45; i++) world.movePlayer(player, JoystickDirection.fromAxes(0, -1));
+        for (int i = 0; i < 9; i++) {
+            world.movePlayer(ids.get(0), JoystickDirection.fromAxes(1, 0));
+            world.movePlayer(ids.get(1), JoystickDirection.fromAxes(-1, 0));
+        }
+        return world;
     }
 
     static Lobby readyRoom(RoomManager rooms, ConnectionRegistry connections, Clock clock, String difficulty) {
         Pilot host = newPilot(connections, clock);
         Pilot guest = newPilot(connections, clock);
-        String id = rooms.create(host.player(), host.socket(), difficulty).roomId();
-        rooms.join(guest.player(), guest.socket(), id);
+        String id = rooms.create(host.player(), difficulty).roomId();
+        rooms.join(guest.player(), id);
         rooms.ready(host.id(), host.socket(), id, true);
         rooms.ready(guest.id(), guest.socket(), id, true);
         return new Lobby(id, host, guest);

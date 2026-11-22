@@ -1,6 +1,6 @@
 # 任务分工与验收
 
-当前联调分支为 R2。后端提供单 Token 会话与 v1 战斗，Android 负责接入和双真机验收。下列 B02、B09 条目记录原阶段交付。[当前认证契约](PROTOCOL.md#r2-auth)
+当前联调分支为 R3。后端提供单 Token 会话与 v1 战斗，Android 负责接入和双真机验收。下列 B02、B09 条目记录原阶段交付。[当前认证契约](PROTOCOL.md#r2-auth)
 
 - **Java 后端负责人（B）** 维护 `game-server/`，主导多人规则、会话与房间、权威循环、协议和在线数据。
 - **Android 负责人（A）** 维护 `android-app/`，主导单机规则提取、触控与渲染、音频、生命周期、本地成绩、联网界面和真机测试。
@@ -49,7 +49,7 @@
 
 ## 当前后端进度
 
-R2 基于 R1 Draft #30，后端负责单 Token、同账号替换、Bearer 退出与开局授权。Android A08 按新 HTTP 接口接入，A11 继续用 v1 显式 RESUME。双方按 C05 审核协议，C07 双真机待验收。R3～R5 的自动恢复、全量 STATE 与投递简化及 B10 成绩库均待开发。[测试迁移对应表](server/R2_单Token认证.md)
+R3 基于 R2 Draft #31。后端维护会话鉴权、连接接管和原局状态投递。Android A08 负责 Bearer 握手，A11 按首帧切换界面、清旧缓存和发送当前方向。双方按 C05 复核 v1，C07 双真机仍待验收。R4/R5 与 B10 后续独立实施。[Android 联调顺序](ANDROID_BACKEND_INTEGRATION_GUIDE.md#r3-android)
 
 实际状态、PR/Commit、完成日期、测试证据、源码学习、Android 联调与预计排期统一维护在[开发进度与路线图](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。本文件保留任务编号、分工和课程验收门槛，不再复制另一套阶段状态。公共契约仍待双方审核，不能以本地后端自动化替代跨端验收。
 

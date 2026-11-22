@@ -1,5 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,8 +42,8 @@ final class GameRoom {
         if (requester == null) {
             throw RoomManager.error("NOT_IN_ROOM", "玩家不是该房间成员");
         }
-        if (session == null || requester.session != session) {
-            throw RoomManager.error("INVALID_STATE", "请先通过 RESUME 恢复房间身份");
+        if (session == null || owner.transport(requester) != session) {
+            throw RoomManager.error("INVALID_STATE", "当前连接无权操作该成员");
         }
         if (!hostPlayerId.equals(requesterId)) {
             throw RoomManager.error("INVALID_STATE", "只有房主可以开始对局");
@@ -51,7 +52,7 @@ final class GameRoom {
             throw RoomManager.error("INVALID_STATE", "开局需要恰好两名成员");
         }
         for (Member member : members.values()) {
-            if (member.session == null || !member.session.isOpen()) {
+            if (owner.transport(member) == null) {
                 throw RoomManager.error("INVALID_STATE", "开局需要双方在线");
             }
             if (!member.ready) {
@@ -108,18 +109,13 @@ final class GameRoom {
     }
 
     static final class Member {
-        final UUID playerId;
-        final String nickname;
+        final AuthenticatedPlayer player;
         boolean ready;
-        WebSocketSession session;
+        // First detected outage; only accepted application traffic clears it after a reconnect.
         Instant reconnectDeadline;
-        UUID matchSessionId;
-        Instant sessionDeadline;
 
-        Member(UUID playerId, String nickname, WebSocketSession session) {
-            this.playerId = playerId;
-            this.nickname = nickname;
-            this.session = session;
+        Member(AuthenticatedPlayer player) {
+            this.player = player;
         }
     }
 

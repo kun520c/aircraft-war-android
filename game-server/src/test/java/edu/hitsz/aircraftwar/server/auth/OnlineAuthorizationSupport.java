@@ -112,6 +112,16 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
     }
 
     protected Client connect(JsonNode login, String query) throws Exception {
+        Client client = openSocket(login, query);
+        JsonNode idle = receive(client);
+        assertThat(idle.path("type").asText()).isEqualTo("IDLE");
+        assertThat(idle.path("seq").asLong()).isOne();
+        assertThat(idle.path("roomId").isNull()).isTrue();
+        assertThat(idle.path("payload").isObject() && idle.path("payload").isEmpty()).isTrue();
+        return client;
+    }
+
+    protected Client openSocket(JsonNode login, String query) throws Exception {
         UUID playerId = UUID.fromString(value(login, "playerId"));
         WebSocketSession previous = registry.find(playerId);
         Inbox listener = new Inbox();
