@@ -1,6 +1,6 @@
 # Git 集成跟踪与历史收据
 
-**当前交付（2026-11-20）**　R5 分支 `review/r5-final-acceptance` 以 R4 Draft #33 为 base。R4-B 保存独立 v1 回退点，R4-C 建立当前 v2。历史测试按各阶段记录。[R5 集成顺序](#r5-integration) · [R4 提交与验证记录](#r4-integration)
+**当前交付（2026-11-22）**　B10 分支 `feature/b10-score-leaderboard` 从 R5 Draft #34 的 `ab917ce989cc68a80119e65a40c4c47c206a0d4b` 开始。[正式集成计划](#b11-integration) · [B11 收据](B11_Java后端最终验收.md) [B10/B11 Draft #35](https://github.com/kun520c/aircraft-war-android/pull/35)
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -186,6 +186,15 @@ R4 沿用 Draft #33，head 分支为 refactor/r4-delivery-simplification，base 
 [阶段与最终回归收据](R4_完整重构交付与测试收据.md) · [Draft PR #33](https://github.com/kun520c/aircraft-war-android/pull/33)
 
 <a id="r5-integration"></a>
+
+<a id="b11-integration"></a>
+## 2026-11-22 正式集成计划
+
+本轮逐项读取 GitHub 的 base/head SHA、Draft 状态、合并性和 review 数量，并在本地验证每对 SHA 的祖先关系。#23 至 #34 均为 OPEN/Draft，在原 base 上显示 MERGEABLE，已提交 review 为零。#23 的 base 为 main，#24 至 #34 的 base 分别是前一项的 head 分支。依赖链末尾接本分支，base 为 review/r5-final-acceptance。
+
+1. 按 #23 → #24 → #25 → #26 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → #34 → #35 顺序评审。#24、#25 的文档提交也在 #26 的祖先链。双方复核共享 Core 的移动、伤害和 Boss 规则，逐项审核 C05 的对外协议。
+2. 按原链逐个使用保留祖先的 merge commit。每个父 PR 合入后，先刷新 main 和后继 base/head，核对 `git merge-base --is-ancestor`、三点差异和 GitHub 合并性，再调整后继的 base 并复跑 Core、Server。当时的 v1 按各阶段回归，Android 联调使用 v2。
+3. #34 后复核 B10 的 V3、双人事务、Android C05 和进程故障边界。B10 的三个实现/测试回退点是 `7f73188`、`e384e01`、`695514f`。按依赖逆序审查普通 revert。已保存的玩家成绩随数据库保留，Flyway V3 迁移用后续版本向前修正。双真机、校园网络和 HTTPS/WSS 单列课程证据。[各 PR 基线和核验收据](B11_Java后端最终验收.md)
 
 ## 2026-11-20 R5 独立验收
 

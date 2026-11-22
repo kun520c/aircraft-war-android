@@ -1,0 +1,111 @@
+{
+  "b10-a": {
+    "tests": 52,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "testcases": 52,
+    "suites": 5,
+    "passed": 52
+  },
+  "b10-b": {
+    "tests": 17,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "testcases": 17,
+    "suites": 5,
+    "passed": 17
+  },
+  "core": {
+    "tests": 465,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "testcases": 465,
+    "suites": 41,
+    "passed": 465
+  },
+  "server": {
+    "tests": 507,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "testcases": 507,
+    "suites": 46,
+    "passed": 507
+  },
+  "testedHead": "695514f1a29b9228244b7e849569a3822a815954",
+  "startedUtc": "2026-11-22T05:29:00Z",
+  "finishedUtc": "2026-11-22T05:33:38Z",
+  "environment": {
+    "os": "macOS 26.7.1 arm64",
+    "java": "Temurin 21.0.13",
+    "gradle": "8.14.3",
+    "docker": "29.9.2",
+    "mysql": "8.4.7"
+  },
+  "observations": [
+    "R4 realCapacity rooms=64 sockets=128 reconnects=4 pingN=64 medianUs=132 p95Us=228 heapUsed=224664040 shutdownMs=8 writersAfter=0",
+    "R4 capacity rooms=64 writers=128 healthyObservedUs=3489 stepN=320 stepP95Us=187 stepP99Us=240 heapUsed=172342528 slowPending=1 slowSkipped=4",
+    "R4 shutdown elapsedMs=2519 writersAfter=0",
+    "B10 verified COOP match=915b3fab-6422-4416-9e50-1dabd0ac7522 id=2 player=4c4b0698-4703-4055-a614-9691267c4fa7 score=130 damage=60 source=SERVER_COOP",
+    "B10 verified COOP match=915b3fab-6422-4416-9e50-1dabd0ac7522 id=1 player=ae005956-a91c-4266-9db0-1962a9abcfa3 score=20 damage=120 source=SERVER_COOP",
+    "B10 verified COOP match=0fa557cc-bff4-4947-90ed-e26e64b76bb7 id=4 player=4c4b0698-4703-4055-a614-9691267c4fa7 score=10 damage=0 source=SERVER_COOP",
+    "B10 verified COOP match=0fa557cc-bff4-4947-90ed-e26e64b76bb7 id=3 player=ae005956-a91c-4266-9db0-1962a9abcfa3 score=0 damage=0 source=SERVER_COOP",
+    "R4 real sockets difficulty=MEDIUM matchedSnapshots=157 finalTick=158 bossDamage=180 totalScore=150",
+    "B10 verified COOP match=797ae136-4dce-4fb3-9411-70385df016ad id=5 player=bdb22506-278c-46ac-a767-afb553078a5c score=140 damage=100 source=SERVER_COOP",
+    "B10 verified COOP match=797ae136-4dce-4fb3-9411-70385df016ad id=6 player=3111dc59-6095-4e6e-ab72-2b1ff2704251 score=10 damage=150 source=SERVER_COOP",
+    "R4 real sockets difficulty=HARD matchedSnapshots=211 finalTick=212 bossDamage=250 totalScore=150",
+    "B10 outage match=c35bc97b-c7e1-48f3-859d-16ecd13402ef retry committed=2 otherRoom=21445fa6-d51a-4595-92e7-cfaf026725ce healthyTick=8; killed JVM pid=47528 pending=85d22bfd-8081-4c17-8e60-7c945ae4e6d7",
+    "B10 restarted JVM pid=47572 board and histories identical; SOLO=1 COOP=4 pendingRows=0",
+    "R4 HTTP/MySQL/WS scenario=heartbeat resumeTick=111 finalTick=156 bossDamage=180 sameWorld=true",
+    "R4 HTTP/MySQL/WS scenario=disconnect resumeTick=87 finalTick=156 bossDamage=180 sameWorld=true",
+    "B10 second INSERT rejected: rollback rows=0, retry rows=2, replay ids=[16, 17]",
+    "B10 SOLO concurrent statuses=[200, 200, 200, 200, 200, 200, 200, 201] recordId=32"
+  ],
+  "baseline": "ab917ce989cc68a80119e65a40c4c47c206a0d4b",
+  "pullRequest": "https://github.com/kun520c/aircraft-war-android/pull/35",
+  "fullCommand": "./gradlew clean test build --offline --no-daemon --console=plain",
+  "fullBuildSeconds": {
+    "core": 10,
+    "server": 258
+  },
+  "sha256": {
+    "coreLog": "c34ea32e41b20133454060e05a83f2eb9d2748048615b66ac2108a500e415ac4",
+    "serverLog": "1fc8708e0f25d9bf774d81c738660159f82dfdfc02b2de0e8ed1d36824cbba6e",
+    "serverBootJar": "1702c51419e16382b11c4d09f2b5a3f2b9d91e074feb6ad99eb8b8dfac3250e6",
+    "migrations": {
+      "V1__create_player_account.sql": "e9660f343e1af2d9953b535bfa1c4df6dbfe9ac207a11507e03aacaf5cf4921a",
+      "V2__create_auth_sessions.sql": "506476b99f41558168663bdc89a91e9322ab63874bfaf38bd8e200d28d519930",
+      "V3__create_match_score.sql": "26374b81baacf0cc8994ca11648793eb208df3641a72f95bd705ae57753c3bf0"
+    }
+  },
+  "packagedUpgrade": {
+    "serverVersion": "MySQL 8.4.7",
+    "previousBootJarSha256": "4b848f5d0c64bba381d6d00112d8484613c3346c00aa40c11f9175102a58ca57",
+    "flywayChecksums": [
+      37197100,
+      -58220741,
+      2031563899
+    ],
+    "originalAccountIdPreserved": true,
+    "appGrants": {
+      "player_account": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "match_score": [
+        "SELECT",
+        "INSERT"
+      ]
+    },
+    "guideResponses": [
+      201,
+      200
+    ],
+    "divergentRetry": 409,
+    "health": "UP"
+  }
+}

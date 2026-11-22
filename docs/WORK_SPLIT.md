@@ -1,6 +1,6 @@
 # 任务分工与验收
 
-当前联调分支为 `review/r5-final-acceptance`。后端提供单 Token 会话、直接 outbox 和 WebSocket v2。Android 负责消费 STATE 与双真机验收，B10 成绩持久化和排行榜待开发。历史阶段条目保留原交付用语。[当前协议](PROTOCOL.md#r4-state) · [R5 后端验收](server/R5_最终验收与Java简洁性审查.md)
+当前联调分支为 `feature/b10-score-leaderboard`。后端提供 Bearer、WebSocket v2、SOLO 补传、COOP 权威双人事务和查询。Android 负责本地同步状态、页面和双真机验收。[成绩协议](PROTOCOL.md#b10-scores) · [Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
 
 - **Java 后端负责人（B）** 维护 `game-server/`，主导多人规则、会话与房间、权威循环、协议和在线数据。
 - **Android 负责人（A）** 维护 `android-app/`，主导单机规则提取、触控与渲染、音频、生命周期、本地成绩、联网界面和真机测试。
@@ -19,8 +19,8 @@
 - **B07 共享敌机、Boss、子弹与伤害（DONE_DRAFT，PR #28）。** `feature/b07-shared-coop-battle` 已实现普通/精英/Boss、双方自动射击、真实伤害、最后一击个人得分、独立 DASH、不可变快照和一次权威结果。完整阶段验收见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。多人道具/升级与音画暂缓；Android 仍需审核协议/规则并完成双机演示。
 - **B08 协作战斗进阶（OPTIONAL，暂缓）。** 用户决定等待与 Android 组员商量再定范围，目前不实施，也未选定 Boss 第二阶段或联合技能。基础协作 Boss 已由 B07 交付。
 - **B09 掉线与重连（历史 Draft 验收）。** [PR #29](https://github.com/kun520c/aircraft-war-android/pull/29) 直接依赖 B07，已验收静默检测、30 秒 RUNNING 恢复、正常 Refresh 续战、旧凭据拒绝及撤销/事务/游戏步/发送竞态；见 [B09 中文指南](server/B09_运行中断线恢复与安全续战.md)。此为 Java 后端范围，Android A11/C07 尚待实现和双机验收。
-- **B10 MySQL 成绩与排行榜（PLANNED）。** 下一后端阶段按 C05 准备成绩模型、接口与单机补传；接入联机结算依赖 B07。验证事务写入、榜单过滤排序、个人历史、重复写入以及同键异内容拒绝。
-- **B11 自动化与性能。** B07、B09、B10 就绪后运行协议、双房间并发、重连和成绩回归，记录固定步耗时、广播节奏和两机实测环境。
+- **B10 MySQL 成绩与排行榜。** 后端已实现按记录排名、个人历史、幂等补传及双人成绩事务。Android A07/A12 对接同步回执，并用两个账号验证同场战绩。[源码指南](server/B10_成绩与排行榜源码指南.md)
+- **B11 自动化与性能。** 后端验收包括真实 HTTP/MySQL/WebSocket、断线、慢 writer、容量和进程重启。设备与部署网络由双方另行记录。[完整结果](server/B11_Java后端最终验收.md)
 
 ### Android
 
@@ -49,7 +49,7 @@
 
 ## 当前后端进度
 
-R5 以 R4 Draft #33 为父基线。A08 对接 Bearer 和 v2 握手，A11 按首条 STATE 建模，C05 复核协议。C07 双真机、WSS 和校园弱网仍待验收。[Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md)
+B10 在 R5 固定提交上实施。A08 对接 Bearer，A11 按首条 STATE 重建，A12 处理成绩同步。双方共同复核 C05。C07 双真机、WSS 和校园网络待验收。[Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md)
 
 实际状态、PR/Commit、完成日期、测试证据、源码学习、Android 联调与预计排期统一维护在[开发进度与路线图](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。本文件保留任务编号、分工和课程验收门槛，不再复制另一套阶段状态。公共契约仍待双方审核，不能以本地后端自动化替代跨端验收。
 

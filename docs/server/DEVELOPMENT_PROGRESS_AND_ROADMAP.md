@@ -1,12 +1,12 @@
 # 飞机大战 Java 后端｜开发进度、阶段安排与待办跟踪
 
-最后更新：2026-11-20（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[运行协议](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
+最后更新：2026-11-22（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[运行协议](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
 
 新对话接手入口：[D02 工程交接包](../handoff/2026-11-15-d02-chatgpt/HANDOFF_INDEX.md)。交接包是 2026-11-15 的基线快照；后续阶段仍以本页、协议、工程档案和实时 Git 状态持续维护。
 
-**当前状态（2026-11-20）**　`review/r5-final-acceptance` 基于 R4 Draft #33，完成本轮 Java 源码收口。账号使用内存单 Token，原登录握手自动恢复，运行中的首条 v2 STATE 给出完整战场。房间提交直接选择每个物理连接的 outbox。`main` 尚未包含完整 Draft 链，Android 共管协议评审、双真机、WSS 与校园弱网待验收，B10 成绩持久化待开发。
+**当前状态（2026-11-22）**　`feature/b10-score-leaderboard` 从 R5 固定 SHA `ab917ce` 交付成绩业务。联机资格来自原结算，双方同事务提交。离线单机可用原账号和原对局标识重试。主线集成、Android 双机与部署网络待验收。[B10 源码](B10_成绩与排行榜源码指南.md) · [B11 回归收据](B11_Java后端最终验收.md)
 
-[R5 判定与本轮回归](R5_最终验收与Java简洁性审查.md) · [当前 Android 协议](R4-C_WebSocket_v2_STATE与Android接入.md) · [R4 阶段收据](R4_完整重构交付与测试收据.md) · [当前 Git 集成顺序](GIT_INTEGRATION_TRACKER.md#r5-integration)
+[R5 判定与本轮回归](R5_最终验收与Java简洁性审查.md) · [当前 Android 协议](R4-C_WebSocket_v2_STATE与Android接入.md) · [R4 阶段收据](R4_完整重构交付与测试收据.md) · [当前 Git 集成顺序](GIT_INTEGRATION_TRACKER.md#b11-integration)
 
 ## 1. 状态和证据口径
 
@@ -235,7 +235,7 @@ cd game-server
 <a id="r1-movement"></a>
 ### R1 · 普通移动与断线（2026-11-19）
 
-房间负责校验新输入。飞机保存最后一次被游戏步采纳的普通方向。清理离线成员的队列后，队友继续战斗，离线飞机按原方向进入后续游戏步。旧指南中的 250 ms 自动停车到 B09 为止。完整构建、真实双客户端 Boss 战和分支提交见 [R1 Git 收据](GIT_INTEGRATION_TRACKER.md#r1-integration)。
+房间负责校验新输入。飞机保存最后一次被游戏步采纳的普通方向。清理离线成员的队列后，队友继续战斗，离线飞机按原方向进入后续游戏步。旧指南中的 250 ms 自动停车到 B09 为止。完整构建、真实双客户端 Boss 战和分支提交见 [R1 Git 收据](GIT_INTEGRATION_TRACKER.md#r1-integration)。 当前成绩与完整后端验收见 [B11](B11_Java后端最终验收.md)。
 
 ### R2 · 单 Token 会话（2026-11-19）
 
@@ -253,8 +253,8 @@ cd game-server
 | B07 共享敌机、子弹、Boss 与伤害 | `DONE_DRAFT`（[PR #28](https://github.com/kun520c/aircraft-war-android/pull/28)，未合并），直接依赖 #27，见 [本轮记录](#b07-shared-coop)。 | 双人真实射击与 Boss 贡献、一次击毁/结果、DASH、自然结束、竞态、重开和完整回归；Android 审核及双机另验。 |
 | B08 协作战斗进阶 | `OPTIONAL`，用户决定暂缓，等待与 Android 组员商量；没有选定 Boss 第二阶段或联合技能。 | 选定功能有明确触发规则、自动化测试和双方联调样例。 |
 | B09 心跳与运行中恢复 | `DONE_DRAFT`，[PR #29](https://github.com/kun520c/aircraft-war-android/pull/29)，直接依赖 B07；后端验收见上节，跨端另验。 | 验证静默断网、同账号保留期恢复、超时/主动退出及清理；正常 Refresh 后安全续战且旧 Token 失效，Logout/禁用/重放撤销仍阻止旧授权，覆盖换代与连接/游戏步并发。 |
-| B10 MySQL 战绩与排行榜 | `PLANNED`。可按 C05 先准备成绩模型、接口和单机补传。联机写入依赖 B07 权威结算。 | 核对榜单过滤排序、个人历史、来源区分、同键重试、同键异内容拒绝及双人成绩同事务写入；与 Android 验证离线补传和跨设备查询。 |
-| B11 综合回归与性能 | `PLANNED`。依赖 B07、B09、B10 和两端核心功能接通。 | 执行协议和双房间并发、重连、共享 Boss、成绩完整回归，记录设备、版本、固定步耗时、广播节奏和慢连接表现，形成可复现演示。 |
+| B10 MySQL 战绩与排行榜 | Java 后端已完成。SOLO 及 COOP 的回退点分开保存。 | Android 验证离线补传、跨设备查询和本地同步状态。 |
+| B11 综合回归与性能 | Java 后端 `DONE_DRAFT`。本轮 Core 465/465、Server 507/507，故障、容量与独立 JVM 验收通过。 | C07 双机、部署 HTTPS/WSS 和校园网络由双方另验。见[完整收据](B11_Java后端最终验收.md)。 |
 
 <a id="b08-deferred"></a>
 ### B08 当前决定
@@ -262,9 +262,9 @@ cd game-server
 `OPTIONAL` / 暂缓。用户将与 Android 组员商量后再决定是否实施及范围；当前没有 B08 实现分支或源码指南，不假造交付。
 
 <a id="b10-preparation"></a>
-### B10 后续准备
+### B10 实现与交接
 
-`PLANNED`。B10 负责 MySQL 战绩与在线排行榜。复用 B07/B09 的不可变 MatchResult，在游戏循环及业务 Monitor 外写库；按 matchId/playerId 幂等，双人成绩同事务，区分 SOLO/COOP、业务资格与写库成功。B09 缓存只服务短时恢复，不能作为可靠持久化队列。先评审 [成绩协议提案](../PROTOCOL.md#b10-scores)及 [任务分工](../WORK_SPLIT.md)，再实施迁移/接口/故障与重试测试。
+B10-A 回退点 `7f73188`，B10-B 回退点 `e384e01`，事务与独立 JVM 验证提交 `695514f`。SOLO 上传、条件榜单与个人历史使用同一 MySQL。COOP 通过不可变 MatchResult 异步交付，短时结果领取沿用 R5 的内存窗口。[成绩协议](../PROTOCOL.md#b10-scores) · [Android 请求样例](../ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
 
 ## 4. 预计安排（历史计划，非当前待办）
 

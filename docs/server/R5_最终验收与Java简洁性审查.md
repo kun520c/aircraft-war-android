@@ -1,5 +1,7 @@
 # 飞机大战 R5 最终验收与 Java 简洁性审查
 
+本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
+
 2026-11-20，北京时间。验收分支 `review/r5-final-acceptance`。#33 仍为 Draft，base 是 R3 的 `632bc39ec5138b0b0f968511686abe29f03d4a45`，R5 从其 head `d92c14a5e4e61d832b4362907d851dedeb206582` 开始。R4-B 的 `a5551b2e168bb4cae36e900179227d99c1b5a37d` 是历史 v1 回退点，已核对其祖先关系。[R4 Draft #33](https://github.com/kun520c/aircraft-war-android/pull/33)
 
 ## A. 总体结论

@@ -1,5 +1,7 @@
 # R4-A｜WebSocket v2 STATE 草案（未实施）
 
+本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
+
 > 2026-11-20 实施附记。下面为 R4-A 设计原文，文中的“当前”指 R4-A 提交。四个 phase 已按草案落地。可选 requestSeq、bossKillerPlayerId 和实体的非适用字段省略，未出现 Boss 时为 null。运行中的同伴在线变化随下一次接纳的 RUNNING 发布。 [R4-B 实现](R4-B_直接投递源码指南.md) · [可联调的 v2](R4-C_WebSocket_v2_STATE与Android接入.md) · [实际验收](R4_完整重构交付与测试收据.md)
 
 **今天实际运行的仍是 [`/ws/v1/battle`](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/docs/PROTOCOL.md#r3-auto-recovery)。** 建议 C 独立切换到 `/ws/v2/battle`，版本由路径表达，不做双协议、自动降级或泛型信封。B 不改变线上的 v1 消息。以下是字段契约和可解析的设计样例，不是 v2 抓包。
