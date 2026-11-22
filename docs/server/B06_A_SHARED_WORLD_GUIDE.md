@@ -2,7 +2,7 @@
 
 [PR #20](https://github.com/kun520c/aircraft-war-android/pull/20)（B06-A 阶段 base 为 `refactor/server-joystick-input`，后随 G03-S2 合入 main）。实现固定在 [f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[实际构建、用例数量与环境限制](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)集中维护于进度文档。B05 档案补录是独立提交 `964f9e9`。
 
-以下为 B06-A 阶段记录。后续内部移动与快照执行权见 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+以下为 B06-A 阶段记录，文中“本阶段/当前/尚未完成”限定于当时。2026-11-15 复核：B06-A 已合入 main；B06-B 已在 [Draft PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) 完成内部移动与快照执行权，但尚未合并；B06-C/D 未实现。后续精确坐标和内部 loop 见 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)及[D01 状态入口](DOCUMENTATION_ALIGNMENT_20261115.md)。
 
 ## 源码取舍：新增世界，组合复用
 

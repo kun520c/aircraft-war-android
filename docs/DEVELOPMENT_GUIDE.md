@@ -137,11 +137,27 @@ Android 分支可用 `feature/android-canvas`。在 GitHub 创建以 `main` 为 
 
 ## 模拟两名玩家
 
-双方评审 C05 的会话、信封和房间样例后，后端可以先用 WebSocket 工具测试 B02–B04，Android 可以用样例独立开发 A08、A09。第一轮真实联调在这些接口及 Android 客户端就绪、设备能访问健康检查后开始。本轮只提供账号 HTTP。待 B02.2 实现后，分别注册并登录两个不同 username，打开两个支持自定义 Header 的 WebSocket 测试客户端，每个客户端使用自己的 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。共享测试服务器使用 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
+当前后端已提供账号 HTTP、WebSocket 握手/PING/PONG 和 WAITING 大厅，Android 尚未联合验收。可先以两个支持自定义 Header 的 WebSocket 测试客户端验证后端：分别注册并登录两个不同 username，各自以 `Authorization: Bearer <accessToken>` 连接 `ws://127.0.0.1:8080/ws/v1/battle`。真实跨端联调仍需 Android 客户端、网络可达及双方协议评审；共享测试服务器须验证 WSS。消息格式见[协议草案](PROTOCOL.md#json-示例)。
 
 1. 客户端一发送 `CREATE_ROOM` 并从 `ROOM_STATE` 读取房间码，客户端二以该房间码发送 `JOIN_ROOM`。
-2. 两端分别发送 `READY`，房主发送 `START_GAME`。每条连接按本连接的上行 `seq` 递增。
+2. 两端分别发送 `READY` 并核对 `ROOM_STATE`；每条连接按本连接的上行 `seq` 递增。`START_GAME` 当前仍返回 `INVALID_INPUT`，只有 B06-C/D 实现并验收后才能执行后续战斗步骤。
 3. B06 就绪后，用 `GAME_STARTED` 给出的 `matchId` 发送移动输入，比对同一 `matchId`、`tick` 的玩家状态及结束结果。B07 就绪后再验证冲刺、共享 Boss、伤害和个人得分。
 4. B09 就绪后断开其中一个客户端，用其原会话重连并发送 `RESUME`。确认进行中对局收到房间状态、对局元数据和全量快照，已结束对局收到同一份结算。
 
-初始化阶段可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。账号 HTTP 已完成本轮自动化验证，WebSocket/房间联调仍按上述任务完成情况逐项启用。
+初始化阶段可先将协议里的 `SNAPSHOT` JSON 作为离线模拟数据开发渲染。账号 HTTP、后端 WebSocket/WAITING 大厅已有自动化验证；Android 真机联调、WSS 与战斗网络仍待各自验收。
+
+
+## 阶段完成的文档与证据门禁
+
+每完成一个开发阶段，在提出可审阅的 PR 前，维护者须逐项更新 [后端进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)、[Git 收口](server/GIT_INTEGRATION_TRACKER.md)、[工程档案](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)及受影响的协议/Android 文档；不适用的项写明原因。保留历史时点的结论，并在最新入口说明后续变化。
+
+1. 写明范围、正式分支和 `DONE_MERGED` / `DONE_DRAFT` / `IN_PROGRESS` / `PLANNED` / `BLOCKED` / `NEEDS_VALIDATION`；阻塞写解除条件。
+2. 核对实际分支、固定提交、PR 的 base/head 和是否合并；分别记录已提交、已合并、已部署、已联调、已实测，不能互相推导。
+3. 记录测试代码提交、命令、环境、总数和失败/错误/跳过、日志或 JUnit XML 的位置及哈希；区分历史验证、本轮重跑、未执行和失败，保留中间失败证据。
+4. 沿用工程档案 H/P/D/R/V 编号，登记真实亮点、问题、决策和剩余验收；设计风险不得写成生产事故。
+5. 对关键修复提供可追溯的 Before/After 源码、复现或测试、原因与方案取舍；无法找到证据时明确注明。
+6. 审查协议字段、版本、错误码、示例及 Android 交接；即使客户端无变化也记录是否受影响和双方评审情况。
+7. 写出下一阶段的前置条件、未完成事项及安全边界，核对内部方法是否有生产调用者。
+8. 记录用户已学习的范围、问答或口述结果、尚待独立实现/调试/修改的验收，以及 Codex 的实际贡献。
+
+单元测试通过不能代替 Android 双设备、WSS、真实部署、负载或多人游戏验收。提交前检查全部受影响 Markdown 的链接、锚点、固定 SHA 和状态一致性，并核对暂存范围；PR 合并或部署后再次更新对应事实。

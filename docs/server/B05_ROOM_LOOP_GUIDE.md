@@ -6,7 +6,7 @@ B05.1 阶段源码基线为 [36665a8](https://github.com/kun520c/aircraft-war-an
 
 本文对应 2026-11-12 的实现提交 [f20d24f](https://github.com/kun520c/aircraft-war-android/commit/f20d24fe959d11066127c07c5af8441a6bb55558)及 [PR #18](https://github.com/kun520c/aircraft-war-android/pull/18)。
 
-#18/#19 已随 G03-S2 合入 main。以下以 B05/B05.1 阶段生产源码为学习对象，B06-B 当前内部步进与安全停止见 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
+#18/#19 已随 G03-S2 合入 main。以下以 B05/B05.1 阶段固定源码为学习对象，文中“当前”“尚未”限于当时；相对源码链接会显示检出分支的最新文件。B06-B Draft 已接入内部步进、控制状态与安全停止，生产网络和调度仍未接通；见 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 ## 输入怎样进入房间
 

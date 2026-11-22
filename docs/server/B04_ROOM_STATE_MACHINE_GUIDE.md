@@ -2,6 +2,8 @@
 
 日期：2026-11-12。初始规则提交 `31993ba`，[PR #16](https://github.com/kun520c/aircraft-war-android/pull/16)。基于 B03-A 业务提交 `88267e4` 和文档提交 `1f33205`。本次在 `be7cab1` 基线上统一锁边界，修复提交 [5d56c79](https://github.com/kun520c/aircraft-war-android/commit/5d56c792cc7902290c3b2acd88a089ec39016450) / [PR #17](https://github.com/kun520c/aircraft-war-android/pull/17)。#16/#17 已随 G03-S2 合入 main。当前网络仍只提供 WAITING 大厅及关闭通知。完成状态与实际测试见[长期进度](DEVELOPMENT_PROGRESS_AND_ROADMAP.md)，线上消息见[协议](../PROTOCOL.md)。
 
+> 本文保留 B04/B04 修复时点的调用建议。B06-B Draft 已有内部共享世界与 loop；B06-C 必须原子发布 RUNNING 和候选 loop，不能把下文历史 `commitStart()` 接 `openLoop()` 两段调用当作可用的生产开局方案。见 [B06-B 交接](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md#b06-c-执行权交接)。
+
 ## 1. 状态机解决什么问题
 
 房间的状态决定“现在能做什么”。WAITING 可以加入、准备和恢复；RUNNING 表示权威战场已开始；FINISHED 表示战斗已结束，结果尚待完成保留和清理；CLOSED 表示房间不能再使用。分开 FINISHED 与 CLOSED，是为了给将来的结算与结果保留留出明确边界，本轮没有定义保留时长或实现持久化。
@@ -47,7 +49,7 @@ GameRoom 保存所属 Manager 引用，`requireOwnerLock()` 使用 `Thread.holds
 
 ## 5. 为什么目前不能生成 GAME_STARTED
 
-当前没有双人权威世界、固定步循环、有效输入消费与战场快照。修改 phase 不能创造这些业务事实，所以 Handler 没有 START_GAME 分支，仍返回 ERROR/INVALID_INPUT。双方准备后继续收到 WAITING，matchId/tick 为 null，不生成 GAME_STARTED、快照或结算。
+B04 阶段尚无双人权威世界、固定步循环、有效输入消费与战场快照；B06-A/B 已分别实现领域基础和 Draft 内部步进，但尚无生产开局和战斗网络。修改 phase 不能创造这些业务事实，所以 Handler 没有 START_GAME 分支，仍返回 ERROR/INVALID_INPUT。双方准备后继续收到 WAITING，matchId/tick 为 null，不生成 GAME_STARTED、快照或结算。
 
 `finish()` 仅校验 RUNNING 和同一 matchId 后进入 FINISHED，未来由权威结束事件触发；客户端没有宣布胜利的入口。`close()` 只允许从 WAITING 或 FINISHED 进入 CLOSED，清空成员，已存在的 matchId 保留，供未来最终通知关联；当前 WAITING 关闭的 matchId 始终为 null，房间对象立即从 Manager 移除。
 

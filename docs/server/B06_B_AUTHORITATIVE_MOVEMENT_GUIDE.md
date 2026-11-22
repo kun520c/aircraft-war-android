@@ -1,5 +1,7 @@
 # B06-B｜双玩家权威摇杆移动与安全停止
 
+截至 2026-11-15，状态为 `DONE_DRAFT`：[PR #23](https://github.com/kun520c/aircraft-war-android/pull/23) Open / Draft，head `ca0db13790b38617896d9a4e8b08ef8600f6f43d`，base main，尚未合并。下述历史测试证据与本轮核查见 [D01 收据](DOCUMENTATION_ALIGNMENT_20261115.md)。
+
 2026-11-14。基线是远端 main `10fafc1a225640cb13aeb2120b543ec740f7479f`，已包含 G03-S1/S2 及 #15～#20。生产及测试提交为 [25e7a6e](https://github.com/kun520c/aircraft-war-android/commit/25e7a6e9888020610b0d166fa07c35c33a17bb4c)，分支 `feature/b06-b-authoritative-movement`。范围是内部世界、输入步进与安全停止，网络入口继续按[现行协议](../PROTOCOL.md)处理。
 
 ## Before / After 源码
@@ -49,6 +51,12 @@ return binding != null && binding.session() == session && binding.accessDeadline
 ```
 
 登录替换、Refresh 轮换、退出、重放撤销和应用内禁用在现有 G03 玩家协调锁下，注册 `beforeCommit` 回调并撤销内存战斗授权。已批准的步允许完成。先撤销资格再提交 SQL 消除了“SQL 已提交，游戏仍可采纳旧绑定”的窗口；若之后提交失败或结果不明，战斗仍要求重新验证并握手。WAITING 命令仍按 G03 复核真实数据库。本路径没有新增 SQL，也不持 Registry 锁等待提交或网络。直接 SQL、其它 JVM 及数据库故障由后续低频校验策略处理，当前内存授权本身只能在登记的最早截止时间前使用。[AuthTransactions 固定差异](https://github.com/kun520c/aircraft-war-android/commit/25e7a6e9888020610b0d166fa07c35c33a17bb4c)
+
+## 输入与控制的不同职责
+
+`inputs` 是每房间最多 128 条的 FIFO 队列，`tickOnce()` 每步最多取出并检查 32 条；其 `TickResult.inputs()` 是本步成功消费的不可变输入列表，含 MOVE 和 DASH，仅供诊断，不能再逐条执行。`controls` 是按玩家保存的当前有效方向及其 Binding/入队时间；每条有效 MOVE 按 FIFO 更新或清除它，同一步最后一条有效 MOVE 决定本步普通位移。队列为空时，有效控制仍可持续到入队后 250 ms，未消费输入的通用 TTL 则是 1000 ms。DASH 当前只被消费和返回，不产生世界动作。
+
+`tickOnce()` 在 `connections → rooms` 短临界区复核、复制方向，再在同一次 CAS 执行权内于锁外移动并复制不可变快照，`finally` 释放执行权。Binding 是连接登记对象及其截止时间的代际；到期、换代或成员失效影响下一次准入，已批准的步可完成，后续发布仍须由 B06-C 按 room/match/loop 复核。详见 [V-002](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#v002-g03)。
 
 ## 本轮取舍
 
