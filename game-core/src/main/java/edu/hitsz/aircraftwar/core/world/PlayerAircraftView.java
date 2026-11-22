@@ -7,11 +7,15 @@ public final class PlayerAircraftView {
     private final UUID playerId;
     private final long entityId;
     private final EntityView aircraft;
+    private final double x;
+    private final double y;
 
-    PlayerAircraftView(UUID playerId, long entityId, EntityView aircraft) {
+    PlayerAircraftView(UUID playerId, long entityId, EntityView aircraft, double x, double y) {
         this.playerId = playerId;
         this.entityId = entityId;
         this.aircraft = aircraft;
+        this.x = x;
+        this.y = y;
     }
 
     public UUID getPlayerId() {
@@ -25,5 +29,14 @@ public final class PlayerAircraftView {
 
     public EntityView getAircraft() {
         return aircraft;
+    }
+
+    /** Precise authoritative center for the shared world. */
+    public double getX() {
+        return x;
+    }
+
+    public double getY() {
+        return y;
     }
 }

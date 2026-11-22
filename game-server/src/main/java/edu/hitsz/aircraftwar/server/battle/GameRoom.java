@@ -109,6 +109,7 @@ final class GameRoom {
         boolean ready;
         WebSocketSession session;
         Instant reconnectDeadline;
+        boolean battleControlDetached;
 
         Member(UUID playerId, String nickname, WebSocketSession session) {
             this.playerId = playerId;

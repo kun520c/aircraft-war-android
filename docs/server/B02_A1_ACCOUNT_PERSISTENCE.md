@@ -1,15 +1,15 @@
 # B02-A1：账号持久化实现与源码学习导航
 
-日期：2026-11-11（Asia/Shanghai）。范围：仅 `game-server` 的账号数据库基础及配套文档。状态：独立 Draft 实现，设计未冻结。
+日期：2026-11-11（Asia/Shanghai）。范围：仅 `game-server` 的账号数据库基础及配套文档。本页记录 A1 实施时点。实现已随 #12 合入 main，原技术选型与验证范围保留。
 
-后端负责人已正式决定：所有业务数据库访问统一采用 **MyBatis + Mapper + MySQL + Flyway + Spring 事务**。本次在原 Draft #12 分支追加普通提交，把生产 JdbcTemplate 实现迁移到 Mapper；不进入 A2，不改变已有表约束、安全边界和公开接口。
+后端负责人已正式决定：所有业务数据库访问统一采用 **MyBatis + Mapper + MySQL + Flyway + Spring 事务**。A1 阶段在当时的 Draft #12 分支追加普通提交，把生产 JdbcTemplate 实现迁移到 Mapper；不进入 A2，不改变已有表约束、安全边界和公开接口。
 
 ## 1. 基线与待审设计
 
 - 从最新 `origin/main` 的 `7124539f094001ff28c4b949549fd6372c4c300c` 建立 `feature/server-account-persistence`，未合入或整批移植旧访客分支。
 - 初始依据 [Draft PR #11](https://github.com/kun520c/aircraft-war-android/pull/11) 的固定设计 SHA：`aa3b52d93dfd61ff857ede06a447fe68dda3847d`。本次 MyBatis 技术决定已同步到该 PR 的新设计提交 `61109615164f256e704b1f301e6326425ca68134`，见 [ACCOUNT_AUTH_REDESIGN.md](https://github.com/kun520c/aircraft-war-android/blob/61109615164f256e704b1f301e6326425ca68134/docs/server/ACCOUNT_AUTH_REDESIGN.md)。本分支没有复制或合入设计分支，也不改变公共协议。
-- #11 仍为 OPEN/Draft、未合并。用户已明确授权独立 Draft 分支先验证 A1，新设计提交已记录该授权与 MyBatis 路线；不意味着公共协议已批准。
-- [PR #9](https://github.com/kun520c/aircraft-war-android/pull/9) 仍为 OPEN/Draft，head `779f58534eeeda9295509f368d9dc6577d253ff3`；[PR #10](https://github.com/kun520c/aircraft-war-android/pull/10) 仍为 OPEN/Draft，head `ce886b247e2c8ee4e53d697a59eb5a25d71f5430`。未合并、关闭或修改它们。
+- A1 阶段的 #11 为 OPEN/Draft、未合并。用户已明确授权独立 Draft 分支先验证 A1，新设计提交已记录该授权与 MyBatis 路线；不意味着公共协议已批准。
+- [PR #9](https://github.com/kun520c/aircraft-war-android/pull/9) 当时为 OPEN/Draft，head `779f58534eeeda9295509f368d9dc6577d253ff3`；[PR #10](https://github.com/kun520c/aircraft-war-android/pull/10) 当时为 OPEN/Draft，head `ce886b247e2c8ee4e53d697a59eb5a25d71f5430`。未合并、关闭或修改它们。
 - 原 checkout 的未跟踪学习资料、课程压缩包和目录保留；`aircraft-war-b02-1` 中未提交的 `SessionRequestReader.java` 修改保留。另一个 `server-session-contract` worktree 实际在 `feature/server-guest-session`，未动其分支。
 - 仅读取并选择性移植 #10 固定 SHA 的 `Nickname` 校验与 68 项边界测试；调整包名、异常和空行，没有复制访客 Controller、内存 Store 或旧 HTTP 契约。
 

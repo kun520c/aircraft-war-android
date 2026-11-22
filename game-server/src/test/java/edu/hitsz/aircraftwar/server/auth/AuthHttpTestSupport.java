@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "auth.refreshes-per-minute=10000"
 })
 @Import(AuthMySqlConfiguration.class)
-abstract class AuthHttpTestSupport {
+public abstract class AuthHttpTestSupport {
 
     protected static final String PASSWORD = "TestOnly_password_2026";
 

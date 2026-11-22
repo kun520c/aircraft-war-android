@@ -5,7 +5,7 @@
 ## 先确认交付状态
 
 - #22 安全修复及 #15～#20 已合并，业务 main 为 `902403ffec472833810899072dc30dae9f237f29`。账号 HTTP、Bearer 握手、PING/PONG、两人 WAITING 大厅和恢复可进行后端联调；B04 状态机、B05/B05.1 输入循环与 B06-A 双玩家世界仍是内部基础。
-- 网络 START_GAME/MOVE_INPUT/ACTION_INPUT、权威移动、战场快照、共享 Boss、战斗恢复和在线成绩仍未开放；未实现类型返回 INVALID_INPUT。Android 真机/双端联合验收尚未执行。
+- B06-B 分支已实现内部移动和按步快照。网络 START_GAME/MOVE_INPUT/ACTION_INPUT 仍返回 INVALID_INPUT；战斗快照下行、共享 Boss、战斗恢复和在线成绩待后续阶段。Android 真机/双端联合验收尚未执行。
 - 旧授权下一条受保护房间命令会复核数据库并拒绝失效身份，查询失败安全拒绝；没有空闲撤销推送或 PING 数据库检查。当前仅单 JVM 协调保证，不能逐 40ms 查 MySQL。见 [最终集成记录](server/GIT_INTEGRATION_TRACKER.md#g03-s2-integration)。
 
 ## 结构、职责与 Android 顺序
@@ -80,7 +80,7 @@ JSON v1 信封固定七字段：`version`、`type`、`roomId`、`playerId`、`se
 
 ## 房间与恢复：已进入 main，Android 联调待验收
 
-以下结构以 [协议的 B03-A 章节](PROTOCOL.md#b03-a-已实现的-waiting-大厅draft-待跨端审核) 和 #15 为准；示例分别代表不同连接或独立操作，实际每个连接的 seq 须递增。A 创建，B 加入，双方准备：
+以下结构以 [协议的 B03-A 章节](PROTOCOL.md#b03-a-已实现的-waiting-大厅已合并待跨端审核) 和 #15 为准；示例分别代表不同连接或独立操作，实际每个连接的 seq 须递增。A 创建，B 加入，双方准备：
 
 ```json
 {"version":1,"type":"CREATE_ROOM","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{"difficulty":"MEDIUM"}}
@@ -108,13 +108,13 @@ JSON v1 信封固定七字段：`version`、`type`、`roomId`、`playerId`、`se
 
 ## 方向输入、共享世界和未来消息
 
-B05.1 的内部模型使用 `axisX/axisY`，各分量有限且位于 [-1,1]，X 正向右、Y 正向下；零向量为回中。以下是 **未来协议草案，当前 main 和 Draft 都不能用于实际网络移动**：
+B05.1 的内部模型使用 `axisX/axisY`，各分量有限且位于 [-1,1]，X 正向右、Y 正向下；零向量为回中。以下是 **未来的网络样例，B06-B 分支仍拒绝 MOVE_INPUT**：
 
 ```json
 {"version":1,"type":"MOVE_INPUT","roomId":"K7P2XZ4gT9_q","playerId":null,"seq":4,"tick":null,"payload":{"matchId":"match-42","axisX":0.6,"axisY":-0.8}}
 ```
 
-客户端只发送意图，服务器在未来固定步决定权威位置、速度、边界和碰撞。B06 计划径向死区 0.1、死区外归一化及失效安全停止；具体实现与手感需验收。#20 的 `SharedWorld` 是纯 Java 内部对象，含两架独立英雄，历史视图不可变，尚未接入房间或网络。`playerId` 是账号身份，`matchId` 标识一局，`entityId` 只在局内识别实体；不要将 Java 领域快照直接当作网络 JSON。
+B06-B 内部按 40 ms、240 逻辑单位/秒推进。径向长度 ≤ 0.1 停止，死区外归一化。新连接要重新发送方向；MOVE 以服务端入队时刻起算，250 ms 到期，回中发送 (0,0)。50 ms 持杆刷新是未来联调起点，设备手感和网络抖动仍待验证。当前内部循环可生成含小数中心的不可变视图。`playerId` 是账号身份，`matchId` 标识一局，`entityId` 只在局内识别实体；不要将 Java 领域快照直接当作网络 JSON。
 
 未来 `GAME_STARTED` 发布局标识和世界参数；`SNAPSHOT` 按 matchId/tick 应用服务器权威完整状态；`GAME_EVENT` 以 matchId/eventId 去重音画；`GAME_ENDED` 按 matchId 幂等展示统一结算。共享 Boss 血量、最后有效伤害、个人得分和排名资格均由服务端权威规则决定，具体规则仍待双方确认。网络字段与提案示例见 [协议](PROTOCOL.md#json-示例)，不是已实现承诺。
 

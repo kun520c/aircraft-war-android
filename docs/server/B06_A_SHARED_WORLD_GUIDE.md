@@ -1,6 +1,8 @@
 # B06-A｜双玩家共享世界与只读快照
 
-[Draft PR #20](https://github.com/kun520c/aircraft-war-android/pull/20)（base `refactor/server-joystick-input`，未合并）。实现固定在 [f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[实际构建、用例数量与环境限制](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)集中维护于进度文档。B05 档案补录是独立提交 `964f9e9`。
+[PR #20](https://github.com/kun520c/aircraft-war-android/pull/20)（B06-A 阶段 base 为 `refactor/server-joystick-input`，后随 G03-S2 合入 main）。实现固定在 [f60cc68](https://github.com/kun520c/aircraft-war-android/commit/f60cc689fb9d5d87b3914722b9a570e0988806bf)；[实际构建、用例数量与环境限制](DEVELOPMENT_PROGRESS_AND_ROADMAP.md#b06-a-shared-world)集中维护于进度文档。B05 档案补录是独立提交 `964f9e9`。
+
+以下为 B06-A 阶段记录。后续内部移动与快照执行权见 [B06-B 实现指南](B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)。
 
 ## 源码取舍：新增世界，组合复用
 
@@ -60,9 +62,9 @@ SharedWorldView s2 = world.snapshot();
 
 **双玩家世界模型和快照基础已实现，尚未接通可玩的联机战场。B06-A 双玩家世界基础完成，B06-B/C/D 尚未完成。**
 
-- B06-B：沿用 `axisX/axisY` 的有限 `[-1,1]` 分量和 360° 连续方向；径向长度 <=0.1 时停止普通移动，死区外归一化，以服务端固定基础速度积分，不能用消息数量加速。处理持续方向、边界和安全停止；回中不擅自改变 DASH，队列 TTL 与采纳方向有效期分开，连接失效既拒绝旧输入也清除旧方向。同一步转向、回中、DASH 顺序与轨迹取舍要明确，多条输入不能各积分一次完整 40 ms。速度、控制超时和刷新频率待该阶段确认。
+- B06-B（B06-A 阶段交接要求）：沿用 `axisX/axisY` 的有限 `[-1,1]` 分量和 360° 连续方向；径向长度 <=0.1 时停止普通移动，死区外归一化，以服务端固定基础速度积分，不能用消息数量加速。处理持续方向、边界和安全停止；回中不擅自改变 DASH，队列 TTL 与采纳方向有效期分开，连接失效既拒绝旧输入也清除旧方向。同一步转向、回中、DASH 顺序与轨迹取舍要明确，多条输入不能各积分一次完整 40 ms。速度、控制超时和刷新频率待该阶段确认。
 - B06-C：协调候选初始化、成员版本/连接/难度最终复核、失败回收和世界/循环/RUNNING 原子发布；处理多个候选并发及重复开局，再在同房执行权内推进世界、接受控共享调度。仅构造一个世界没有解决这些事务问题。
 - B06-D：真实游戏消息、快照广播、最小结束与断线/退出/异常清理闭环。START_GAME 只有在真实世界、运行循环、失败回收和最小终止清理均形成闭环后才开放；本 PR 保持 START_GAME/MOVE_INPUT/ACTION_INPUT 原拒绝行为。不可变领域视图不是已经冻结的网络 JSON 格式。
 - B07：共享敌机、子弹、Boss、命中与伤害归属及完整结算。排行榜、持久化战绩与运行中重连也未在本阶段实现。
 
-未修改 Android 或 legacy-desktop，未加入 Redis、MQ、Actor 或其他架构层。Core 公共增量仍须在 Draft PR 由双方审核，不自动合并。
+未修改 Android 或 legacy-desktop，未加入 Redis、MQ、Actor 或其他架构层。Core 公共接口的跨端使用仍须双方审核。

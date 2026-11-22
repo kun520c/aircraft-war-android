@@ -1,8 +1,10 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -87,19 +89,20 @@ public class RoomManager {
         return snapshot(room, recipients(room));
     }
 
-    // 只有内部已提交 RUNNING 的房间可登记输入消费器；不会创建世界或更改 phase。
-    synchronized RoomGameLoop openLoop(String roomId, String expectedMatchId, ConnectionRegistry connections) {
-        return openLoop(roomId, expectedMatchId, connections, System::nanoTime);
-    }
-
+    // B04/B05 internal fixture path. B06-C must publish RUNNING and its prepared loop in one commit.
+    // On success, the caller transfers exclusive use of the prepared world to the returned loop.
     synchronized RoomGameLoop openLoop(String roomId, String expectedMatchId, ConnectionRegistry connections,
-            LongSupplier nanoTime) {
+            LongSupplier nanoTime, SharedWorld world) {
         GameRoom room = requireRoom(roomId);
         if (room.phase() != RoomPhase.RUNNING || !room.matchId().equals(expectedMatchId) || room.loop != null) {
             throw error("INVALID_STATE", "只能为当前运行对局登记一次输入循环");
         }
+        if (!expectedMatchId.equals(world.getMatchId())
+                || !List.copyOf(room.members.keySet()).equals(world.getPlayerIds())) {
+            throw error("INVALID_STATE", "战场与当前对局成员不一致");
+        }
         room.loop = new RoomGameLoop(this, Objects.requireNonNull(connections), roomId,
-                expectedMatchId, Objects.requireNonNull(nanoTime));
+                expectedMatchId, Objects.requireNonNull(nanoTime), world);
         return room.loop;
     }
 
@@ -109,14 +112,16 @@ public class RoomManager {
                 && loop.matchId.equals(room.matchId());
     }
 
-    synchronized boolean acceptsInput(PlayerInput input) {
-        GameRoom room = rooms.get(input.roomId());
-        if (room == null || room.phase() != RoomPhase.RUNNING || !input.matchId().equals(room.matchId())
-                || !input.roomId().equals(playerRooms.get(input.playerId()))) {
+    synchronized boolean acceptsControl(RoomGameLoop loop, UUID playerId, WebSocketSession session) {
+        if (!isCurrentLoop(loop) || !loop.roomId.equals(playerRooms.get(playerId))) {
             return false;
         }
-        GameRoom.Member member = room.members.get(input.playerId());
-        return member != null && member.session == input.session() && input.session().isOpen();
+        GameRoom.Member member = rooms.get(loop.roomId).members.get(playerId);
+        return member != null && member.session == session && !member.battleControlDetached && session.isOpen();
+    }
+
+    Instant controlTime() {
+        return clock.instant();
     }
 
     // B06 决定何时结束/保留后调用；这里只提供结束后的内部清理，不对客户端开放。
@@ -151,12 +156,16 @@ public class RoomManager {
 
     public synchronized Update disconnected(UUID playerId, WebSocketSession session) {
         GameRoom room = rooms.get(playerRooms.get(playerId));
-        // RUNNING 的断线/结束策略尚未接入，不能套用 WAITING 的 30 秒删除规则。
-        if (room == null || room.phase() != RoomPhase.WAITING) {
+        if (room == null || (room.phase() != RoomPhase.WAITING && room.phase() != RoomPhase.RUNNING)) {
             return null;
         }
         GameRoom.Member member = room.members.get(playerId);
         if (member.session != session || session == null) {
+            return null;
+        }
+        if (room.phase() == RoomPhase.RUNNING) {
+            // Revoke control only. RUNNING membership and recovery policy are a later integration.
+            member.battleControlDetached = true;
             return null;
         }
         member.session = null;
