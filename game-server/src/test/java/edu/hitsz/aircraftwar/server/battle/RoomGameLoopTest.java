@@ -572,7 +572,7 @@ class RoomGameLoopTest {
         ObjectMapper json = new ObjectMapper();
         var authorization = mock(edu.hitsz.aircraftwar.server.auth.SessionRegistry.class);
         BattleWebSocketHandler handler = new BattleWebSocketHandler(connections, json, clock, rooms, authorization,
-                new RoomMatchService(connections, rooms, authorization));
+                new RoomMatchService(connections, rooms, authorization, org.mockito.Mockito.mock(edu.hitsz.aircraftwar.server.score.CoopScoreWriter.class)));
         Pilot pilot = pilot("房主");
         when(pilot.session().getAttributes()).thenReturn(new HashMap<>());
         when(pilot.session().getPrincipal()).thenReturn(
@@ -616,7 +616,7 @@ class RoomGameLoopTest {
             BiFunction<String, List<UUID>, SharedWorld> worlds) {
         TickClock time = new TickClock();
         var scheduler = new MatchTestSupport.ManualScheduler();
-        var service = new RoomMatchService(connections, rooms, MatchTestSupport.activeAuthorization(),
+        var service = new RoomMatchService(connections, rooms, MatchTestSupport.activeAuthorization(), ignored -> { },
                 scheduler, time, worlds);
         RoomMatch match = service.start(roomId, host.session());
         return new Battle(roomId, host, guest, time, match, service, scheduler.registrations.getFirst().step());

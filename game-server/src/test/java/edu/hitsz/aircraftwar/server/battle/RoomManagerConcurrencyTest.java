@@ -66,7 +66,7 @@ class RoomManagerConcurrencyTest {
         CountDownLatch releaseCheck = new CountDownLatch(1);
         CountDownLatch cancelAttempted = new CountDownLatch(1);
         AtomicReference<Thread> cancellingThread = new AtomicReference<>();
-        var publishing = new RoomMatchService(connections, rooms, MatchTestSupport.activeAuthorization(),
+        var publishing = new RoomMatchService(connections, rooms, MatchTestSupport.activeAuthorization(), ignored -> { },
                 new MatchTestSupport.ManualScheduler(), () -> {
                     // Publication reads the first tick base after both READY/Binding checks and before room.start().
                     assertThat(Thread.holdsLock(rooms)).isTrue();

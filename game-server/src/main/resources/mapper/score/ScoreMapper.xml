@@ -38,6 +38,19 @@
         WHERE s.mode = 'SOLO' AND s.match_id = #{match} AND s.player_id = #{player}
     </select>
 
+    <insert id="insertCoop">
+        INSERT INTO match_score (player_id, mode, match_id, difficulty, score, finished_at, leaderboard_eligible,
+                                 coop_slot, outcome, reason, final_tick, boss_damage, boss_killer)
+        VALUES (#{player}, 'COOP', #{result.matchId}, #{result.difficulty}, #{member.score}, #{time},
+                #{result.leaderboardEligible}, #{slot}, #{result.outcome}, #{result.reason},
+                #{result.finalTick}, #{member.bossDamage}, #{killer})
+    </insert>
+
+    <select id="coop" resultMap="view">
+        <include refid="readView"/>
+        WHERE s.mode = 'COOP' AND s.match_id = #{match} ORDER BY s.coop_slot
+    </select>
+
     <select id="leaderboard" resultMap="view">
         <include refid="readView"/>
         WHERE s.mode = #{mode} AND s.difficulty = #{difficulty} AND s.leaderboard_eligible = TRUE

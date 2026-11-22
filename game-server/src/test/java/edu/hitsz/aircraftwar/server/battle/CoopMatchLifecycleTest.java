@@ -34,7 +34,7 @@ class CoopMatchLifecycleTest {
         var lobby = readyRoom(rooms, connections, clock, "MEDIUM");
         CountDownLatch terminalCopy = new CountDownLatch(1), release = new CountDownLatch(1);
         AtomicReference<SharedWorldView> winningStep = new AtomicReference<>();
-        var service = new RoomMatchService(connections, rooms, activeAuthorization(), scheduler, nanos::get,
+        var service = new RoomMatchService(connections, rooms, activeAuthorization(), ignored -> { }, scheduler, nanos::get,
                 (id, ids, difficulty) -> {
                     SharedWorld world = aimedAtBoss(id, ids, difficulty);
                     SharedWorld observed = spy(world);
@@ -93,7 +93,7 @@ class CoopMatchLifecycleTest {
 
     @Test void saturatedSnapshotQueueRetainsActualBossScoresBeforeRoomCleanup() {
         var lobby = readyRoom(rooms, connections, clock, "MEDIUM");
-        var service = new RoomMatchService(connections, rooms, activeAuthorization(), scheduler, nanos::get,
+        var service = new RoomMatchService(connections, rooms, activeAuthorization(), ignored -> { }, scheduler, nanos::get,
                 (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty, 2));
         RoomMatch match = service.start(lobby.id(), lobby.host().socket());
         for (var box : List.of(lobby.host().box(), lobby.guest().box())) {

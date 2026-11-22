@@ -2,6 +2,7 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
+import edu.hitsz.aircraftwar.server.score.CoopScoreWriter;
 import edu.hitsz.aircraftwar.server.auth.SessionRegistry;
 import java.time.Duration;
 import java.util.UUID;
@@ -23,8 +24,8 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class BattleConfiguration {
-        @Bean @Primary RoomMatchService recoveryMatches(ConnectionRegistry connections, RoomManager rooms, SessionRegistry auth) {
-            return new RoomMatchService(connections, rooms, auth, new MatchScheduler(), System::nanoTime,
+        @Bean @Primary RoomMatchService recoveryMatches(ConnectionRegistry connections, RoomManager rooms, SessionRegistry auth, CoopScoreWriter writer) {
+            return new RoomMatchService(connections, rooms, auth, writer::submit, new MatchScheduler(), System::nanoTime,
                     (id, ids, difficulty) -> SharedWorld.create(id, ids, difficulty, 2, 60, 1500));
         }
     }
@@ -101,6 +102,8 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         rejected401("", "Authorization", "Bearer " + value(tokens, "accessToken"));
         JsonNode end = next(battle.guest(), "ENDED");
         assertThat(end.path("reason").asText()).isEqualTo("PARTICIPANT_INELIGIBLE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM match_score WHERE match_id=?",
+                Integer.class, end.required("matchId").textValue())).isZero();
         assertThat(end.path("leaderboardEligible").asBoolean()).isFalse();
         assertThat(rooms.currentMatch(room)).isNull();
         assertThat(matches.cancel(battle.runtime())).isFalse();
@@ -134,6 +137,8 @@ class RecoveryNetworkIntegrationTest extends RecoveryNetworkTestSupport {
         assertThat(screen.result.outcome()).isEqualTo("VICTORY");
         assertThat(screen.resultCount()).isOne();
         assertThat(kind(claimed)).isEqualTo("ENDED");
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM match_score WHERE match_id=?", Integer.class, claimed.required("matchId").textValue())).isEqualTo(2));
         assertThat(claimed).isEqualTo(ended);
         pingBarrier(restored); pingBarrier(battle.guest());
     }

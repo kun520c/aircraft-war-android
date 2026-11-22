@@ -172,7 +172,7 @@ class RoomMatchStartTest {
     @Test
     void finalDeadlineIsSampledAfterTheLastBindingCheckAndPublicationPreparation() {
         Lobby lobby = readyRoom();
-        var service = new RoomMatchService(connections, rooms, auth, scheduler, () -> {
+        var service = new RoomMatchService(connections, rooms, auth, ignored -> { }, scheduler, () -> {
             // This timestamp is taken after reading both bindings, just before publishing.
             clock.set(lobby.host().player().expiresAt());
             return 0L;
@@ -202,7 +202,7 @@ class RoomMatchStartTest {
                 };
             }
         };
-        var service = new RoomMatchService(connections, rooms, auth, pausedScheduler, nanos::get,
+        var service = new RoomMatchService(connections, rooms, auth, ignored -> { }, pausedScheduler, nanos::get,
                 (id, ids) -> SharedWorld.create(id, ids, 900));
 
         try (var executor = Executors.newSingleThreadExecutor()) {
@@ -227,7 +227,7 @@ class RoomMatchStartTest {
     }
 
     private RoomMatchService service(BiFunction<String, List<UUID>, SharedWorld> worlds) {
-        return new RoomMatchService(connections, rooms, auth, scheduler, nanos::get, worlds);
+        return new RoomMatchService(connections, rooms, auth, ignored -> { }, scheduler, nanos::get, worlds);
     }
 
     private RoomMatch tryStart(RoomMatchService service, Lobby lobby) {

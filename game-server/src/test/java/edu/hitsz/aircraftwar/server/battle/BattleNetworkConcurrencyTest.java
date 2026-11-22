@@ -51,7 +51,7 @@ class BattleNetworkConcurrencyTest {
     private final MatchTestSupport.ManualScheduler scheduler = new MatchTestSupport.ManualScheduler();
     private final SessionRegistry auth = MatchTestSupport.activeAuthorization();
     private BiFunction<String, List<UUID>, SharedWorld> worlds = (id, ids) -> SharedWorld.create(id, ids, 900);
-    private final RoomMatchService matches = spy(new RoomMatchService(registry, rooms, auth, scheduler, nanos::get,
+    private final RoomMatchService matches = spy(new RoomMatchService(registry, rooms, auth, ignored -> { }, scheduler, nanos::get,
             (id, ids) -> worlds.apply(id, ids)));
     private final BattleWebSocketHandler handler = new BattleWebSocketHandler(registry, json, clock, rooms, auth, matches);
 

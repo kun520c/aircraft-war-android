@@ -27,7 +27,7 @@ final class MatchTestSupport {
     }
 
     static RoomMatchService manualService(ConnectionRegistry connections, RoomManager rooms) {
-        return new RoomMatchService(connections, rooms, activeAuthorization(), new ManualScheduler(),
+        return new RoomMatchService(connections, rooms, activeAuthorization(), ignored -> { }, new ManualScheduler(),
                 () -> 0L, (matchId, ids) -> SharedWorld.create(matchId, ids, 900));
     }
 

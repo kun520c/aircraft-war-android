@@ -40,7 +40,7 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
         String roomId = rooms.create(host.player(), "EASY").roomId();
         AtomicLong nanos = new AtomicLong();
         var scheduler = new MatchTestSupport.ManualScheduler();
-        var service = new RoomMatchService(connections, rooms, auth, scheduler, nanos::get,
+        var service = new RoomMatchService(connections, rooms, auth, ignored -> { }, scheduler, nanos::get,
                 (id, players) -> SharedWorld.create(id, players, 900));
         try {
             rooms.join(guest.player(), roomId);
