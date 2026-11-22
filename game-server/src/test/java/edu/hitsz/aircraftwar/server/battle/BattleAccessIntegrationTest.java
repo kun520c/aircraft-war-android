@@ -84,7 +84,7 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
             nanos.set(TimeUnit.MILLISECONDS.toNanos(80));
             task.step().run();
             assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
-                assertThat(ended.lastPublishedTick()).isOne();
+                assertThat(ended.finalTick()).isOne();
                 assertThat(ended.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
             });
             assertThat(MatchTestSupport.poll(rooms)).isNull();

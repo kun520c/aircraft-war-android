@@ -243,27 +243,41 @@ public class RoomManager {
 
     synchronized boolean publishSnapshot(RoomMatch match, RoomGameLoop.TickResult result) {
         if (!isCurrentMatch(match) || result.status() != RoomGameLoop.Status.ADVANCED
-                || result.tick() <= match.lastPublishedTick
+                || result.snapshot() == null
+                || result.tick() <= (match.settledWorld == null ? 0 : match.settledWorld.getTick())
                 || !match.loop.matchId.equals(result.snapshot().getMatchId())
-                || matchEvents.size() + reservedEnds >= MATCH_EVENT_CAPACITY) {
+                || result.tick() != result.snapshot().getTick()) {
             return false;
         }
+        match.settledWorld = result.snapshot();
+        if (matchEvents.size() + reservedEnds >= MATCH_EVENT_CAPACITY) return false;
         appendMatchEvent(new MatchEvent.Snapshot(match.loop.roomId, match.loop.matchId,
                 result.tick(), result.snapshot()));
         match.lastPublishedTick = result.tick();
         return true;
     }
 
+    /** 接纳游戏步与自然结束同锁竞争；主动退出先成功则丢弃整个迟到步，不读正在变更的世界。 */
+    synchronized MatchScheduler.Task completeStep(RoomMatch match, RoomGameLoop.TickResult result) {
+        publishSnapshot(match, result);
+        if (result.snapshot() == null || match.settledWorld != result.snapshot() || !isCurrentMatch(match)
+                || result.snapshot().getEndReason() == null) return null;
+        return endMatch(match, MatchEvent.EndReason.valueOf(result.snapshot().getEndReason().name()));
+    }
+
     synchronized MatchScheduler.Task endMatch(RoomMatch match, MatchEvent.EndReason reason) {
         if (!isCurrentMatch(match)) {
             return null;
         }
+        // 在 RUNNING 资源和成员索引清理前可靠取得一次权威结果。
+        match.result = MatchResult.from(match, reason, clock.instant());
         match.state = RoomMatch.State.ENDED;
         deliveries.get(match.loop.matchId).ended = true;
         match.room.finish(match.loop.matchId);
         match.loop.stop();
         reservedEnds--;
-        appendMatchEvent(new MatchEvent.Ended(match.loop.roomId, match.loop.matchId, match.lastPublishedTick, reason));
+        appendMatchEvent(new MatchEvent.Ended(match.loop.roomId, match.loop.matchId,
+                match.result.finalTick(), reason, match.result));
         removeRoom(match.room);
         return match.task;
     }

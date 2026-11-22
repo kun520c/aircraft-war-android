@@ -135,6 +135,7 @@ final class RoomGameLoop {
             int discarded = 0;
             long delay;
             Map<UUID, Control> stepControls;
+            Map<UUID, JoystickDirection> stepDashes = new HashMap<>();
             synchronized (connections) {
                 synchronized (rooms) {
                     if (stopped || !rooms.isCurrentLoop(this)) {
@@ -176,6 +177,11 @@ final class RoomGameLoop {
                                 controls.put(input.playerId(), new Control(queued.binding(), direction,
                                         queued.enqueuedAtNanos()));
                             }
+                        } else {
+                            // Capture direction at this action's FIFO position, not the final MOVE.
+                            Control prior = controls.get(input.playerId());
+                            stepDashes.putIfAbsent(input.playerId(), prior == null
+                                    ? JoystickDirection.fromAxes(0, 0) : prior.direction());
                         }
                     }
                     // Step cutoff. A later invalidation takes effect at the next cutoff. Finish prevents
@@ -184,14 +190,14 @@ final class RoomGameLoop {
                     lastTickNanos = now;
                 }
             }
-            // DASH is consumed in FIFO order but has no world effect in B06-B. The final MOVE (or
-            // retained direction) gives each player at most one ordinary displacement this step.
+            Map<UUID, JoystickDirection> moves = new HashMap<>();
             for (UUID playerId : playerIds) {
                 Control control = stepControls.get(playerId);
                 if (control != null) {
-                    world.movePlayer(playerId, control.direction());
+                    moves.put(playerId, control.direction());
                 }
             }
+            world.step(moves, stepDashes);
             SharedWorldView snapshot = world.snapshot();
             tick++;
             return new TickResult(Status.ADVANCED, tick, List.copyOf(consumed), discarded, delay, snapshot);

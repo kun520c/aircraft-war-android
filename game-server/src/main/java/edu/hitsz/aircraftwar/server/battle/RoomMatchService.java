@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
+import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.server.auth.AuthTransactions;
 import edu.hitsz.aircraftwar.server.battle.MatchEvent.EndReason;
 import jakarta.annotation.PreDestroy;
@@ -19,22 +20,28 @@ import org.springframework.web.socket.WebSocketSession;
 @Service
 final class RoomMatchService implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(RoomMatchService.class);
-    private static final int INITIAL_HP = 900;
     private final ConnectionRegistry connections;
     private final RoomManager rooms;
     private final AuthTransactions authorization;
     private final MatchScheduler scheduler;
     private final LongSupplier nanoTime;
-    private final BiFunction<String, List<UUID>, SharedWorld> worlds;
+    private final WorldFactory worlds;
 
     @Autowired
     RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization) {
         this(connections, rooms, authorization, new MatchScheduler(), System::nanoTime,
-                (matchId, players) -> SharedWorld.create(matchId, players, INITIAL_HP));
+                (matchId, players, difficulty) -> SharedWorld.create(matchId, players, difficulty,
+                        java.util.concurrent.ThreadLocalRandom.current().nextLong()));
     }
 
     RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization,
             MatchScheduler scheduler, LongSupplier nanoTime, BiFunction<String, List<UUID>, SharedWorld> worlds) {
+        this(connections, rooms, authorization, scheduler, nanoTime,
+                (matchId, players, difficulty) -> worlds.apply(matchId, players));
+    }
+
+    RoomMatchService(ConnectionRegistry connections, RoomManager rooms, AuthTransactions authorization,
+            MatchScheduler scheduler, LongSupplier nanoTime, WorldFactory worlds) {
         this.connections = connections;
         this.rooms = rooms;
         this.authorization = authorization;
@@ -61,7 +68,7 @@ final class RoomMatchService implements AutoCloseable {
         }
 
         String matchId = UUID.randomUUID().toString();
-        SharedWorld world = worlds.apply(matchId, candidate.playerIds());
+        SharedWorld world = worlds.create(matchId, candidate.playerIds(), Difficulty.valueOf(candidate.room().difficulty));
         RoomGameLoop loop = new RoomGameLoop(rooms, connections, roomId, matchId, nanoTime, world);
         RoomMatch match = new RoomMatch(candidate.room(), loop, candidate.participants());
 
@@ -135,7 +142,10 @@ final class RoomMatchService implements AutoCloseable {
 
         try {
             switch (result.status()) {
-                case ADVANCED -> rooms.publishSnapshot(match, result);
+                case ADVANCED -> {
+                    MatchScheduler.Task completed = rooms.completeStep(match, result);
+                    if (completed != null) completed.cancel();
+                }
                 case INELIGIBLE -> end(match, EndReason.PARTICIPANT_INELIGIBLE);
                 case STOPPED -> end(match, EndReason.SCHEDULER_FAILED);
                 case BUSY, NOT_DUE -> { }
@@ -171,5 +181,10 @@ final class RoomMatchService implements AutoCloseable {
         if (Thread.holdsLock(connections) || Thread.holdsLock(rooms)) {
             throw new IllegalStateException("Match service requires the caller to release business monitors");
         }
+    }
+
+    @FunctionalInterface
+    interface WorldFactory {
+        SharedWorld create(String matchId, List<UUID> players, Difficulty difficulty);
     }
 }

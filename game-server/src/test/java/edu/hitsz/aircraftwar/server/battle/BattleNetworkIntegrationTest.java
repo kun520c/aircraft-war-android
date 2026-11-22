@@ -73,23 +73,22 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             JsonNode data = message.path("payload");
             assertThat(data.path("players")).hasSize(2);
             for (JsonNode player : data.path("players")) {
-                assertThat(player.has("score")).isFalse();
-                assertThat(player.path("hp").asInt()).isEqualTo(900);
-                assertThat(player.path("maxHp").asInt()).isEqualTo(900);
+                assertThat(player.path("score").asInt()).isGreaterThanOrEqualTo(0);
+                assertThat(player.path("hp").asInt()).isBetween(0, player.path("maxHp").asInt());
+                assertThat(player.path("maxHp").asInt()).isIn(800, 1000, 1200);
                 assertThat(player.path("width").asInt()).isEqualTo(100);
                 assertThat(player.path("height").asInt()).isEqualTo(83);
             }
-            assertThat(data.path("enemies")).isEmpty();
-            assertThat(data.path("bullets")).isEmpty();
+            assertThat(data.path("enemies").isArray()).isTrue();
+            assertThat(data.path("bullets").isArray()).isTrue();
             assertThat(data.path("props")).isEmpty();
-            assertThat(data.path("boss").isNull()).isTrue();
         } else if (type.equals("GAME_ENDED")) {
             assertThat(seen).containsKey(id);
             assertThat(stopped.add(id)).isTrue();
             assertThat(message.path("tick").asLong()).isGreaterThanOrEqualTo(seen.get(id));
             assertThat(message.path("payload").path("ranked").asBoolean()).isFalse();
-            assertThat(message.path("payload").path("results")).isEmpty();
-            assertThat(message.path("payload").has("endedAtMs")).isFalse();
+            assertThat(message.path("payload").path("results")).hasSize(2);
+            assertThat(message.path("payload").path("endedAtMs").asLong()).isEqualTo(clock.millis());
         }
         return message;
     }
@@ -125,14 +124,16 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         JsonNode centered = stable(lobby.host, 3);
         send(lobby.host, "ACTION_INPUT", testRoom, "{\"matchId\":\"" + id + "\",\"action\":\"DASH\"}");
         barrier(lobby.host);
-        assertThat(stable(lobby.host, 3).path("payload")).isEqualTo(centered.path("payload"));
+        JsonNode dashed = snapshotUntil(lobby.host, snapshot -> y(snapshot, 0) < y(centered, 0));
+        assertThat(player(dashed, 0).path("invincible").asBoolean()).isTrue();
+        stable(lobby.host, 3);
 
         move(lobby.host, id, 1, 0);
         JsonNode movingAgain = snapshotUntil(lobby.host, snapshot -> x(snapshot, 0) > x(centered, 0));
         JsonNode expired = movingAgain;
         for (int i = 0; i < 10; i++) expired = next(lobby.host, "SNAPSHOT");
         assertThat(x(expired, 0)).isGreaterThanOrEqualTo(x(movingAgain, 0));
-        assertThat(stable(lobby.host, 3).path("payload")).isEqualTo(expired.path("payload"));
+        assertThat(x(stable(lobby.host, 3), 0)).isEqualTo(x(expired, 0));
         assertThat(sqlBoundaryCalls).hasValue(0); // Input, idle steps and PING never enter DB authorization.
 
         send(lobby.guest, "LEAVE_ROOM", testRoom, "{}");
@@ -375,7 +376,8 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         int equal = 0;
         for (int i = 0; i < 20; i++) {
             JsonNode current = next(client, "SNAPSHOT");
-            equal = current.path("payload").equals(previous.path("payload")) ? equal + 1 : 0;
+            equal = x(current, 0) == x(previous, 0) && y(current, 0) == y(previous, 0)
+                    && x(current, 1) == x(previous, 1) && y(current, 1) == y(previous, 1) ? equal + 1 : 0;
             if (equal == count) return current;
             previous = current;
         }
