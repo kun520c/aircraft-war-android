@@ -1,5 +1,7 @@
 # 项目开发约定
 
+2026-11-22，正式 Java 后端冻结在 `main`。Android 组员从更新后的 `origin/main` 建分支，按账号与成绩 HTTP v1、战斗 WebSocket v2 联调。B01～B11、R1～R5 的阶段材料用于追溯。B08 为暂缓选做项。[主线交付与验收](docs/server/最终main集成与后端交付报告.md)
+
 - 目标是将桌面飞机大战迁移到 Android，并交付双人共享战场、实时协作 Boss 战和在线排行榜。
 - Java 后端负责人维护 `game-server/`，Android 负责人维护 `android-app/`。双方共同维护 `game-core/` 和 `docs/PROTOCOL.md`。
 - `legacy-desktop/` 是只读参考。查阅原玩法、UML 和测试；在新模块开发功能。

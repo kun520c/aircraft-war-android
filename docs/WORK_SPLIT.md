@@ -1,6 +1,6 @@
 # 任务分工与验收
 
-当前联调分支为 `feature/b10-score-leaderboard`。后端提供 Bearer、WebSocket v2、SOLO 补传、COOP 权威双人事务和查询。Android 负责本地同步状态、页面和双真机验收。[成绩协议](PROTOCOL.md#b10-scores) · [Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
+Java 后端和共享 Core 已交付到 `main`。Android 组员基于同一主线实现客户端，负责本地同步状态、页面和双真机联调。[交付报告](server/最终main集成与后端交付报告.md) · [成绩协议](PROTOCOL.md#b10-scores) · [Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md)
 
 - **Java 后端负责人（B）** 维护 `game-server/`，主导多人规则、会话与房间、权威循环、协议和在线数据。
 - **Android 负责人（A）** 维护 `android-app/`，主导单机规则提取、触控与渲染、音频、生命周期、本地成绩、联网界面和真机测试。
@@ -11,16 +11,16 @@
 ### 后端
 
 - **B01 Spring Boot 初始化（已合并）。** 服务端独立构建、健康检查测试返回 `UP`，后续认证和大厅回归保留该检查。
-- **B02 REST 与 WebSocket 基础通信。** A1 账号持久化、A2/A3 正式认证、B02.2-A 握手/连接管理/PING-PONG 已合入 main；G03 亦已保护单 JVM 的 WAITING 授权。B09 Draft 已补心跳超时与失效连接扫描；R2 的实时会话撤销限定在单 JVM。测试证据和学习导航统一见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
+- **B02 REST 与 WebSocket 基础通信。** A1 账号持久化、A2/A3 正式认证、B02.2-A 握手/连接管理/PING-PONG 已合入 main；G03 亦已保护单 JVM 的 WAITING 授权。B09 已合入并补齐心跳超时与失效连接扫描；R2 的实时会话撤销限定在单 JVM。测试证据和学习导航统一见[长期进度](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
 - **B03 双人房间操作。** B03-A 已实现创建、加入、准备、退出和 30 秒 WAITING 恢复。当前 v2 使用 START 开局，拒绝非房主、未准备、单人和重复开局，也拒绝第三人加入。
 - **B04 房间状态机。** 四态规则、开局条件与等待关闭已实现。B06-C 将内部 RUNNING/FINISHED 接入实际对局，B06-D 首次接上 v1 的 START_GAME，历史验证和 PR 状态见长期进度。
 - **B05 房间循环与输入队列。** 基于 B03、C03、C04 串行应用本房间的有界指令，测试非法/过期输入、两房间隔离、队列压力及旧连接失效。
-- **B06 权威状态与快照广播。** B06-A 已合入双玩家世界模型与只读快照；B06-B 的内部移动为 `DONE_DRAFT`，B06-C 已实现内部双方授权、原子开局、共享调度和结果/资源清理，见 [B06-C 指南](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)。B06-D 已接可信网络输入、显式两玩家 DTO 与统一异步 outbox，验证同局顺序及受控慢连接/异常，见 [网络指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)。该阶段的 DASH 仅消费、结束无成绩，现由 B07 扩展；C05 双方确认、Android 双机及真实慢 socket 负载仍待验收。
-- **B07 共享敌机、Boss、子弹与伤害（DONE_DRAFT，PR #28）。** `feature/b07-shared-coop-battle` 已实现普通/精英/Boss、双方自动射击、真实伤害、最后一击个人得分、独立 DASH、不可变快照和一次权威结果。完整阶段验收见 [B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)。多人道具/升级与音画暂缓；Android 仍需审核协议/规则并完成双机演示。
+- **B06 权威状态与快照广播（DONE_MERGED）。** 双玩家世界、摇杆移动、原子开局与网络输入已进入主线。R4 将战斗交付统一为每条连接的 v2 STATE。[B06-C 开局与调度](server/B06_C_MATCH_LIFECYCLE_GUIDE.md) · [B06-D 阶段网络指南](server/B06_D_BATTLE_NETWORK_GUIDE.md)
+- **B07 共享敌机、Boss、子弹与伤害（DONE_MERGED，#28）。** 两名玩家在同一战场自动射击、冲刺、攻击 Boss，各自获得个人得分和贡献。Android 双机演示留待客户端完成。[B07 指南](server/B07_SHARED_COOP_BATTLE_GUIDE.md)
 - **B08 协作战斗进阶（OPTIONAL，暂缓）。** 用户决定等待与 Android 组员商量再定范围，目前不实施，也未选定 Boss 第二阶段或联合技能。基础协作 Boss 已由 B07 交付。
-- **B09 掉线与重连（历史 Draft 验收）。** [PR #29](https://github.com/kun520c/aircraft-war-android/pull/29) 直接依赖 B07，已验收静默检测、30 秒 RUNNING 恢复、正常 Refresh 续战、旧凭据拒绝及撤销/事务/游戏步/发送竞态；见 [B09 中文指南](server/B09_运行中断线恢复与安全续战.md)。此为 Java 后端范围，Android A11/C07 尚待实现和双机验收。
-- **B10 MySQL 成绩与排行榜。** 后端已实现按记录排名、个人历史、幂等补传及双人成绩事务。Android A07/A12 对接同步回执，并用两个账号验证同场战绩。[源码指南](server/B10_成绩与排行榜源码指南.md)
-- **B11 自动化与性能。** 后端验收包括真实 HTTP/MySQL/WebSocket、断线、慢 writer、容量和进程重启。设备与部署网络由双方另行记录。[完整结果](server/B11_Java后端最终验收.md)
+- **B09 掉线与重连（DONE_MERGED，#29）。** 心跳、离线席位、自然结算领取已合入主线。R2、R3、R4 将正常恢复统一为原 Token 重新握手、接收第一条 STATE。Android A11/C07 仍需实现和实机验收。[历史 B09](server/B09_运行中断线恢复与安全续战.md) · [现行协议](PROTOCOL.md#r4-recovery)
+- **B10 MySQL 成绩与排行榜（DONE_MERGED）。** 后端已实现按记录排名、个人历史、幂等补传及双人成绩事务。Android A07/A12 对接同步回执，并用两个账号验证同场战绩。[源码指南](server/B10_成绩与排行榜源码指南.md)
+- **B11 自动化与性能（DONE_MERGED）。** 后端验收包括真实 HTTP/MySQL/WebSocket、断线、慢 writer、容量和进程重启。设备与部署网络由双方另行记录。[完整结果](server/B11_Java后端最终验收.md)
 
 ### Android
 
@@ -49,9 +49,9 @@
 
 ## 当前后端进度
 
-B10 在 R5 固定提交上实施。A08 对接 Bearer，A11 按首条 STATE 重建，A12 处理成绩同步。双方共同复核 C05。C07 双真机、WSS 和校园网络待验收。[Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md)
+A08 对接 `main` 的 Bearer 与 v2 握手，A11 按首条 STATE 重建，A12 根据真实数据库回执处理成绩同步。C07 双真机、WSS 和校园网络待验收。[Android 交接](ANDROID_BACKEND_INTEGRATION_GUIDE.md)
 
-实际状态、PR/Commit、完成日期、测试证据、源码学习、Android 联调与预计排期统一维护在[开发进度与路线图](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。本文件保留任务编号、分工和课程验收门槛，不再复制另一套阶段状态。公共契约仍待双方审核，不能以本地后端自动化替代跨端验收。
+实际状态、PR/Commit、完成日期、测试证据、源码学习、Android 联调与预计排期统一维护在[开发进度与路线图](server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。本文件保留任务编号、分工和课程验收门槛，不再复制另一套阶段状态。本次线下审阅的依据及 GitHub 合并记录见交付报告。跨端验收另行记录。
 
 ## 阶段与实验验收
 
@@ -101,7 +101,7 @@ B10 在 R5 固定提交上实施。A08 对接 Bearer，A11 按首条 STATE 重�
 
 ## 主要风险与控制
 
-1. **多人后端已在 Draft 链交付，跨端尚未验收。** C03/C04 仍须双方确认；B06、B07、B09 已有后端回归，Android 双机与集成须单独验证，单机 Core 不能直接当作双人战场。
+1. **跨端一致性。** B06、B07、B09 已进入 `main`。Android 从同一主线读取 C03/C04/C05，双机按同一 `matchId` 和 `tick` 核对双方画面。
 2. **公共模块并行冲突。** Android 主导单机、后端主导多人，接口先开小 PR 并由对方审核；功能分支跟进已合并的共享接口。
 3. **协议不一致。** 依会话/房间、战场/恢复、成绩三批评审。双方使用相同 JSON 样例测试解码、错误码、过期序号和版本检查。
 4. **房间并发与慢连接。** 每连接 256 格有界 outbox、一个串行 writer，全服最多 128 名 writer。R4 已在本机用 64 个房间和 128 条真实 WebSocket 复核容量，并在发送入口以门闩阻塞 8 个写入。设备与校园网络延迟由跨端联调另测。[容量与延迟记录](server/R4_完整重构交付与测试收据.md)

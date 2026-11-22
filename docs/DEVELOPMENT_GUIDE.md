@@ -1,13 +1,13 @@
 # 开发与两机联调指南
 
-当前分支 `feature/b10-score-leaderboard` 来自 `review/r5-final-acceptance` 的 `ab917ce989cc68a80119e65a40c4c47c206a0d4b`。使用账号和成绩 HTTP v1、战斗 WebSocket v2，保留各阶段独立工作树。[Android 可执行请求](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
+开发与联调从 `main` 开始。使用账号和成绩 HTTP v1、战斗 WebSocket v2。开发前可对照主线的固定提交与实测记录。[交付报告](server/最终main集成与后端交付报告.md) · [Android 可执行请求](ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android)
 
 ## 获取代码与准备环境
 
 仓库为私有。仓库所有者在 GitHub 的 **Settings → Collaborators → Add people** 中邀请已确认的组员 GitHub 用户名，授予正常推送分支和提交 PR 的协作者权限。组员接受邀请并完成 GitHub SSH 或 HTTPS 登录后 Clone。
 
 ```sh
-git clone --branch feature/b10-score-leaderboard https://github.com/kun520c/aircraft-war-android.git
+git clone --branch main https://github.com/kun520c/aircraft-war-android.git
 cd aircraft-war-android
 ```
 
@@ -34,8 +34,8 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ```
 
 ```sh
-(cd game-core && ./gradlew clean build)
-(cd game-server && ./gradlew clean build)
+(cd game-core && ./gradlew clean test build --no-daemon --console=plain)
+(cd game-server && ./gradlew clean test build --no-daemon --console=plain)
 (cd game-server && ./gradlew bootRun)
 curl --fail http://127.0.0.1:8080/actuator/health
 (cd android-app && ./gradlew :app:assembleDebug)
@@ -82,12 +82,12 @@ cp -R "$LEGACY_DIR/src" "$LEGACY_TEST_DIR/src"
 ```sh
 git switch main
 git pull --ff-only origin main
-git switch -c feature/server-room-lifecycle
+git switch -c feature/android-client-setup
 # 修改后运行对应模块的测试并提交
 git push -u origin HEAD
 ```
 
-上面的命令用于独立任务。依赖未合并功能的任务以已验证的父分支提交为起点，PR base 指向父分支。B10 的 base 为 R5，#23 至 #34 的历史依赖见 Git 跟踪。合并前刷新远端引用，确认 base 是 head 的祖先，再核对 `git log <base SHA>..HEAD` 与 PR 的改动范围。[当前集成顺序](server/GIT_INTEGRATION_TRACKER.md#b11-integration)
+上面的命令从最新主线创建 Android 任务分支。提交前核对 `git diff origin/main...HEAD`，运行受影响模块的测试。此前堆叠的 Java PR 已依次合入主线。[Git 集成记录](server/GIT_INTEGRATION_TRACKER.md#main-delivery)
 
 PR 写明任务编号、改动和实际测试，由另一位组员审核。两位成员分别验证仓库访问权限。暂时无法访问私有仓库时，可在双方认可的私密渠道交接 Git bundle。独立任务合并后更新本地 `main`，依赖任务按 Git 跟踪记录顺序集成。
 
@@ -106,7 +106,7 @@ PR 写明任务编号、改动和实际测试，由另一位组员审核。两�
 
 ## 模拟两名玩家
 
-在当前 B10 联调分支启动服务。两个独立测试账号先各自登录，用各自的 Authorization 请求头连接 `ws://127.0.0.1:8080/ws/v2/battle`。A 发 CREATE，B 用返回的房间码 JOIN。双方 READY 后由房主 START。两端首先比较 tick 0 的完整世界，以各自的 seq 发送 MOVE 和 DASH。结束后校验相同 matchId、finalTick 和两人实际分数，再开下一局。断线使用原 Token 新握手，第一条 STATE 给出当前场景，原对局仍在运行或自然结果可领取时返回 RUNNING 或 ENDED。[逐条可解析的消息](server/R4-C_WebSocket_v2_STATE与Android接入.md)
+从 `main` 启动服务。两个独立测试账号先各自登录，用各自的 Authorization 请求头连接 `ws://127.0.0.1:8080/ws/v2/battle`。A 发 CREATE，B 用返回的房间码 JOIN。双方 READY 后由房主 START。两端首先比较 tick 0 的完整世界，以各自的 seq 发送 MOVE 和 DASH。结束后校验相同 matchId、finalTick 和两人实际分数，再开下一局。断线使用原 Token 新握手，第一条 STATE 给出当前场景，原对局仍在运行或自然结果可领取时返回 RUNNING 或 ENDED。[逐条可解析的消息](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 在 game-server 目录执行真实本机双端回归，需要 Docker Desktop 和已缓存的 Gradle 依赖。
 

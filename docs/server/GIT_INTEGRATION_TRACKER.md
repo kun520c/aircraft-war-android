@@ -1,6 +1,11 @@
 # Git 集成跟踪与历史收据
 
-**当前交付（2026-11-22）**　B10 分支 `feature/b10-score-leaderboard` 从 R5 Draft #34 的 `ab917ce989cc68a80119e65a40c4c47c206a0d4b` 开始。[正式集成计划](#b11-integration) · [B11 收据](B11_Java后端最终验收.md) [B10/B11 Draft #35](https://github.com/kun520c/aircraft-war-android/pull/35)
+<a id="main-delivery"></a>
+## 2026-11-22 正式主线集成
+
+#23～#36 已依赖次序逐个合入 `main`。每项均记录原 head、合并前 main、普通 merge commit 与两个父提交。#36 合并后 `main` 为 `6fa32f350290e9f9bd49196f33cd59c99443a415`，正式代码与 #35 相同，整树与 #36 原 head 相同。[逐项 SHA 与验收](最终main集成与后端交付报告.md) · [后端集成提交](https://github.com/kun520c/aircraft-war-android/commit/6fa32f350290e9f9bd49196f33cd59c99443a415)
+
+用户于本次集成任务中确认，两名项目组员已在同一台电脑上线下审阅项目代码，并授权进行主线集成。该确认来自用户陈述，不能等同于 GitHub 正式 APPROVED Review。
 
 历史记录日期：2026-11-14。以下是补充指令之前的核查记录；当时暂停合并，状态已由文末补充记录更新。
 
@@ -188,9 +193,9 @@ R4 沿用 Draft #33，head 分支为 refactor/r4-delivery-simplification，base 
 <a id="r5-integration"></a>
 
 <a id="b11-integration"></a>
-## 2026-11-22 正式集成计划
+## 2026-11-22 合并前的历史集成计划
 
-本轮逐项读取 GitHub 的 base/head SHA、Draft 状态、合并性和 review 数量，并在本地验证每对 SHA 的祖先关系。#23 至 #34 均为 OPEN/Draft，在原 base 上显示 MERGEABLE，已提交 review 为零。#23 的 base 为 main，#24 至 #34 的 base 分别是前一项的 head 分支。依赖链末尾接本分支，base 为 review/r5-final-acceptance。
+以下记录 B11 候选提交当时的依赖和计划。执行结果见[正式集成收据](#main-delivery)。
 
 1. 按 #23 → #24 → #25 → #26 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → #34 → #35 顺序评审。#24、#25 的文档提交也在 #26 的祖先链。双方复核共享 Core 的移动、伤害和 Boss 规则，逐项审核 C05 的对外协议。
 2. 按原链逐个使用保留祖先的 merge commit。每个父 PR 合入后，先刷新 main 和后继 base/head，核对 `git merge-base --is-ancestor`、三点差异和 GitHub 合并性，再调整后继的 base 并复跑 Core、Server。当时的 v1 按各阶段回归，Android 联调使用 v2。
