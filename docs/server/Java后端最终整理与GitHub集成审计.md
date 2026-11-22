@@ -48,7 +48,7 @@ M01 解压目录有 14 个文件，ZIP 有 10 个。保留原 XML、MANIFEST、�
 
 ## E. GitHub 起始 36 个分支
 
-使用 GitHub 实时 refs、`git merge-base`、`git branch -r --merged`、`git rev-list --left-right --count`、每分支的 `git log main..head` 和文件差异交叉核对。表内“领先”大于零表示提交尚未进入 main。19 个历史分支已成为 main 祖先。另有 13 个正式依赖、3 个分叉旧方案和 main。起始快照未见其他独立分支。原有远端分支全部保留。
+使用 GitHub 实时 refs、`git merge-base`、`git branch -r --merged`、`git rev-list --left-right --count`、每分支的 `git log main..head` 和文件差异交叉核对。表内“领先”大于零表示提交尚未进入 main。19 个历史分支已成为 main 祖先。另有 13 个正式依赖、3 个分叉旧方案和 main。起始快照未见其他独立分支。创建文档 Draft #36 后远端共 37 个分支，新增 `review/backend-final-housekeeping`。回读时原 36 个分支的 HEAD 均与起始快照相同。
 
 | 起始远端分支 | HEAD | 领先 / 落后 main | 本轮处置 |
 | --- | --- | --- | --- |
@@ -115,7 +115,7 @@ M01 解压目录有 14 个文件，ZIP 有 10 个。保留原 XML、MANIFEST、�
 
 ## G. 文档版本与修订
 
-正式本地 B11 工作区与 GitHub B11 的 372 个文件一致。GitHub main 有 310 个文件。B11 的 54 份 Markdown 中，1 份与 main 内容相同、29 份在 main 有旧版、24 份只在候选存在。所有 54 份均检查相对路径、锚点与 JSON 代码块。基线检查了 847 个相对链接、159 个站内 Markdown 锚点、16 个固定提交 Markdown 锚点、35 处固定源码行号及 52 个 JSON 代码块。实收 RUNNING/ENDED 的字段结构及 6 个成绩样例另行核对。文档提交及 GitHub 回读凭据见本次 Draft 和本地交付收据。
+正式本地 B11 工作区的 372 个文件按 Git 规范化后全部匹配 GitHub B11。其中 369 个磁盘文件逐字节相同，三个模块的 `gradlew.bat` 按 `.gitattributes` 用 CRLF 检出，仓库 blob 使用 LF。54 份 Markdown 的原始字节全部相同。GitHub main 有 310 个文件。B11 的 54 份 Markdown 中，1 份与 main 内容相同、29 份在 main 有旧版、24 份只在候选存在。所有 54 份均检查相对路径、锚点与 JSON 代码块。基线检查了 847 个相对链接、159 个站内 Markdown 锚点、16 个固定提交 Markdown 锚点、35 处固定源码行号及 52 个 JSON 代码块。实收 RUNNING/ENDED 的字段结构及 6 个成绩样例另行核对。此次审计也检查了每个远端分支树中的相对链接和 JSON 样例。#27～#30 的历史协议各有三段逐行发送的消息，分别按帧解析，每帧均为合法 JSON。文档提交及 GitHub 回读凭据见[文档 Draft #36](https://github.com/kun520c/aircraft-war-android/pull/36)和本地交付收据。
 
 | 仓库路径 | B11 版本与 main 的关系 | 本次文档分支 |
 | --- | --- | --- |
