@@ -7,7 +7,7 @@
 仓库为私有。仓库所有者在 GitHub 的 **Settings → Collaborators → Add people** 中邀请已确认的组员 GitHub 用户名，授予正常推送分支和提交 PR 的协作者权限。组员接受邀请并完成 GitHub SSH 或 HTTPS 登录后 Clone。
 
 ```sh
-git clone https://github.com/kun520c/aircraft-war-android.git
+git clone --branch feature/b10-score-leaderboard https://github.com/kun520c/aircraft-war-android.git
 cd aircraft-war-android
 ```
 

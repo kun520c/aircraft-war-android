@@ -142,6 +142,8 @@ cd game-server
 
 #### B05.1 实际验证
 
+2026-11-22 复查时，下列两份 B05.1 临时日志已无法在原路径读取。阶段测试数字沿用原记录。[B05/B05.1 源码与验证说明](B05_ROOM_LOOP_GUIDE.md)
+
 在仓库 `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android` 的 `game-server/`、`game-core/` 中依次执行：
 
 ```sh
@@ -156,6 +158,8 @@ cd game-server
 
 <a id="b06-a-shared-world"></a>
 ### B06-A · 双玩家共享世界基础（2026-11-14）
+
+2026-11-22 复查时，下列两份 B06-A 临时构建日志已无法在原路径读取。阶段测试数字沿用原记录。[B06-A 源码与验证说明](B06_A_SHARED_WORLD_GUIDE.md)
 
 **B06-A 双玩家领域世界基础已合入 main。** 以下是该阶段提交及原验证范围。
 

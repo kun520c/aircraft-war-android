@@ -1,6 +1,6 @@
 # Android 与 Java 后端交接指南
 
-当前联调分支 `feature/b10-score-leaderboard` 依赖 R5 Draft #34。登录使用 HTTP v1，战斗使用 `/ws/v2/battle`，成绩页使用下方三个 REST 接口。Android 双真机、WSS 和校园网络待联合验收。[v2 完整报文](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [成绩契约](PROTOCOL.md#b10-scores)
+当前联调分支 `feature/b10-score-leaderboard` 依赖 R5 Draft #34。登录使用 HTTP v1，战斗使用 `/ws/v2/battle`，成绩页使用下方三个 REST 接口。Android 正式开发和跨端联调尚未开始，双真机、WSS 和校园网络待联合验收。[v2 完整报文](server/R4-C_WebSocket_v2_STATE与Android接入.md) · [成绩契约](PROTOCOL.md#b10-scores)
 
 <a id="b10-android"></a>
 ## 用两个响应判断单机同步状态
@@ -39,7 +39,7 @@ curl -fsS "$api/leaderboards?mode=COOP&difficulty=HARD&page=0&size=20" -H "Autho
 6. **A06** 完整单机：按旧规则验收三难度、Boss、道具、升级、冲刺和音效。
 7. **A07** 本地成绩：Room 保存、排序、删除、重启与离线状态；与联网成绩分离。
 8. **A08** 账号及 WebSocket：配置地址，完成注册/登录/安全存储、过期重新登录、握手、心跳和错误处理；使用本轮分支联调。
-9. **A09** 房间。验证两人创建、加入、准备、离开、认证拒绝与 WAITING 恢复。队友仓库外的实现进度及联合验收待确认。
+9. **A09** 房间。验证两人创建、加入、准备、离开、认证拒绝与 WAITING 恢复。Android 实现后由两位成员共同验收。
 10. **A10** 联机渲染：用一条 RUNNING 重建两架飞机、敌机、子弹与 Boss，ENDED 展示双方得分。
 11. **A11** 插值与恢复。对接 WebSocket v2，验证掉线提示、全量状态重建和旧缓存清除。按首帧 phase 恢复 WAITING 名单或 RUNNING 战场。
 12. **A12** 在线成绩。用本地单机记录验证同账号离线重试、重登和冲突提示，在战绩页显示来源与联机贡献。

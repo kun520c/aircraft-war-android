@@ -4,7 +4,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-**Java 后端交付（2026-11-22）**　`feature/b10-score-leaderboard` 从 R5 Draft #34 接入 MySQL 成绩。离线单机记录可重试，联机自然结算后两名玩家的成绩在同一事务保存。Android 可使用账号 HTTP v1、战斗 WebSocket v2、分类榜单和个人历史。双方审核、主线集成、双真机和部署网络仍待验收。[B11 完整收据](docs/server/B11_Java后端最终验收.md) · [Android 接口与可执行请求](docs/ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android) · [Draft #35](https://github.com/kun520c/aircraft-war-android/pull/35)
+**Java 后端交付（2026-11-22）**　`feature/b10-score-leaderboard` 从 R5 Draft #34 接入 MySQL 成绩。离线单机记录可重试，联机自然结算后两名玩家的成绩在同一事务保存。Android 可使用账号 HTTP v1、战斗 WebSocket v2、分类榜单和个人历史。Android 正式客户端尚未开始开发。当前 `main` 仍为 B06-A/G03，公共 Core 与 C05 待双方审核。[本次独立复验与分支审计](docs/server/Java后端最终整理与GitHub集成审计.md) · [B11 完整收据](docs/server/B11_Java后端最终验收.md) · [Android 接口与可执行请求](docs/ANDROID_BACKEND_INTEGRATION_GUIDE.md#b10-android) · [Draft #35](https://github.com/kun520c/aircraft-war-android/pull/35)
 
 **R1 移动规则**　R1 已在 `refactor/r1-movement-recovery` 实现，直接基线为 B09 的 `59b07c1`。游戏步采纳的 MOVE 持续生效，松杆回中后停车。掉线会清除待处理操作，飞机继续沿最后已生效的方向移动。见 [R1 Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
 
