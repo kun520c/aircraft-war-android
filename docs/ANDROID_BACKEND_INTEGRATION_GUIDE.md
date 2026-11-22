@@ -25,7 +25,7 @@ curl -fsS "$api/leaderboards?mode=COOP&difficulty=HARD&page=0&size=20" -H "Autho
 
 1. Android 在本地一次保存 playerId、clientMatchId、难度、分数和完成毫秒，显示“仅本地”。断网、超时或 503 时保留记录。恢复连接后只用同一账号和同一内容重试。
 2. 201/created=true 或 200/created=false 均表示该记录已提交。将返回的 recordId 写回本地，再显示“已同步”。401 时重新登录原账号。409 显示内容冲突并保留原始记录供核对。400/413/415 应修正请求。错误总有 code、message。[请求、响应与错误 JSON](PROTOCOL.md#b10-scores)
-3. WebSocket 握手携带同一 Bearer。Android 用首条 STATE 决定大厅、战场、结果或空闲。ENDED 直接显示双方结果。有排名资格时可刷新个人历史，找到相同 matchId 后显示“已同步”。退出或认证失效等 ABORTED 结束只显示对局结果。客户端只上报 SOLO。COOP 在原账号历史中出现前显示“待确认”。COOP 成绩由一个后台线程写入，最多 64 场等待，每场最多尝试三次。两名玩家的成绩同一事务提交。JVM 崩溃、队满或重试耗尽时，尚未提交的成绩可能丢失。[双端握手、RUNNING 和 ENDED 样例](server/R4-C_WebSocket_v2_STATE与Android接入.md)
+3. WebSocket 握手携带同一 Bearer。Android 用首条 STATE 决定大厅、战场、结果或空闲。ENDED 直接显示双方结果。有排名资格时刷新原账号的个人历史，查到相同 matchId 后显示“已同步”，尚未查到则显示“待确认”。退出或认证失效等 ABORTED 结束只显示对局结果。客户端只上报 SOLO。COOP 成绩由一个后台线程写入，最多 64 场等待，每场最多尝试三次。两名玩家的成绩同一事务提交。JVM 崩溃、队满或重试耗尽时，尚未提交的成绩可能丢失。[双端握手、RUNNING 和 ENDED 样例](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 ## 结构、职责与 Android 顺序
 

@@ -71,7 +71,7 @@ gh pr view 37 --repo kun520c/aircraft-war-android --json mergeCommit --jq '.merg
 | COOP 双行事务 | `CoopScoreTransactionTest` 在第二条 INSERT 失败时核实第一条也回滚，恢复后可重试。并发重放只保留原双人成绩，变更结果或成员被拒绝。 |
 | 迁移、重启与失败处理 | R5 可执行 JAR 先在单独 MySQL 上建立 V1/V2 并注册账号，测试过的主线 JAR 随后升级为 V3，V1/V2 历史校验和逐项相等，原账号登录保留同一 playerId。`CoopProcessRestartTest` 验证数据库暂时中断时另一房间继续推进，杀掉测试子 JVM 并重启后已提交记录仍可读，未提交对局为零行。`CoopScoreWriterTest` 覆盖队满、三次尝试、关闭和未确认任务。 |
 
-同一终局的正常成绩由一个后台线程写入，队列最多容纳 64 场等待，暂时故障最多尝试三次。InnoDB 把双方两行作为一个事务提交。JVM 崩溃、队满或重试耗尽时，未提交成绩可能丢失。Android 收到 ENDED 显示比赛结果，以个人历史中相同 `matchId` 确认成绩已同步。
+同一终局的正常成绩由一个后台线程写入，队列最多容纳 64 场等待，暂时故障最多尝试三次。InnoDB 把双方两行作为一个事务提交。JVM 崩溃、队满或重试耗尽时，未提交成绩可能丢失。Android 收到 ENDED 即可显示比赛结果。只有具备排名资格的对局才需查询个人历史，找到相同 `matchId` 即可确认成绩已同步。
 
 ## E. Markdown 和 GitHub 证据
 
