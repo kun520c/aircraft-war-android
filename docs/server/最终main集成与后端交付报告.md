@@ -1,6 +1,6 @@
 # 最终 main 集成与后端交付报告
 
-2026-11-22，北京时间。Java 后端交接分支为 `main`。#23～#36 完成普通合并后的实测提交为 [6fa32f350290e9f9bd49196f33cd59c99443a415](https://github.com/kun520c/aircraft-war-android/commit/6fa32f350290e9f9bd49196f33cd59c99443a415)。账号及成绩使用 HTTP v1，双人战斗使用 WebSocket v2。Android 组员从同一主线开发。文档发布后的精确 HEAD、第二次干净构建、原始 XML 指纹及最终五项裁决见[GitHub 主线提交记录](https://github.com/kun520c/aircraft-war-android/commits/main/)。
+2026-11-22，北京时间。Java 后端交接分支为 `main`。#23～#36 完成普通合并后的实测提交为 [6fa32f350290e9f9bd49196f33cd59c99443a415](https://github.com/kun520c/aircraft-war-android/commit/6fa32f350290e9f9bd49196f33cd59c99443a415)。账号及成绩使用 HTTP v1，双人战斗使用 WebSocket v2。Android 组员从同一主线开发。文档发布后的精确 HEAD、第二次干净构建、原始 XML 指纹及最终五项裁决见[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)。
 
 ## A. PR 合并
 
@@ -34,10 +34,10 @@
 - 对 373 个跟踪路径核对文件模式和 Git 对象，覆盖 248 个 Java 源文件，其中 Core/Server 生产 Java 共 96 个。`game-core` 树为 `644ff682a9f9e9d14437f653883524b0765ad473`，`game-server` 树为 `b3a94b457bfe88f451d41745f912a51b57d38a6c`，与 #35 一致。Android、桌面参考、数据库迁移和测试也按路径比对。合并未增加业务修复。在核对过的生产调用链、实际增量和回归范围内，未发现阻断交付的 P0/P1。
 - 实际注册的战斗入口为 `/ws/v2/battle`。Bearer、原登录恢复、双端开局、发送顺序和成绩事务已复核；V1/V2 迁移文件保留以维护 Flyway 校验和，旧双 Token 认证、显式 RESUME 和 v1 战斗均未重新挂载。#9/#10/#11 三个原 head 都不在正式祖先链。
 
-文档合并后的完整 40 位交接 SHA 以同一份[GitHub 主线提交记录](https://github.com/kun520c/aircraft-war-android/commits/main/)为准，也可用下面的命令从 GitHub 读取。
+文档合并后的完整 40 位交接 SHA 以同一份[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)为准，也可用下面的命令从 GitHub 读取。
 
 ```sh
-git rev-parse origin/main
+gh pr view 37 --repo kun520c/aircraft-war-android --json mergeCommit --jq '.mergeCommit.oid'
 ```
 
 ## C. 干净检出与原始测试
@@ -54,7 +54,7 @@ git rev-parse origin/main
 | Core | 16:34:06–16:34:18 | 41 | 465 | 0 | 0 | 0 | `32032b6e62b142078ad7e294eda83b0cb59a722c7544a945f379abdec48d03f1` |
 | Server | 16:34:18–16:38:36 | 46 | 507 | 0 | 0 | 0 | `eb4d63dc8a5933ba769b78b3e2af2eb9a0020acb8a0f789654a7cbe130289058` |
 
-本轮主线共 972 项。两条构建日志、全部原始 XML 和逐用例索引位于课程目录 `验收证据/后端最终验收/2026-11-22-main集成/main-integrated/`。正式文档进入主线后，按同一命令在另一个新克隆复测，最终提交的原始 XML 分别位于 `main-final/game-core-junit.zip` 和 `main-final/game-server-junit.zip`，对应的完整 SHA 与指纹见[GitHub 主线提交记录](https://github.com/kun520c/aircraft-war-android/commits/main/)。
+本轮主线共 972 项。两条构建日志、全部原始 XML 和逐用例索引位于课程目录 `验收证据/后端最终验收/2026-11-22-main集成/main-integrated/`。正式文档进入主线后，按同一命令在另一个新克隆复测，最终提交的原始 XML 分别位于 `main-final/game-core-junit.zip` 和 `main-final/game-server-junit.zip`，对应的完整 SHA 与指纹见[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)。
 
 首次导出用例清单时，参数化测试名中的换行影响了文本索引。已从原始 XML 直接提取并核对各用例。另一次升级探针因相对路径无法加载主线 JAR，改用相同 JAR 的绝对路径和新数据库后完成验收。原始构建结果、首次启动日志及原因均保存在 `main-integrated/`。
 
@@ -77,7 +77,7 @@ git rev-parse origin/main
 
 本次同步 README、AGENTS、需求、架构、协议、开发指南、Android 交接、分工、后端路线图、Git 跟踪、工程档案、中文导航和本报告。当前入口统一指向 `main`。旧 B01～B11、R1～R5 和历史 Draft 收据保留原时点。已合并的是 B06、B07、B09、R1～R5、B10/B11 的相应交付范围；B08 为选做暂缓。
 
-主线验收前已核验 #36 后的 55 份 Markdown、相对路径、标题锚点、GitHub 固定提交和 JSON。同步文档的最终路径核对、锚点、JSON 数量和原始清单随[GitHub 主线提交记录](https://github.com/kun520c/aircraft-war-android/commits/main/)归档。现行接口对应的 Java 类、方法、配置与命令分开对照源码、JUnit XML 和实际服务请求。[现行协议](../PROTOCOL.md) · [交接导航](../文档导航.md)
+主线验收前已核验 #36 后的 55 份 Markdown、相对路径、标题锚点、GitHub 固定提交和 JSON。同步文档的最终路径核对、锚点、JSON 数量和原始清单随[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)归档。现行接口对应的 Java 类、方法、配置与命令分开对照源码、JUnit XML 和实际服务请求。[现行协议](../PROTOCOL.md) · [交接导航](../文档导航.md)
 
 ## F. 本地整理
 
@@ -105,7 +105,7 @@ Android 正式客户端、双真机、前后台与触控表现、部署 HTTPS/WS
 
 ## J. 最终裁决
 
-#36 后的独立验收已确认 `BACKEND_FINAL_VERIFIED=YES`、`MAIN_INTEGRATED=YES`、`MAIN_TESTS_PASSED=YES`。文档发布后的五项裁决随最终合并提交签发，正文和签发回执共同构成本节。回执同时列出完整 `origin/main` SHA、两个模块的新 XML 指纹和验收范围。课程目录中的 `最终主线收据.json` 的 `verdict` 字段提供相同结果。[GitHub 主线提交记录](https://github.com/kun520c/aircraft-war-android/commits/main/)。
+#36 后的独立验收已确认 `BACKEND_FINAL_VERIFIED=YES`、`MAIN_INTEGRATED=YES`、`MAIN_TESTS_PASSED=YES`。文档发布后的五项裁决随最终合并提交签发，正文和签发回执共同构成本节。回执同时列出完整 `origin/main` SHA、两个模块的新 XML 指纹和验收范围。课程目录中的 `最终主线收据.json` 的 `verdict` 字段提供相同结果。[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)。
 
 | 裁决项 | 最终签发依据 |
 | --- | --- |
