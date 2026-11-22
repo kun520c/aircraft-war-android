@@ -24,7 +24,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class BattleAccessIntegrationTest extends AuthHttpTestSupport {
-    private static final String MATCH = "internal-movement-fixture";
     @Autowired private AuthTransactions auth;
     @Autowired private BattleWebSocketHandler handler;
     @Autowired private ConnectionRegistry connections;
@@ -32,7 +31,7 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
 
     @ParameterizedTest
     @ValueSource(strings = {"login", "refresh", "logout", "replay", "disable"})
-    void committedAuthMutationStopsAdoptedDirectionWithoutWaitingForSocketClose(String mutation) throws Exception {
+    void committedAuthMutationAbortsBeforeApplyingMoreInputWithoutWaitingForSocketClose(String mutation) throws Exception {
         register("battle_host");
         register("battle_guest");
         JsonNode tokens = login("battle_host");
@@ -45,21 +44,25 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
         Pilot host = connect(tokens);
         Pilot guest = connect(login("battle_guest"));
         String roomId = rooms.create(host.player(), host.socket(), "EASY").roomId();
+        AtomicLong nanos = new AtomicLong();
+        var scheduler = new MatchTestSupport.ManualScheduler();
+        var service = new RoomMatchService(connections, rooms, auth, scheduler, nanos::get,
+                (id, players) -> SharedWorld.create(id, players, 900));
         try {
             rooms.join(guest.player(), guest.socket(), roomId);
             rooms.ready(host.player().playerId(), host.socket(), roomId, true);
             rooms.ready(guest.player().playerId(), guest.socket(), roomId, true);
-            SharedWorld world = SharedWorld.create(MATCH,
-                    List.of(host.player().playerId(), guest.player().playerId()), 900);
-            AtomicLong nanos = new AtomicLong();
-            rooms.commitStart(host.player().playerId(), host.socket(), roomId, MATCH);
-            RoomGameLoop loop = rooms.openLoop(roomId, MATCH, connections, nanos::get, world);
-            loop.submit(move(roomId, host, 1, 1, 0));
-            loop.submit(move(roomId, guest, 1, 0, -1));
+            RoomMatch match = service.start(roomId, host.socket());
+            RoomGameLoop loop = match.loop;
+            var task = scheduler.registrations.getFirst();
+            loop.submit(move(loop, host, 1, 1, 0));
+            loop.submit(move(loop, guest, 1, 0, -1));
             nanos.set(TimeUnit.MILLISECONDS.toNanos(40));
-            var first = loop.tickOnce();
-            assertThat(first.snapshot().getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-9));
-            loop.submit(move(roomId, host, 2, 0, -1));
+            task.step().run();
+            assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Started.class);
+            assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, first ->
+                    assertThat(first.world().getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-9)));
+            loop.submit(move(loop, host, 2, 0, -1));
 
             switch (mutation) {
                 case "login" -> login("battle_host");
@@ -72,18 +75,23 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
 
             assertThat(connections.find(host.player().playerId())).isSameAs(host.socket());
             assertThat(host.socket().isOpen()).isTrue();
-            assertThatThrownBy(() -> loop.submit(move(roomId, host, 3, 1, 0)))
+            assertThatThrownBy(() -> loop.submit(move(loop, host, 3, 1, 0)))
                     .isInstanceOfSatisfying(RoomManager.RoomException.class,
                             error -> assertThat(error.code).isEqualTo("INVALID_STATE"));
             nanos.set(TimeUnit.MILLISECONDS.toNanos(80));
-            var stopped = loop.tickOnce();
-            assertThat(stopped.discarded()).isOne();
-            assertThat(stopped.snapshot().getPlayers().get(0).getX()).isCloseTo(179.6, within(1e-9));
-            assertThat(stopped.snapshot().getPlayers().get(0).getY()).isEqualTo(685);
-            assertThat(stopped.snapshot().getPlayers().get(1).getY()).isCloseTo(665.8, within(1e-9));
+            task.step().run();
+            assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, ended -> {
+                assertThat(ended.lastPublishedTick()).isOne();
+                assertThat(ended.reason()).isEqualTo(MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
+            });
+            assertThat(MatchTestSupport.poll(rooms)).isNull();
+            assertThat(loop.pendingInputs()).isZero();
+            assertThat(loop.isStopped()).isTrue();
+            assertThat(task.cancellations().get()).isOne();
+            assertThat(rooms.currentMatch(roomId)).isNull();
         } finally {
-            rooms.finishMatch(roomId, MATCH);
-            rooms.closeFinishedRoom(roomId, MATCH);
+            RoomMatch remaining = rooms.currentMatch(roomId);
+            if (remaining != null) service.cancel(remaining);
             handler.afterConnectionClosed(host.socket(), CloseStatus.NORMAL);
             handler.afterConnectionClosed(guest.socket(), CloseStatus.NORMAL);
         }
@@ -103,8 +111,8 @@ class BattleAccessIntegrationTest extends AuthHttpTestSupport {
         return new Pilot(player, socket);
     }
 
-    private static PlayerInput move(String roomId, Pilot pilot, long seq, double x, double y) {
-        return PlayerInput.move(roomId, MATCH, pilot.player().playerId(), pilot.socket(), seq, x, y);
+    private static PlayerInput move(RoomGameLoop loop, Pilot pilot, long seq, double x, double y) {
+        return PlayerInput.move(loop.roomId, loop.matchId, pilot.player().playerId(), pilot.socket(), seq, x, y);
     }
 
     private record Pilot(AuthenticatedPlayer player, WebSocketSession socket) { }

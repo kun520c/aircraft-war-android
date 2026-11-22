@@ -16,10 +16,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class RoomManagerPhaseTest {
-    private static final String MATCH_ID = "match-for-phase-test";
-
     private final MutableClock clock = new MutableClock();
     private final RoomManager rooms = new RoomManager(clock);
+    private final ConnectionRegistry connections = new ConnectionRegistry();
+    private final RoomMatchService matches = MatchTestSupport.manualService(connections, rooms);
     private final AuthenticatedPlayer host = player("房主");
     private final AuthenticatedPlayer guest = player("队友");
     private final WebSocketSession hostSession = openSession();
@@ -40,7 +40,7 @@ class RoomManagerPhaseTest {
         rejected("INVALID_STATE", () -> rooms.resume(guest.playerId(), guestSession, id));
 
         assertThat(room.phase()).isEqualTo(phase);
-        assertThat(room.matchId()).isEqualTo(MATCH_ID);
+        assertThat(room.matchId()).isEqualTo(room.match.loop.matchId);
         assertThat(room.members).containsOnlyKeys(host.playerId(), guest.playerId());
         assertThat(room.members.get(host.playerId()).ready).isEqualTo(originalReady);
         rejected("INVALID_STATE", () -> rooms.create(host, hostSession, "EASY"));
@@ -90,14 +90,16 @@ class RoomManagerPhaseTest {
     }
 
     private GameRoom advanceRoomForTest(String roomId, RoomPhase phase) {
-        // 生产入口当前无法进入 RUNNING/FINISHED。这里只准备 Manager 门禁所需状态。
+        // The application closes FINISHED immediately. Hold the intermediate phase only in this rule test.
         rooms.ready(host.playerId(), hostSession, roomId, true);
         rooms.ready(guest.playerId(), guestSession, roomId, true);
-        rooms.commitStart(host.playerId(), hostSession, roomId, MATCH_ID);
-        if (phase == RoomPhase.FINISHED) {
-            rooms.finishMatch(roomId, MATCH_ID);
+        var match = matches.start(roomId, hostSession);
+        synchronized (rooms) {
+            if (phase == RoomPhase.FINISHED) {
+                match.room.finish(match.loop.matchId);
+            }
         }
-        return storedRoom(roomId);
+        return match.room;
     }
 
     private GameRoom storedRoom(String roomId) {
@@ -108,6 +110,8 @@ class RoomManagerPhaseTest {
     }
 
     private String joinedRoom() {
+        MatchTestSupport.register(connections, host, hostSession);
+        MatchTestSupport.register(connections, guest, guestSession);
         String id = rooms.create(host, hostSession, "MEDIUM").roomId();
         rooms.join(guest, guestSession, id);
         return id;

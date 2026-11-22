@@ -1,5 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
+import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Objects;
@@ -19,7 +20,7 @@ public class ConnectionRegistry {
     private final ConcurrentHashMap<UUID, Binding> connections = new ConcurrentHashMap<>();
 
     public void register(UUID playerId, WebSocketSession session) {
-        WebSocketSession previous = replace(playerId, session, null);
+        WebSocketSession previous = replace(playerId, new Binding(Objects.requireNonNull(session), null, null));
         // Map 替换是原子的；网络关闭放在 Map 操作之后，不占用它的内部锁。
         if (previous != null && previous != session) {
             close(previous, REPLACED);
@@ -30,8 +31,13 @@ public class ConnectionRegistry {
     }
 
     // Handler 在同一个短临界区内完成连接替换和旧房间成员离线，网络关闭由调用方在锁外执行。
-    synchronized WebSocketSession replace(UUID playerId, WebSocketSession session, Instant accessDeadline) {
-        Binding previous = connections.put(playerId, new Binding(Objects.requireNonNull(session), accessDeadline));
+    WebSocketSession replace(AuthenticatedPlayer player, WebSocketSession session, Instant deadline) {
+        return replace(player.playerId(), new Binding(Objects.requireNonNull(session),
+                Objects.requireNonNull(deadline), player));
+    }
+
+    private synchronized WebSocketSession replace(UUID playerId, Binding binding) {
+        Binding previous = connections.put(playerId, binding);
         return previous == null ? null : previous.session();
     }
 
@@ -56,7 +62,7 @@ public class ConnectionRegistry {
 
     synchronized void invalidateBattleAccess(UUID playerId, WebSocketSession session) {
         if (session != null && isCurrent(playerId, session)) {
-            connections.put(playerId, new Binding(session, null));
+            connections.put(playerId, new Binding(session, null, null));
         }
     }
 
@@ -67,7 +73,7 @@ public class ConnectionRegistry {
     }
 
     // Queued and adopted controls compare binding identity, even if a session object is registered again.
-    record Binding(WebSocketSession session, Instant accessDeadline) { }
+    record Binding(WebSocketSession session, Instant accessDeadline, AuthenticatedPlayer player) { }
 
     static void close(WebSocketSession session, CloseStatus status) {
         try {

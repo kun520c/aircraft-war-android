@@ -1,17 +1,19 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import edu.hitsz.aircraftwar.core.world.SharedWorld;
+import edu.hitsz.aircraftwar.server.auth.AuthFailure;
 import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketSession;
@@ -23,6 +25,12 @@ public class RoomManager {
     private final Map<UUID, String> playerRooms = new HashMap<>();
     private final SecureRandom random = new SecureRandom();
     private final Clock clock;
+
+    // Match publication, transitions and the single-consumer result queue share this monitor.
+    static final int MATCH_EVENT_CAPACITY = 256;
+    private final ArrayDeque<MatchEvent> matchEvents = new ArrayDeque<>(MATCH_EVENT_CAPACITY);
+    private int reservedEnds;
+    private boolean acceptingMatches = true;
 
     public RoomManager(Clock clock) {
         this.clock = clock;
@@ -55,13 +63,17 @@ public class RoomManager {
         }
         room.members.put(player.playerId(), new GameRoom.Member(player.playerId(), player.nickname(), session));
         playerRooms.put(player.playerId(), roomId);
+        room.lobbyRevision++;
         return snapshot(room, recipients(room));
     }
 
     public synchronized Update ready(UUID playerId, WebSocketSession session, String roomId, boolean ready) {
         GameRoom room = requireMember(playerId, session, roomId);
-        room.members.get(playerId).ready = ready;
-        // 双方准备只改变大厅状态；本阶段没有战场，也不会自动开局。
+        GameRoom.Member member = room.members.get(playerId);
+        if (member.ready != ready) {
+            member.ready = ready;
+            room.lobbyRevision++;
+        }
         return snapshot(room, recipients(room));
     }
 
@@ -69,51 +81,103 @@ public class RoomManager {
         return removeMember(requireMember(playerId, session, roomId), playerId);
     }
 
-    // 未接通真实战场，也不接收客户端 START_GAME。这里只做最终复核和状态提交。
-    // 未来耗时初始化在锁外完成，再按 connections → RoomManager 顺序复核当前连接并调用。
-    // 提交失败时由未来调用方在锁外回收初始化资源，不能在此调用初始化器或网络发送。
-    synchronized Update commitStart(UUID playerId, WebSocketSession session, String roomId,
-            String initializedMatchId) {
-        GameRoom room = requireMember(playerId, session, roomId);
-        room.startAfterInitialization(playerId, session, initializedMatchId);
-        return snapshot(room, recipients(room));
+    // Start uses connections -> rooms. Neither capture nor publication reads the database.
+    synchronized StartCandidate captureStart(String roomId, WebSocketSession requester,
+            ConnectionRegistry connections) {
+        requireMatchAdmission();
+        GameRoom room = requireRoom(roomId);
+        room.checkStartConditions(room.hostPlayerId, requester);
+        Instant now = clock.instant();
+        List<ConnectionRegistry.Binding> participants = new ArrayList<>(2);
+        for (GameRoom.Member member : room.members.values()) {
+            var binding = connections.battleAccess(member.playerId, member.session, now);
+            if (binding == null || !member.playerId.equals(binding.player().playerId())
+                    || !roomId.equals(playerRooms.get(member.playerId))) {
+                throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            }
+            participants.add(binding);
+        }
+        return new StartCandidate(room, room.lobbyRevision, List.copyOf(participants));
     }
 
-    // 仅供未来权威结束事件；当前没有生产调用者，不创建结算或定义结果保留时长。
-    synchronized Update finishMatch(String roomId, String expectedMatchId) {
-        GameRoom room = requireRoom(roomId);
-        room.finish(expectedMatchId);
-        if (room.loop != null) {
-            room.loop.stop();
+    synchronized void publishMatch(StartCandidate candidate, RoomMatch match, ConnectionRegistry connections,
+            LongSupplier nanoTime, Instant deadline) {
+        requireMatchAdmission();
+        GameRoom room = candidate.room();
+        var participants = candidate.participants();
+        var playerIds = candidate.playerIds();
+        if (rooms.get(room.roomId) != room || room.lobbyRevision != candidate.revision()
+                || !List.copyOf(room.members.keySet()).equals(playerIds)
+                || match.room != room || !match.participants.equals(participants)
+                || !match.loop.matches(room.roomId, playerIds)) {
+            throw error("INVALID_STATE", "房间或候选战场已改变");
         }
-        return snapshot(room, recipients(room));
+        // Host/difficulty are immutable on a particular room object. Ready, session and indexes can change.
+        room.checkStartConditions(room.hostPlayerId, participants.getFirst().session());
+        Instant now = clock.instant();
+        for (ConnectionRegistry.Binding binding : participants) {
+            UUID playerId = binding.player().playerId();
+            if (!room.roomId.equals(playerRooms.get(playerId))
+                    || room.members.get(playerId).session != binding.session()
+                    || connections.battleAccess(playerId, binding.session(), now) != binding) {
+                throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+            }
+            if (binding.accessDeadline().isBefore(deadline)) {
+                deadline = binding.accessDeadline();
+            }
+        }
+        // Reserve a slot for the end of every admitted match, even if the consumer never reads.
+        if (matchEvents.size() + reservedEnds + 2 > MATCH_EVENT_CAPACITY) {
+            throw new RejectedExecutionException("Battle result capacity exhausted");
+        }
+        var started = new MatchEvent.Started(room.roomId, match.loop.matchId, room.difficulty, playerIds);
+        long firstStepBase = nanoTime.getAsLong();
+        if (!clock.instant().isBefore(deadline)) {
+            throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+        }
+        match.deadline = deadline;
+        match.loop.startAt(firstStepBase);
+        room.start(match);
+        reservedEnds++;
+        appendMatchEvent(started);
+        // From this point the task can run. Room observers and the result reader still take this monitor.
+        match.state = RoomMatch.State.ACTIVE;
     }
 
-    // B04/B05 internal fixture path. B06-C must publish RUNNING and its prepared loop in one commit.
-    // On success, the caller transfers exclusive use of the prepared world to the returned loop.
-    synchronized RoomGameLoop openLoop(String roomId, String expectedMatchId, ConnectionRegistry connections,
-            LongSupplier nanoTime, SharedWorld world) {
-        GameRoom room = requireRoom(roomId);
-        if (room.phase() != RoomPhase.RUNNING || !room.matchId().equals(expectedMatchId) || room.loop != null) {
-            throw error("INVALID_STATE", "只能为当前运行对局登记一次输入循环");
-        }
-        if (!expectedMatchId.equals(world.getMatchId())
-                || !List.copyOf(room.members.keySet()).equals(world.getPlayerIds())) {
-            throw error("INVALID_STATE", "战场与当前对局成员不一致");
-        }
-        room.loop = new RoomGameLoop(this, Objects.requireNonNull(connections), roomId,
-                expectedMatchId, Objects.requireNonNull(nanoTime), world);
-        return room.loop;
+    synchronized RoomMatch currentMatch(String roomId) {
+        GameRoom room = rooms.get(roomId);
+        return room == null ? null : room.match;
+    }
+
+    private boolean isCurrentMatch(RoomMatch match) {
+        return match != null && rooms.get(match.loop.roomId) == match.room
+                && match.room.phase() == RoomPhase.RUNNING && match.room.match == match
+                && match.loop.matchId.equals(match.room.matchId());
     }
 
     synchronized boolean isCurrentLoop(RoomGameLoop loop) {
-        GameRoom room = rooms.get(loop.roomId);
-        return room != null && room.phase() == RoomPhase.RUNNING && room.loop == loop
-                && loop.matchId.equals(room.matchId());
+        RoomMatch match = currentMatch(loop.roomId);
+        return isCurrentMatch(match) && match.loop == loop;
     }
 
-    synchronized boolean acceptsControl(RoomGameLoop loop, UUID playerId, WebSocketSession session) {
-        if (!isCurrentLoop(loop) || !loop.roomId.equals(playerRooms.get(playerId))) {
+    // Under connections -> rooms, for input and step admission. The check runs even with no input.
+    boolean participantsEligible(RoomGameLoop loop, ConnectionRegistry connections, Instant now) {
+        RoomMatch match = currentMatch(loop.roomId);
+        if (!now.isBefore(match.deadline)) {
+            return false;
+        }
+        for (ConnectionRegistry.Binding binding : match.participants) {
+            UUID playerId = binding.player().playerId();
+            if (!acceptsControl(loop, playerId, binding.session())
+                    || connections.battleAccess(playerId, binding.session(), now) != binding) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    boolean acceptsControl(RoomGameLoop loop, UUID playerId, WebSocketSession session) {
+        if (!loop.roomId.equals(playerRooms.get(playerId))) {
             return false;
         }
         GameRoom.Member member = rooms.get(loop.roomId).members.get(playerId);
@@ -124,13 +188,72 @@ public class RoomManager {
         return clock.instant();
     }
 
-    // B06 决定何时结束/保留后调用；这里只提供结束后的内部清理，不对客户端开放。
-    synchronized Update closeFinishedRoom(String roomId, String expectedMatchId) {
-        GameRoom room = requireRoom(roomId);
-        if (room.phase() != RoomPhase.FINISHED || !room.matchId().equals(expectedMatchId)) {
-            throw error("INVALID_STATE", "只能清理当前已结束对局");
+    synchronized boolean publishSnapshot(RoomMatch match, RoomGameLoop.TickResult result) {
+        if (!isCurrentMatch(match) || result.status() != RoomGameLoop.Status.ADVANCED
+                || result.tick() <= match.lastPublishedTick
+                || !match.loop.matchId.equals(result.snapshot().getMatchId())
+                || matchEvents.size() + reservedEnds >= MATCH_EVENT_CAPACITY) {
+            return false;
         }
-        return closeRoom(room, recipients(room));
+        appendMatchEvent(new MatchEvent.Snapshot(match.loop.roomId, match.loop.matchId,
+                result.tick(), result.snapshot()));
+        match.lastPublishedTick = result.tick();
+        return true;
+    }
+
+    synchronized MatchScheduler.Task endMatch(RoomMatch match, MatchEvent.EndReason reason) {
+        if (!isCurrentMatch(match)) {
+            return null;
+        }
+        match.state = RoomMatch.State.ENDED;
+        match.room.finish(match.loop.matchId);
+        match.loop.stop();
+        reservedEnds--;
+        appendMatchEvent(new MatchEvent.Ended(match.loop.roomId, match.loop.matchId, match.lastPublishedTick, reason));
+        removeRoom(match.room);
+        return match.task;
+    }
+
+    synchronized List<MatchScheduler.Task> endMatchesForShutdown() {
+        acceptingMatches = false;
+        List<MatchScheduler.Task> tasks = new ArrayList<>();
+        for (GameRoom room : new ArrayList<>(rooms.values())) {
+            MatchScheduler.Task task = endMatch(room.match, MatchEvent.EndReason.SHUTDOWN);
+            if (task != null) {
+                tasks.add(task);
+            }
+        }
+        notifyAll();
+        return tasks;
+    }
+
+    synchronized MatchEvent nextMatchEvent(long timeout, TimeUnit unit) throws InterruptedException {
+        // One logical consumer. Waiting releases the monitor; interpretation and I/O belong to the caller.
+        long start = System.nanoTime();
+        long budget = unit.toNanos(timeout);
+        long remaining = budget;
+        while (matchEvents.isEmpty() && acceptingMatches && remaining > 0) {
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            remaining = budget - (System.nanoTime() - start);
+        }
+        return matchEvents.poll();
+    }
+
+    private void appendMatchEvent(MatchEvent event) {
+        matchEvents.addLast(event);
+        notifyAll();
+    }
+
+    private void requireMatchAdmission() {
+        if (!acceptingMatches) {
+            throw error("INVALID_STATE", "战斗服务正在关闭");
+        }
+    }
+
+    record StartCandidate(GameRoom room, long revision, List<ConnectionRegistry.Binding> participants) {
+        List<UUID> playerIds() {
+            return participants.stream().map(binding -> binding.player().playerId()).toList();
+        }
     }
 
     public synchronized Update resume(UUID playerId, WebSocketSession session, String roomId) {
@@ -151,6 +274,7 @@ public class RoomManager {
         }
         member.session = session;
         member.reconnectDeadline = null;
+        room.lobbyRevision++;
         return snapshot(room, recipients(room));
     }
 
@@ -164,13 +288,14 @@ public class RoomManager {
             return null;
         }
         if (room.phase() == RoomPhase.RUNNING) {
-            // Revoke control only. RUNNING membership and recovery policy are a later integration.
+            // The next step cutoff aborts the match, even with no input. No WAITING recovery window.
             member.battleControlDetached = true;
             return null;
         }
         member.session = null;
         member.ready = false;
         member.reconnectDeadline = clock.instant().plusMillis(RECONNECT_GRACE_MS);
+        room.lobbyRevision++;
         return snapshot(room, recipients(room));
     }
 
@@ -202,20 +327,22 @@ public class RoomManager {
         room.members.remove(playerId);
         playerRooms.remove(playerId);
         room.members.get(room.hostPlayerId).ready = false;
+        room.lobbyRevision++;
         return snapshot(room, recipients);
     }
 
     private Update closeRoom(GameRoom room, List<WebSocketSession> recipients) {
-        List<UUID> memberIds = new ArrayList<>(room.members.keySet());
+        removeRoom(room);
+        return snapshot(room, recipients);
+    }
+
+    private void removeRoom(GameRoom room) {
+        List<UUID> memberIds = List.copyOf(room.members.keySet());
         room.close();
-        if (room.loop != null) {
-            room.loop.stop();
-        }
         for (UUID memberId : memberIds) {
             playerRooms.remove(memberId);
         }
         rooms.remove(room.roomId);
-        return snapshot(room, recipients);
     }
 
     private void requireOutside(UUID playerId) {
@@ -229,7 +356,6 @@ public class RoomManager {
         if (room == null) {
             throw error("INVALID_STATE", "房间不存在或已关闭");
         }
-        // 当前生产入口只创建 WAITING 房间，关闭后立即删除。
         return room;
     }
 

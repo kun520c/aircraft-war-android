@@ -56,7 +56,17 @@ final class RoomGameLoop {
         this.nanoTime = nanoTime;
         this.world = world;
         this.playerIds = world.getPlayerIds();
-        lastTickNanos = nanoTime.getAsLong();
+        if (!matchId.equals(world.getMatchId())) {
+            throw new IllegalArgumentException("World belongs to a different match");
+        }
+    }
+
+    boolean matches(String expectedRoomId, List<UUID> expectedPlayers) {
+        return roomId.equals(expectedRoomId) && playerIds.equals(expectedPlayers);
+    }
+
+    void startAt(long now) {
+        lastTickNanos = now;
     }
 
     void submit(PlayerInput input) {
@@ -73,7 +83,11 @@ final class RoomGameLoop {
                     throw RoomManager.error("INVALID_STATE", "输入不属于当前房间或对局");
                 }
                 long now = nanoTime.getAsLong();
-                ConnectionRegistry.Binding binding = currentAccess(input.playerId(), input.session(), rooms.controlTime());
+                Instant accessTime = rooms.controlTime();
+                if (!rooms.participantsEligible(this, connections, accessTime)) {
+                    throw RoomManager.error("INVALID_STATE", "对局参与资格已失效");
+                }
+                ConnectionRegistry.Binding binding = currentAccess(input.playerId(), input.session(), accessTime);
                 if (binding == null) {
                     throw RoomManager.error("INVALID_STATE", "输入成员或连接已失效");
                 }
@@ -134,6 +148,9 @@ final class RoomGameLoop {
                     }
                     delay = now - lastTickNanos - TICK_NANOS;
                     Instant accessTime = rooms.controlTime();
+                    if (!rooms.participantsEligible(this, connections, accessTime)) {
+                        return skipped(Status.INELIGIBLE);
+                    }
                     controls.entrySet().removeIf(entry ->
                             now - entry.getValue().enqueuedAtNanos() >= CONTROL_TIMEOUT_NANOS
                             || !validAccess(entry.getKey(), entry.getValue().binding(), accessTime));
@@ -213,7 +230,7 @@ final class RoomGameLoop {
         return new TickResult(status, tick, List.of(), 0, 0, null);
     }
 
-    enum Status { ADVANCED, NOT_DUE, BUSY, STOPPED }
+    enum Status { ADVANCED, NOT_DUE, BUSY, STOPPED, INELIGIBLE }
 
     // The immutable snapshot belongs to ADVANCED only. Inputs are diagnostics and may never be replayed.
     record TickResult(Status status, long tick, List<PlayerInput> inputs, int discarded, long delayNanos,

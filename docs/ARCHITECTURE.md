@@ -2,7 +2,7 @@
 
 ## 模块与数据流
 
-- `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移已随 PR #7/#8 合并，包括三档难度、实体/碰撞、射击/道具、Boss、成长/冲刺及不可变世界视图。旧 `CoreWorld` 每世界仍只有一名英雄；B06-A 新增 `SharedWorld` 的双玩家实体、稳定关联与不可变快照，复用现有实体/视图。B06-B Draft 在内部 loop 接入权威移动和按步快照；生产开局、调度及网络尚未接通。见 [B06-A](server/B06_A_SHARED_WORLD_GUIDE.md) 和 [B06-B](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md) 指南。
+- `game-core` 承载纯 Java 11 游戏模型及规则。单机迁移已随 PR #7/#8 合并，包括三档难度、实体/碰撞、射击/道具、Boss、成长/冲刺及不可变世界视图。旧 `CoreWorld` 每世界仍只有一名英雄；B06-A 新增 `SharedWorld` 的双玩家实体、稳定关联与不可变快照，复用现有实体/视图。B06-B Draft 在内部 loop 接入权威移动和按步快照。B06-C 分支把双玩家世界接到内部原子开局和共享调度。战斗网络由 B06-D 接入。见 [B06-A](server/B06_A_SHARED_WORLD_GUIDE.md) 和 [B06-B](server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md) 指南。
 - `android-app` 负责输入、渲染、生命周期、音频和 Room 本地存储。单机由本地循环调用共享规则；联机将操作提交服务端，按已收到的快照做渲染插值。
 - `game-server` 使用 Java 21 和 Spring Boot。B02-A1 的业务持久化统一采用 MyBatis + Mapper + MySQL + Flyway + Spring 事务，官方 Starter 为 3.0.5。Repository 委托 Mapper XML 执行 SQL，结果显式映射；JDBC 驱动与 HikariCP 作为底层基础设施保留，生产业务不直接使用 JdbcTemplate。启动需要显式数据库配置。A2/A3 已实现注册、登录、刷新、退出和当前玩家 HTTP，见 [认证设计](server/ACCOUNT_AUTH_REDESIGN.md) 与 [源码导航](server/B02_A2_A3_AUTH_GUIDE.md)。B10 后续负责战绩和排行榜业务。
 - `legacy-desktop` 独立保留。三个新工程的 Gradle 源集及运行时均与该目录隔离。
@@ -27,11 +27,13 @@ HTTP 认证与持久化由 A2/A3 实现；其后的 B02.2-A 已接安全 WebSock
 
 **当前大厅实现：** RoomManager 单例的 synchronized 方法保护房间/玩家双索引；Handler 的连接注册表锁把当前连接校验、房间变更与排队串行化。房间快照/收件人在房间锁内取得，方法返回后仍在注册表锁内入队，网络 send/close 在两把业务锁外。每连接 ArrayBlockingQueue 上限 256，CAS 保证一个发送者，finally 释放后再检查队列。没有独立后台消费者，发送调用线程仍可能被网络阻塞；pendingSends 通知与服务器总连接数没有同样的全局上限。见[工程档案 H-010](server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#chapter-2)。
 
-**B04 生命周期：** RoomPhase 和 GameRoom 明确四态方向、开局条件和同对局结束，当前 Manager 只接入 WAITING 关闭。成员、资格检查和状态提交统一使用 RoomManager Monitor；内部 commitStart/finishMatch 与大厅操作同锁，GameRoom 去掉自身 synchronized 并检查调用者持有所属 Manager 锁。锁方向为 connections → RoomManager，没有反向回调。Handler 仍无 START_GAME，两个内部提交入口没有生产调用者。真实初始化和失败资源清理必须在业务锁外执行，候选战场/当前连接复核及运行中退出/断线/异常清理须在 B05/B06 接线时补齐。
+B04 将成员、双索引和四态转换统一交给 RoomManager Monitor。`GameRoom` 检查调用者持有同一把锁。大厅沿用 `connections → rooms`，认证变更在其外使用玩家段锁。B06-C 内部结束依次进入 FINISHED、CLOSED，并在同一房间临界区释放两个玩家索引。
 
-**B05/B05.1 与 B06-A/B 基础：** main 已有有界 FIFO、40 ms 时间门控和双玩家只读世界；B06-B Draft 将 `SharedWorld` 交给内部 `RoomGameLoop`，在同一次 CAS 执行权内移动并复制快照。内部 `commitStart()`、`openLoop()`、`tickOnce()` 尚无生产调用链；世界推进发生在共享业务锁外。不得在 `tickOnce()` 返回后重放 `inputs()`。
+B06-C 的 `RoomMatchService` 从真实 WAITING 房间捕获候选，在锁外准备 `SharedWorld`、loop 和预登记任务。按双方授权段号顺序取得锁并查库，最后在 `connections → rooms` 复核原房间版本、READY、绑定和期限，一次发布 RUNNING、matchId、loop、内部开始事件和调度资格。世界计算及复制快照在同房 CAS 内、共享 Monitor 外执行。每步仅使用原批次，`TickResult.inputs()` 用于诊断。
 
-**以下是 B06-C/D、B07、B09/B10 的目标设计，并非当前已接通能力：**
+内部结果在同一 RoomManager Monitor 内检查当前运行时、递增 tick 并入队。终止封闭结果接纳后回收运行时，已准入的计算可以返回，其迟到结果被拒绝。服务关闭与发布在同一边界排序，取消和执行器关闭在业务锁外。详见 [B06-C 源码指南](server/B06_C_MATCH_LIFECYCLE_GUIDE.md)。
+
+### B06-D、B07、B09、B10 后续设计
 
 WebSocket 线程解析消息、验证连接身份和房间成员资格，把校验过的有界指令入队。由每个房间的逻辑执行者统一处理房间状态、玩家输入、生成、移动、碰撞和结算。多个房间可共用调度线程池，同一房间的步进须串行。准备、退出、断线和重连等状态变更也交由该执行者处理。
 

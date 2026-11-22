@@ -15,7 +15,8 @@ final class GameRoom {
     final LinkedHashMap<UUID, Member> members = new LinkedHashMap<>();
     private RoomPhase phase = RoomPhase.WAITING;
     private String matchId;
-    RoomGameLoop loop;
+    long lobbyRevision;
+    RoomMatch match;
 
     GameRoom(RoomManager owner, String roomId, UUID hostPlayerId, String difficulty) {
         this.owner = owner;
@@ -59,21 +60,23 @@ final class GameRoom {
         }
     }
 
-    // 只能由 Manager 的提交入口调用；初始化必须在业务锁外完成，matchId 本身不证明战场存在。
-    void startAfterInitialization(UUID requesterId, WebSocketSession session,
-            String initializedMatchId) {
-        checkStartConditions(requesterId, session);
-        if (initializedMatchId == null || initializedMatchId.isBlank()) {
-            throw RoomManager.error("INVALID_INPUT", "已初始化对局的标识不能为空");
+    // Only RoomManager may publish after final lobby, authorization and scheduling checks.
+    void start(RoomMatch prepared) {
+        requireOwnerLock();
+        requireTransition(RoomPhase.RUNNING);
+        if (prepared == null || prepared.room != this || !roomId.equals(prepared.loop.roomId)
+                || prepared.task == null) {
+            throw RoomManager.error("INVALID_STATE", "开局缺少当前房间的已登记运行资源");
         }
-        matchId = initializedMatchId;
+        match = prepared;
+        matchId = prepared.loop.matchId;
         phase = RoomPhase.RUNNING;
         for (Member member : members.values()) {
             member.ready = false;
         }
     }
 
-    // 仅供未来权威战场的结束事件调用，客户端没有此入口。
+    // The manager closes the result inlet in the same critical section as this transition.
     void finish(String expectedMatchId) {
         requireOwnerLock();
         requireTransition(RoomPhase.FINISHED);
@@ -87,6 +90,7 @@ final class GameRoom {
         requireOwnerLock();
         requireTransition(RoomPhase.CLOSED);
         phase = RoomPhase.CLOSED;
+        match = null;
         members.clear();
     }
 

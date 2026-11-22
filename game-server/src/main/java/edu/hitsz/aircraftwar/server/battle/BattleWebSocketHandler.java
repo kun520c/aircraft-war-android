@@ -78,7 +78,7 @@ public class BattleWebSocketHandler extends TextWebSocketHandler {
                     requireUnexpired(deadline);
                     expireRooms();
                     requireUnexpired(deadline);
-                    previous[0] = connections.replace(player.playerId(), session, deadline);
+                    previous[0] = connections.replace(player, session, deadline);
                     if (previous[0] != null && previous[0] != session) {
                         broadcast(rooms.disconnected(player.playerId(), previous[0]));
                     }

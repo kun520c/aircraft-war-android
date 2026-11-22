@@ -202,20 +202,41 @@ public class AuthTransactions {
      */
     public void withActiveAccess(AuthenticatedPlayer player, Consumer<Instant> operation) {
         coordinator.forPlayer(player.playerId(), () -> {
-            AuthRows.Access access = mapper.access(player.accessHash());
-            if (access == null || !access.playerId().equals(player.playerId().toString())
-                    || !access.sessionId().equals(player.sessionId().toString())
-                    || access.authVersion() != player.authVersion()) {
-                throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
-            }
-            Instant deadline = access.accessExpiresAt().toInstant(ZoneOffset.UTC);
-            Instant sessionDeadline = access.expiresAt().toInstant(ZoneOffset.UTC);
-            if (sessionDeadline.isBefore(deadline)) deadline = sessionDeadline;
-            if (player.accessExpiresAt().isBefore(deadline)) deadline = player.accessExpiresAt();
-            if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
-            operation.accept(deadline);
+            operation.accept(requireActiveAccess(player));
             return null;
         });
+    }
+
+    /** Candidate construction must run outside both the authorization boundary and any DB transaction. */
+    public void requireOutsideAuthorizationBoundary() {
+        coordinator.requireOutsideBoundary();
+    }
+
+    /** Final match admission. Both Access queries and the in-memory commit share both player locks. */
+    public void withActiveMatchAccess(AuthenticatedPlayer host, AuthenticatedPlayer guest,
+            Consumer<Instant> operation) {
+        coordinator.forMatchPlayers(host.playerId(), guest.playerId(), () -> {
+            Instant hostDeadline = requireActiveAccess(host);
+            Instant guestDeadline = requireActiveAccess(guest);
+            operation.accept(hostDeadline.isBefore(guestDeadline) ? hostDeadline : guestDeadline);
+            return null;
+        });
+    }
+
+    // Only called under the corresponding player authorization lock, before taking business monitors.
+    private Instant requireActiveAccess(AuthenticatedPlayer player) {
+        AuthRows.Access access = mapper.access(player.accessHash());
+        if (access == null || !access.playerId().equals(player.playerId().toString())
+                || !access.sessionId().equals(player.sessionId().toString())
+                || access.authVersion() != player.authVersion()) {
+            throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+        }
+        Instant deadline = access.accessExpiresAt().toInstant(ZoneOffset.UTC);
+        Instant sessionDeadline = access.expiresAt().toInstant(ZoneOffset.UTC);
+        if (sessionDeadline.isBefore(deadline)) deadline = sessionDeadline;
+        if (player.accessExpiresAt().isBefore(deadline)) deadline = player.accessExpiresAt();
+        if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+        return deadline;
     }
 
     /** Trusted in-process administrative entry; deliberately not exposed as an unauthenticated HTTP route.

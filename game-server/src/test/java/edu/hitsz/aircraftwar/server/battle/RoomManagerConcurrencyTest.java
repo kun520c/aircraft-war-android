@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,10 +23,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-// 通过实际 Manager 内部入口验证同步。matchId 是规则测试夹具，没有真实战场或网络开局。
+// Exercise the production publication boundary with a manually driven test scheduler.
 class RoomManagerConcurrencyTest {
     private final MutableClock clock = new MutableClock();
     private final RoomManager rooms = new RoomManager(clock);
+    private final ConnectionRegistry connections = new ConnectionRegistry();
+    private final RoomMatchService matches = MatchTestSupport.manualService(connections, rooms);
     private final AuthenticatedPlayer host = player("房主");
     private final AuthenticatedPlayer guest = player("队友");
     private final WebSocketSession hostSession = openSession();
@@ -44,7 +47,7 @@ class RoomManagerConcurrencyTest {
             });
             var start = executor.submit(() -> {
                 await(cancelled);
-                return attempt(() -> rooms.commitStart(host.playerId(), hostSession, id, "test-match"));
+                return attempt(() -> matches.start(id, hostSession));
             });
             assertThat(cancel.get(5, TimeUnit.SECONDS).state().state()).isEqualTo("WAITING");
             assertThat(start.get(5, TimeUnit.SECONDS)).isEqualTo("INVALID_STATE");
@@ -66,16 +69,19 @@ class RoomManagerConcurrencyTest {
         CountDownLatch releaseCheck = new CountDownLatch(1);
         CountDownLatch cancelAttempted = new CountDownLatch(1);
         AtomicReference<Thread> cancellingThread = new AtomicReference<>();
+        AtomicInteger checks = new AtomicInteger();
         when(guestSession.isOpen()).thenAnswer(invocation -> {
             // 到这里房主 ready 已检查；取消房主准备正是可能使已检查条件失效的写入。
             assertThat(Thread.holdsLock(rooms)).as("final check owns the Manager monitor").isTrue();
-            checkingGuest.countDown();
-            await(releaseCheck);
+            if (checks.incrementAndGet() == 2) {
+                checkingGuest.countDown();
+                await(releaseCheck);
+            }
             return true;
         });
         var executor = Executors.newFixedThreadPool(2);
         try {
-            var start = executor.submit(() -> rooms.commitStart(host.playerId(), hostSession, id, "test-match"));
+            var start = executor.submit(() -> matches.start(id, hostSession));
             await(checkingGuest);
             var cancel = executor.submit(() -> {
                 cancellingThread.set(Thread.currentThread());
@@ -86,11 +92,13 @@ class RoomManagerConcurrencyTest {
             assertBlockedOnManager(cancellingThread.get(), cancel);
             releaseCheck.countDown();
 
-            var started = start.get(5, TimeUnit.SECONDS).state();
-            assertThat(started.state()).isEqualTo("RUNNING");
-            assertThat(started.members()).allMatch(member -> !member.ready());
+            var started = start.get(5, TimeUnit.SECONDS);
+            synchronized (rooms) {
+                assertThat(started.room.phase()).isEqualTo(RoomPhase.RUNNING);
+                assertThat(started.room.members.values()).allMatch(member -> !member.ready);
+            }
             assertThat(cancel.get(5, TimeUnit.SECONDS)).isEqualTo("INVALID_STATE");
-            assertOwnedRoom(id, RoomPhase.RUNNING, "test-match");
+            assertOwnedRoom(id, RoomPhase.RUNNING, rooms.currentMatch(id).loop.matchId);
         } finally {
             releaseCheck.countDown();
             executor.shutdownNow();
@@ -101,12 +109,13 @@ class RoomManagerConcurrencyTest {
     void concurrentStartCommitsKeepExactlyOneMatchAndBothIndexes() throws Exception {
         String id = readyRoom();
         var results = race(
-                () -> rooms.commitStart(host.playerId(), hostSession, id, "first-match"),
-                () -> rooms.commitStart(host.playerId(), hostSession, id, "second-match"));
+                () -> matches.start(id, hostSession),
+                () -> matches.start(id, hostSession));
 
         assertThat(results).containsExactlyInAnyOrder("OK", "INVALID_STATE");
-        String winner = results.get(0).equals("OK") ? "first-match" : "second-match";
-        assertOwnedRoom(id, RoomPhase.RUNNING, winner);
+        assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Started.class, started ->
+                assertOwnedRoom(id, RoomPhase.RUNNING, started.matchId()));
+        assertThat(MatchTestSupport.poll(rooms)).isNull();
     }
 
     @ParameterizedTest
@@ -114,7 +123,7 @@ class RoomManagerConcurrencyTest {
     void closeAndStartRespectWhicheverCompletedFirst(boolean closeFirst) throws Exception {
         String id = readyRoom();
         Runnable close = () -> rooms.leave(host.playerId(), hostSession, id);
-        Runnable start = () -> rooms.commitStart(host.playerId(), hostSession, id, "test-match");
+        Runnable start = () -> matches.start(id, hostSession);
         CountDownLatch firstCompleted = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
@@ -128,7 +137,7 @@ class RoomManagerConcurrencyTest {
                 return attempt(closeFirst ? start : close);
             });
             assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("OK");
-            assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo(closeFirst ? "NOT_IN_ROOM" : "INVALID_STATE");
+            assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo("INVALID_STATE");
             assertCloseOrStartResult(id, closeFirst);
         } finally {
             firstCompleted.countDown();
@@ -141,33 +150,28 @@ class RoomManagerConcurrencyTest {
         String id = readyRoom();
         var results = race(
                 () -> rooms.leave(host.playerId(), hostSession, id),
-                () -> rooms.commitStart(host.playerId(), hostSession, id, "test-match"));
+                () -> matches.start(id, hostSession));
         boolean closed = results.get(0).equals("OK");
         assertThat(results).containsExactlyElementsOf(closed
-                ? List.of("OK", "NOT_IN_ROOM") : List.of("INVALID_STATE", "OK"));
+                ? List.of("OK", "INVALID_STATE") : List.of("INVALID_STATE", "OK"));
         assertCloseOrStartResult(id, closed);
     }
 
     @Test
     void internalEntriesRecheckIdentityAndFinishOnlyTheCurrentMatch() {
         String id = readyRoom();
-        assertThat(attempt(() -> rooms.commitStart(guest.playerId(), guestSession, id, "test-match")))
-                .isEqualTo("INVALID_STATE");
-        assertThat(attempt(() -> rooms.commitStart(UUID.randomUUID(), hostSession, id, "test-match")))
-                .isEqualTo("NOT_IN_ROOM");
-        assertThat(attempt(() -> rooms.commitStart(host.playerId(), openSession(), id, "test-match")))
-                .isEqualTo("INVALID_STATE");
-        assertThat(attempt(() -> rooms.commitStart(host.playerId(), hostSession, id, " ")))
-                .isEqualTo("INVALID_INPUT");
-        assertThat(attempt(() -> rooms.finishMatch(id, "test-match"))).isEqualTo("INVALID_STATE");
+        assertThat(attempt(() -> matches.start(id, guestSession))).isEqualTo("INVALID_STATE");
+        assertThat(attempt(() -> matches.start(id, openSession()))).isEqualTo("INVALID_STATE");
+        assertThat(attempt(() -> matches.start(id, null))).isEqualTo("INVALID_STATE");
+        assertThat(matches.finish(null)).isFalse();
         assertOwnedRoom(id, RoomPhase.WAITING, null);
 
-        rooms.commitStart(host.playerId(), hostSession, id, "test-match");
-        assertThat(attempt(() -> rooms.finishMatch(id, "stale-match"))).isEqualTo("INVALID_STATE");
-        assertOwnedRoom(id, RoomPhase.RUNNING, "test-match");
-        assertThat(rooms.finishMatch(id, "test-match").state().state()).isEqualTo("FINISHED");
-        assertThat(attempt(() -> rooms.finishMatch(id, "test-match"))).isEqualTo("INVALID_STATE");
-        assertOwnedRoom(id, RoomPhase.FINISHED, "test-match");
+        var started = matches.start(id, hostSession);
+        assertOwnedRoom(id, RoomPhase.RUNNING, started.loop.matchId);
+        assertThat(matches.finish(started)).isTrue();
+        assertThat(matches.finish(started)).isFalse();
+        assertThat(started.room.phase()).isEqualTo(RoomPhase.CLOSED);
+        assertThat(rooms.currentMatch(id)).isNull();
     }
 
     private void assertCloseOrStartResult(String id, boolean closed) {
@@ -181,7 +185,7 @@ class RoomManagerConcurrencyTest {
             rooms.create(host, hostSession, "EASY");
             rooms.create(guest, guestSession, "HARD");
         } else {
-            assertOwnedRoom(id, RoomPhase.RUNNING, "test-match");
+            assertOwnedRoom(id, RoomPhase.RUNNING, rooms.currentMatch(id).loop.matchId);
             assertThat(attempt(() -> rooms.create(host, hostSession, "EASY"))).isEqualTo("INVALID_STATE");
             assertThat(attempt(() -> rooms.create(guest, guestSession, "HARD"))).isEqualTo("INVALID_STATE");
         }
@@ -200,6 +204,11 @@ class RoomManagerConcurrencyTest {
             assertThat(room.phase()).isEqualTo(phase);
             assertThat(room.matchId()).isEqualTo(matchId);
             assertThat(room.members).containsOnlyKeys(host.playerId(), guest.playerId());
+            if (phase == RoomPhase.RUNNING) {
+                assertThat(room.match.state).isEqualTo(RoomMatch.State.ACTIVE);
+                assertThat(room.match.task).isNotNull();
+                assertThat(rooms.isCurrentLoop(room.match.loop)).isTrue();
+            }
         }
     }
 
@@ -259,6 +268,8 @@ class RoomManagerConcurrencyTest {
     }
 
     private String readyRoom() {
+        MatchTestSupport.register(connections, host, hostSession);
+        MatchTestSupport.register(connections, guest, guestSession);
         String id = rooms.create(host, hostSession, "MEDIUM").roomId();
         rooms.join(guest, guestSession, id);
         rooms.ready(host.playerId(), hostSession, id, true);
