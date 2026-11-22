@@ -4,7 +4,7 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-**当前进度（2026-11-19）**　本分支 `refactor/r3-auto-resume` 基于 R2 的单 Token 内存会话。用原有效 Token 重新握手即可回到原大厅、继续控制原飞机，或直接收到原局自然结算。没有可恢复内容时收到 `IDLE`。后端沿用 WebSocket v1，Android 双真机、R4/R5 和 B10 仍待完成。[R3 源码指南](docs/server/R3_握手自动恢复.md) · [协议与样例](docs/PROTOCOL.md#r3-auto-recovery) · [测试收据](docs/server/GIT_INTEGRATION_TRACKER.md#r3-integration)
+**当前进度（2026-11-20）**　R4-B、R4-C 已在 Draft #33 完成后端验收。每局只计算一次世界，两个连接各自排队、各自发送。Android 连接 `/ws/v2/battle`，首次收到一条 RUNNING 即可画出完整战场。正式 R4 评审与 R5 最终验收是下一步，双真机和 B10 排行榜另行验收。[Android 消息示例](docs/server/R4-C_WebSocket_v2_STATE与Android接入.md) · [源码指南](docs/server/R4-B_直接投递源码指南.md) · [测试收据](docs/server/R4_完整重构交付与测试收据.md)
 
 **R1 移动规则**　R1 已在 `refactor/r1-movement-recovery` 实现，直接基线为 B09 的 `59b07c1`。游戏步采纳的 MOVE 持续生效，松杆回中后停车。掉线会清除待处理操作，飞机继续沿最后已生效的方向移动。见 [R1 Draft PR #30](https://github.com/kun520c/aircraft-war-android/pull/30)。
 
@@ -21,7 +21,7 @@
 
 使用 JDK 21 运行 Gradle。Android 工程还需 Android SDK Platform 36 与 Build Tools 35.0.0。以下命令从仓库根目录执行，服务端启动后可在另一个终端检查健康状态。
 
-服务端通过 MyBatis、MySQL、Flyway 和 Spring 事务保存账号。测试会自动创建隔离 MySQL 容器，启动服务需要显式提供开发库和迁移账号。两位玩家各自注册并登录后建房，双方 READY，由房主发送 START_GAME。配置见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)，当前认证源码与测试见 [R2 单 Token](docs/server/R2_单Token认证.md)。
+服务端通过 MyBatis、MySQL、Flyway 和 Spring 事务保存账号。测试会自动创建隔离 MySQL 容器，启动服务需要显式提供开发库和迁移账号。两位玩家各自注册并登录后建房，双方 READY，由房主发送 START。配置见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)，当前认证源码与测试见 [R2 单 Token](docs/server/R2_单Token认证.md)。
 
 ```sh
 (cd game-core && ./gradlew build)
@@ -36,7 +36,7 @@ Windows 使用各模块的 `gradlew.bat`。请从整个仓库的 Clone 打开模
 ## 项目文档
 
 - [中文文档导航（全部主题和阶段入口）](docs/文档导航.md)
-- [B09 运行中断线恢复与安全续战](docs/server/B09_运行中断线恢复与安全续战.md)
+- [历史 B09 运行中断线恢复与安全续战](docs/server/B09_运行中断线恢复与安全续战.md)
 
 - [Java 后端工程亮点、技术难题与设计决策档案](docs/server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)
 - [Java 后端开发进度、阶段安排与待办跟踪](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)

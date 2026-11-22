@@ -11,6 +11,6 @@ class OnlineAuthorizationDatabaseFailureTest extends OnlineAuthorizationSupport 
     void stoppedOwnedMySqlAllowsExistingConnectionRoomCommand() throws Exception {
         Client client = connect(account("s1_database"), "");
         database.stop();
-        assertRoom(exchange(client, command("CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
+        assertRoom(exchange(client, command("CREATE", null, 1, "{\"difficulty\":\"EASY\"}")), "WAITING", 1);
     }
 }

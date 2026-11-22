@@ -28,6 +28,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
+import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
@@ -412,7 +413,7 @@ class RoomGameLoopTest {
             assertThat(host.session().isOpen()).isTrue();
             rejected("INVALID_STATE", () -> room.loop().submit(move(room, host, 2)));
             var binding = connections.binding(host.id());
-            rooms.connected(binding, true, clock.instant());
+            rooms.connected(binding, true);
             room.loop().submit(PlayerInput.move(room.id(), room.loop().matchId, binding, 1, 0, -1));
         });
         assertThat(result.status()).isEqualTo(Status.ADVANCED);
@@ -579,31 +580,29 @@ class RoomGameLoopTest {
         handler.afterConnectionEstablished(pilot.session());
         String roomId = rooms.create(pilot.player(), "EASY").roomId();
 
-        handler.handleTextMessage(pilot.session(), command("START_GAME", roomId, 1, "{}"));
-        handler.handleTextMessage(pilot.session(), command("MOVE_INPUT", roomId, 2,
+        handler.handleTextMessage(pilot.session(), command("START", roomId, 1, "{}"));
+        handler.handleTextMessage(pilot.session(), command("MOVE", null, 2,
                 "{\"matchId\":\"test-match\",\"axisX\":0.6,\"axisY\":-0.8}"));
-        handler.handleTextMessage(pilot.session(), command("ACTION_INPUT", roomId, 3,
-                "{\"matchId\":\"test-match\",\"action\":\"DASH\"}"));
+        handler.handleTextMessage(pilot.session(), command("DASH", null, 3,
+                "{\"matchId\":\"test-match\"}"));
 
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5))
                 .until(() -> handler.senderIdle(pilot.session()));
         var responses = ArgumentCaptor.forClass(TextMessage.class);
         verify(pilot.session(), times(4)).sendMessage(responses.capture());
-        assertThat(json.readTree(responses.getAllValues().getFirst().getPayload()).path("type").asText()).isEqualTo("IDLE");
+        assertThat(kind(json.readTree(responses.getAllValues().getFirst().getPayload()))).isEqualTo("IDLE");
         for (int index = 1; index < responses.getAllValues().size(); index++) {
             var response = json.readTree(responses.getAllValues().get(index).getPayload());
-            assertThat(response.path("type").asText()).isEqualTo("ERROR");
-            assertThat(response.path("payload").path("code").asText()).isEqualTo("INVALID_STATE");
-            assertThat(response.path("payload").path("requestSeq").longValue()).isEqualTo((long) index);
+            assertThat(kind(response)).isEqualTo("ERROR");
+            assertThat(response.path("code").asText()).isEqualTo("INVALID_STATE");
+            assertThat(response.path("requestSeq").longValue()).isEqualTo((long) index);
         }
         assertThat(rooms.ready(pilot.id(), pilot.session(), roomId, false).state().state()).isEqualTo("WAITING");
         handler.close();
     }
 
     private TextMessage command(String type, String roomId, long seq, String payload) {
-        return new TextMessage("""
-                {"version":1,"type":"%s","roomId":"%s","playerId":null,"seq":%d,"tick":null,"payload":%s}
-                """.formatted(type, roomId, seq, payload));
+        return new TextMessage(BattleWire.command(type, roomId, seq, payload));
     }
 
     private Battle runningRoom() {
@@ -639,12 +638,9 @@ class RoomGameLoopTest {
         assertThat(stopped.status()).isEqualTo(Status.STOPPED);
         assertThat(stopped.tick()).isEqualTo(expectedTick + 1);
         assertThat(stopped.snapshot()).isNull();
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Started.class);
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOf(MatchEvent.Snapshot.class);
-        assertThat(MatchTestSupport.poll(rooms)).isInstanceOfSatisfying(MatchEvent.Ended.class, event -> {
-            assertThat(event.reason()).isEqualTo(MatchEvent.EndReason.RECONNECT_TIMEOUT);
-            assertThat(event.result().leaderboardEligible()).isFalse();
-        });
+        assertThat(room.match().result.reason()).isEqualTo(MatchResult.EndReason.RECONNECT_TIMEOUT);
+        assertThat(room.match().result.leaderboardEligible()).isFalse();
+        assertThat(room.match().result.finalTick()).isEqualTo(expectedTick + 1);
     }
 
     private String readyRoom(Pilot host, Pilot guest) {

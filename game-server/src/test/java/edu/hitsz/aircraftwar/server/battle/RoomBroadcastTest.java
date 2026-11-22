@@ -22,6 +22,7 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
+import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -104,7 +105,7 @@ class RoomBroadcastTest {
                 assertThat(sending.await(5, TimeUnit.SECONDS)).isTrue();
                 // A 的网络发送仍阻塞时，B 能完成状态更新和自己的发送。
                 executor.submit(() -> send(guest, "READY", id, 2, "{\"ready\":true}")).get(5, TimeUnit.SECONDS);
-                assertThat(guest.messages.getLast().path("payload").path("members"))
+                assertThat(guest.messages.getLast().path("members"))
                         .allMatch(member -> member.path("ready").asBoolean());
             } finally {
                 release.countDown();
@@ -113,8 +114,8 @@ class RoomBroadcastTest {
         }
         assertSequence(host, 5);
         assertSequence(guest, 4);
-        assertThat(host.messages.get(3).path("payload").path("members").get(1).path("ready").asBoolean()).isFalse();
-        assertThat(host.messages.get(4).path("payload").path("members").get(1).path("ready").asBoolean()).isTrue();
+        assertThat(host.messages.get(3).path("members").get(1).path("ready").asBoolean()).isFalse();
+        assertThat(host.messages.get(4).path("members").get(1).path("ready").asBoolean()).isTrue();
     }
 
     @Test
@@ -132,8 +133,8 @@ class RoomBroadcastTest {
         }
         assertSequence(host, 153);
         assertSequence(guest, 152);
-        assertThat(host.messages).noneMatch(message -> message.path("type").asText().equals("ERROR"));
-        assertThat(guest.messages).noneMatch(message -> message.path("type").asText().equals("ERROR"));
+        assertThat(host.messages).noneMatch(message -> kind(message).equals("ERROR"));
+        assertThat(guest.messages).noneMatch(message -> kind(message).equals("ERROR"));
     }
 
     @Test
@@ -147,10 +148,10 @@ class RoomBroadcastTest {
                 .untilAsserted(() -> assertThat(registry.find(guest.id)).isNull());
         idle(host);
         assertThat(registry.find(host.id)).isSameAs(host.session);
-        assertThat(host.messages.getLast().path("payload").path("members").get(1).path("connected").asBoolean()).isFalse();
+        assertThat(host.messages.getLast().path("members").get(1).path("online").asBoolean()).isFalse();
         verify(host.session, never()).close(any());
         send(host, "PING", null, 3, "{}");
-        assertThat(host.messages.getLast().path("type").asText()).isEqualTo("PONG");
+        assertThat(kind(host.messages.getLast())).isEqualTo("PONG");
     }
 
     @Test
@@ -162,12 +163,12 @@ class RoomBroadcastTest {
         idle(guest);
         assertThat(guest.messages.getFirst().path("roomId").asText()).isEqualTo(id);
         int oldCount = oldGuest.messages.size();
-        send(oldGuest, "LEAVE_ROOM", id, 2, "{}");
+        send(oldGuest, "LEAVE", id, 2, "{}");
         handler.afterConnectionClosed(oldGuest.session, CloseStatus.NORMAL);
         send(guest, "READY", id, 1, "{\"ready\":true}");
         assertThat(oldGuest.messages).hasSize(oldCount);
         idle(host);
-        assertThat(host.messages.getLast().path("payload").path("members").get(1).path("connected").asBoolean()).isTrue();
+        assertThat(host.messages.getLast().path("members").get(1).path("online").asBoolean()).isTrue();
         int sent = guest.messages.size();
         when(guest.session.isOpen()).thenReturn(false);
         send(host, "READY", id, 2, "{\"ready\":true}");
@@ -190,10 +191,10 @@ class RoomBroadcastTest {
         clock.advance(Duration.ofSeconds(10));
         replacement = client(guest.id);
         idle(replacement); idle(host);
-        assertThat(replacement.messages.getLast().path("type").asText()).isEqualTo("IDLE");
-        assertThat(host.messages.getLast().path("payload").path("members")).hasSize(1);
-        send(replacement, "JOIN_ROOM", id, 1, "{}");
-        assertThat(replacement.messages.getLast().path("payload").path("members")).hasSize(2);
+        assertThat(kind(replacement.messages.getLast())).isEqualTo("IDLE");
+        assertThat(host.messages.getLast().path("members")).hasSize(1);
+        send(replacement, "JOIN", id, 1, "{}");
+        assertThat(replacement.messages.getLast().path("members")).hasSize(2);
     }
 
     @Test
@@ -224,7 +225,7 @@ class RoomBroadcastTest {
         verify(host.session).close(new CloseStatus(1013, "Send queue full"));
         assertThat(registry.find(host.id)).isNull();
         assertThat(registry.find(guest.id)).isSameAs(guest.session);
-        assertThat(guest.messages.getLast().path("payload").path("members").get(0).path("connected").asBoolean()).isFalse();
+        assertThat(guest.messages.getLast().path("members").get(0).path("online").asBoolean()).isFalse();
     }
 
     private Void sendBatch(Client client, String roomId, CountDownLatch start) throws Exception {
@@ -243,14 +244,14 @@ class RoomBroadcastTest {
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5))
                 .untilAsserted(() -> assertThat(client.messages).hasSize(count));
         for (int index = 0; index < count; index++) {
-            assertThat(client.messages.get(index).path("seq").asLong()).isEqualTo(index + 1);
+            assertThat(kind(client.messages.get(index))).isIn("PONG", "WAITING", "IDLE");
         }
     }
 
     private String joined(Client host, Client guest) {
-        send(host, "CREATE_ROOM", null, 1, "{\"difficulty\":\"EASY\"}");
+        send(host, "CREATE", null, 1, "{\"difficulty\":\"EASY\"}");
         String id = host.messages.getLast().path("roomId").asText();
-        send(guest, "JOIN_ROOM", id, 1, "{}");
+        send(guest, "JOIN", id, 1, "{}");
         return id;
     }
 
@@ -260,9 +261,7 @@ class RoomBroadcastTest {
     }
 
     private void handle(Client client, String type, String roomId, long seq, String payload) {
-        String request = "{\"version\":1,\"type\":\"" + type + "\",\"roomId\":"
-                + (roomId == null ? "null" : "\"" + roomId + "\"")
-                + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}";
+        String request = BattleWire.command(type, roomId, seq, payload);
         handler.handleTextMessage(client.session, new TextMessage(request));
     }
 

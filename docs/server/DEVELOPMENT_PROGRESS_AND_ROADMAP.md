@@ -1,14 +1,12 @@
 # 飞机大战 Java 后端｜开发进度、阶段安排与待办跟踪
 
-最后更新：2026-11-19（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[协议草案](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
+最后更新：2026-11-20（北京时间）。本页长期维护后端状态和验收证据。任务编号及课程验收以[任务分工](../WORK_SPLIT.md)和[课程需求](../REQUIREMENTS.md)为准，客户端消息以[运行协议](../PROTOCOL.md)为准，设计和问题沿用[工程档案](ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)的稳定 ID。
 
 新对话接手入口：[D02 工程交接包](../handoff/2026-11-15-d02-chatgpt/HANDOFF_INDEX.md)。交接包是 2026-11-15 的基线快照；后续阶段仍以本页、协议、工程档案和实时 Git 状态持续维护。
 
-**当前状态（2026-11-19）**　R1 移动与断线规则已实现，基线为 B09 Draft #29 的 `59b07c1`。当前学习入口是[普通方向的归属](../ARCHITECTURE.md#r1-movement)和[客户端移动契约](../PROTOCOL.md#r1-movement)。
+**当前状态（2026-11-20）**　R4-B 与 C 的后端状态为 DONE_DRAFT。R4-B 在 v1 上独立通过开局、终局、慢写与停机门槛。当前分支已切换到单一战斗路径 /ws/v2/battle，原登录自动恢复，正常 RUNNING 接回只需一帧。下一里程碑为 R4 正式评审及 R5 验收；R5 尚未开始，B10 成绩存储待开发，Android 双真机待验收。
 
-R3 基于 R2 Draft #31。相同有效会话自动恢复大厅或原局，离线期间自然结束可在期限内直接领取结果。R4/R5、B10 和 Android 双真机待验收。[R3 源码学习指南](R3_握手自动恢复.md)
-
-[中文文档导航](../文档导航.md) · [B09 指南与测试证据](B09_运行中断线恢复与安全续战.md) · [Git 当前收据](GIT_INTEGRATION_TRACKER.md#r3-integration)
+[源码指南](R4-B_直接投递源码指南.md) · [当前 Android 协议](R4-C_WebSocket_v2_STATE与Android接入.md) · [阶段测试与容量](R4_完整重构交付与测试收据.md) · [Git 收据](GIT_INTEGRATION_TRACKER.md#r4-integration)
 
 ## 1. 状态和证据口径
 

@@ -123,5 +123,5 @@ B07 补完整 DASH、共享敌机/子弹/道具/Boss、碰撞/伤害归属及权
 
 1. [BattleWebSocketHandler](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java)：沿 processMessage → processBusiness → Deferred → executeDeferred 解释为什么认领 seq 后必须退出授权/连接锁，又为什么必须最终重验 Binding。
 2. [RoomMatchService / RoomManager](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java)：沿 start/publishMatch/cancelParticipant/endMatch 解释双人最终授权、原子上下文保存与 FINISHED→CLOSED；结合 claimedLeave 与 concurrentClaimedStarts 复现旧代际拒绝。
-3. [MatchEventDispatcher / BattleNetworkDto](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchEventDispatcher.java)：解释单消费者、锁外映射、故障隔离、上下文回收及真实字段边界，演示主链中领域快照没有直接作为正式协议输出。
+3. [MatchEventDispatcher / BattleNetworkDto](https://github.com/kun520c/aircraft-war-android/blob/a0c1a6fa370b8f28c173f3785cfa37e3bd7a2c4b/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchEventDispatcher.java)：解释单消费者、锁外映射、故障隔离、上下文回收及真实字段边界，演示主链中领域快照没有直接作为正式协议输出。
 4. [BattleNetworkConcurrencyTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkConcurrencyTest.java)：用门闩复现出队后结束、发送阻塞、积压与同 Session 新 Binding；回到 Handler drain 解释唯一发送者、全连接 seq 和同锁释放，重放退化红绿。

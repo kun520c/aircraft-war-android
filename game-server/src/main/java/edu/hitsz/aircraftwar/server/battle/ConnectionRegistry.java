@@ -50,24 +50,28 @@ public class ConnectionRegistry {
     synchronized boolean invalidateBattleAccess(UUID playerId, WebSocketSession session) {
         Binding current = binding(playerId);
         if (current == null || current.session() != session || current.player() == null) return false;
-        connections.put(playerId, new Binding(session, null));
+        connections.put(playerId, new Binding(session, null, null));
         return true;
     }
 
     // Read-only lookup also used under the room lock. Never acquire the connection monitor here.
     WebSocketSession transport(AuthenticatedPlayer owner) {
         Binding current = binding(owner.playerId());
-        return current != null && current.player() == owner && current.session().isOpen() ? current.session() : null;
+        return current != null && current.player() == owner && !current.outbox().closed() && current.session().isOpen() ? current.session() : null;
     }
 
     Binding battleAccess(UUID playerId, WebSocketSession session, Instant now) {
         Binding binding = connections.get(playerId);
-        if (binding == null || binding.session() != session || binding.player() == null || !session.isOpen()) return null;
+        if (binding == null || binding.session() != session || binding.player() == null || binding.outbox().closed() || !session.isOpen()) return null;
         return now.isBefore(binding.player().expiresAt()) ? binding : null;
     }
 
     // Queued inputs compare binding identity, even if a session object is registered again.
-    record Binding(WebSocketSession session, AuthenticatedPlayer player) { }
+    record Binding(WebSocketSession session, AuthenticatedPlayer player, ConnectionOutbox outbox) {
+        Binding(WebSocketSession session, AuthenticatedPlayer player) {
+            this(session, player, player == null ? null : new ConnectionOutbox());
+        }
+    }
 
     static void close(WebSocketSession session, CloseStatus status) {
         try {

@@ -105,7 +105,7 @@ class RoomManagerTest {
         rejected("INVALID_STATE", () -> rooms.ready(guest.playerId(), replacement, id, true));
         clock.advance(Duration.ofMillis(29_999));
         connections.replace(new ConnectionRegistry.Binding(replacement, guest));
-        var resumed = rooms.connected(connections.binding(guest.playerId()), false, clock.instant());
+        var resumed = rooms.connected(connections.binding(guest.playerId()), false);
         assertThat(resumed.recipients()).containsExactly(hostSession, replacement);
         assertThat(resumed.state().members()).allMatch(GameRoom.MemberView::connected);
         assertThat(MatchTestSupport.disconnect(rooms, connections, guest.playerId(), guestSession)).isNull();
@@ -128,7 +128,7 @@ class RoomManagerTest {
         assertThat(updates.getFirst().state().members()).hasSize(1).allMatch(member -> !member.ready());
         assertThat(rooms.expireDisconnected()).isEmpty();
         connections.replace(new ConnectionRegistry.Binding(guestSession, guest));
-        assertThat(rooms.connected(connections.binding(guest.playerId()), false, clock.instant())).isNull();
+        assertThat(rooms.connected(connections.binding(guest.playerId()), false)).isNull();
         rooms.join(guest, id);
     }
 

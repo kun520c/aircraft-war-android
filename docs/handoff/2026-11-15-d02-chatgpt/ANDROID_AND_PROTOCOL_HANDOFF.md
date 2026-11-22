@@ -29,7 +29,7 @@
 
 ## 未来摇杆契约与内部实现的区别
 
-按 [协议的 B06 摇杆条款](../../PROTOCOL.md#b06-joystick-movement)，未来 MOVE payload 以 `matchId`、`axisX`、`axisY` 传方向意图，分量为有限 `[-1,1]`，X 右正、Y 下正，`(0,0)` 回中；客户端不决定权威位置或速度。未来 ACTION/DASH 与 MOVE 的字段互斥。**这些当前均未网络接线，不能据此发送并期待实际移动。**
+按 [协议的 B06 摇杆条款](https://github.com/kun520c/aircraft-war-android/blob/b0d957d7a2442a2890fd0e2205f6674aec89ce17/docs/PROTOCOL.md#b06-joystick-movement)，未来 MOVE payload 以 `matchId`、`axisX`、`axisY` 传方向意图，分量为有限 `[-1,1]`，X 右正、Y 下正，`(0,0)` 回中；客户端不决定权威位置或速度。未来 ACTION/DASH 与 MOVE 的字段互斥。**这些当前均未网络接线，不能据此发送并期待实际移动。**
 
 #23 内部当前取 512×768 逻辑场、40 ms 固定步、240 单位/秒、径向死区 ≤0.1，死区外归一化；同一步每人末条有效 MOVE 决定一次普通位移。250 ms 控制期限从服务端入队算，1000 ms 是排队 TTL；未来 Android 持杆 50 ms 刷新只是联调起点。数值属于当前内部实现或联调提议，手感、网络抖动、快照频率、结束条件及未来契约仍待双方评审；DASH 消费不代表冲刺已实现。用户对中间转向被覆盖的轨迹精度提出过疑问，碰撞和 DASH 实现时应复评。
 

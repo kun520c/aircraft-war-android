@@ -1,14 +1,12 @@
 package edu.hitsz.aircraftwar.server.auth;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import edu.hitsz.aircraftwar.server.battle.BattleWebSocketHandler;
 import edu.hitsz.aircraftwar.server.battle.ConnectionRegistry;
 import edu.hitsz.aircraftwar.server.battle.RoomManager;
 import java.net.URI;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
-import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,17 +17,12 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
+import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 import static org.awaitility.Awaitility.await;
@@ -71,8 +64,8 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
         String text;
         while ((text = client.listener().messages.poll()) != null) {
             JsonNode reply = json.readTree(text);
-            assertThat(reply.path("type").asText()).isEqualTo("ERROR");
-            assertThat(reply.path("payload").path("code").asText()).isEqualTo(code);
+            assertThat(kind(reply)).isEqualTo("ERROR");
+            assertThat(reply.path("code").asText()).isEqualTo(code);
             errors++;
         }
         if (!code.equals("UNAUTHENTICATED")) assertThat(errors).isOne();
@@ -87,22 +80,20 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
     }
 
     protected void assertRoom(JsonNode message, String state, int members) {
-        assertThat(message.size()).isEqualTo(7);
-        assertThat(message.path("type").asText()).isEqualTo("ROOM_STATE");
-        assertThat(message.path("playerId").isNull()).isTrue();
-        assertThat(message.path("tick").isNull()).isTrue();
-        assertThat(message.path("roomId").asText()).matches("[A-Za-z0-9_-]{12}");
-        assertThat(message.path("payload").path("state").asText()).isEqualTo(state);
-        assertThat(message.path("payload").path("members").size()).isEqualTo(members);
-        assertThat(message.path("payload").path("matchId").isNull()).isTrue();
-        assertThat(message.path("payload").path("heartbeatTimeoutMs").asInt()).isEqualTo(30_000);
-        assertThat(message.path("payload").path("reconnectGraceMs").asLong()).isEqualTo(30_000);
+        assertThat(kind(message)).isEqualTo(state);
+        if (state.equals("IDLE")) {
+            assertThat(message.size()).isEqualTo(2);
+            return;
+        }
+        assertThat(message.size()).isEqualTo(6);
+        assertThat(message.required("roomId").asText()).matches("[A-Za-z0-9_-]{12}");
+        assertThat(message.required("difficulty").asText()).isIn("EASY", "MEDIUM", "HARD");
+        assertThat(message.required("members")).hasSize(members);
+        assertThat(message.has("matchId")).isFalse();
     }
 
-    protected static String command(String type, String roomId, long seq, String payload) {
-        return "{\"version\":1,\"type\":\"" + type + "\",\"roomId\":"
-                + (roomId == null ? "null" : "\"" + roomId + "\"")
-                + ",\"playerId\":null,\"seq\":" + seq + ",\"tick\":null,\"payload\":" + payload + "}";
+    protected static String command(String type, String roomId, long seq, String fields) {
+        return edu.hitsz.aircraftwar.server.battle.BattleWire.command(type, roomId, seq, fields);
     }
 
     protected JsonNode account(String username) throws Exception {
@@ -114,10 +105,7 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
     protected Client connect(JsonNode login, String query) throws Exception {
         Client client = openSocket(login, query);
         JsonNode idle = receive(client);
-        assertThat(idle.path("type").asText()).isEqualTo("IDLE");
-        assertThat(idle.path("seq").asLong()).isOne();
-        assertThat(idle.path("roomId").isNull()).isTrue();
-        assertThat(idle.path("payload").isObject() && idle.path("payload").isEmpty()).isTrue();
+        assertRoom(idle, "IDLE", 0);
         return client;
     }
 
@@ -154,7 +142,7 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
     }
 
     protected URI uri(String query) {
-        return URI.create("ws://127.0.0.1:" + port + "/ws/v1/battle" + query);
+        return URI.create("ws://127.0.0.1:" + port + "/ws/v2/battle" + query);
     }
 
     protected JsonNode exchange(Client client, String text) throws Exception {
@@ -168,36 +156,22 @@ public abstract class OnlineAuthorizationSupport extends AuthHttpTestSupport {
         return json.readTree(text);
     }
 
-    protected void assertPong(JsonNode pong, long requestSeq, long serverSeq) {
-        assertThat(pong.size()).isEqualTo(7);
-        assertThat(pong.path("version").intValue()).isEqualTo(1);
-        assertThat(pong.path("type").asText()).isEqualTo("PONG");
-        assertThat(pong.path("roomId").isNull()).isTrue();
-        assertThat(pong.path("playerId").isNull()).isTrue();
-        assertThat(pong.path("tick").isNull()).isTrue();
-        assertThat(pong.path("seq").longValue()).isEqualTo(serverSeq);
-        assertThat(pong.path("payload").size()).isEqualTo(2);
-        assertThat(pong.path("payload").path("requestSeq").longValue()).isEqualTo(requestSeq);
-        assertThat(pong.path("payload").path("serverTimeMs").longValue()).isEqualTo(clock.millis());
+    protected void assertPong(JsonNode frame, long requestSeq) {
+        assertThat(kind(frame)).isEqualTo("PONG");
+        assertThat(frame.size()).isEqualTo(3);
+        assertThat(frame.required("requestSeq").longValue()).isEqualTo(requestSeq);
+        assertThat(frame.required("serverTimeMs").longValue()).isEqualTo(clock.millis());
     }
 
-    protected void assertError(JsonNode error, String code, Long requestSeq, long serverSeq) {
-        assertThat(error.path("type").asText()).isEqualTo("ERROR");
-        assertThat(error.path("seq").longValue()).isEqualTo(serverSeq);
-        assertThat(error.path("payload").path("code").asText()).isEqualTo(code);
-        assertThat(error.path("payload").path("message").isTextual()).isTrue();
-        JsonNode actualSeq = error.path("payload").path("requestSeq");
-        if (requestSeq == null) {
-            assertThat(actualSeq.isNull()).isTrue();
-        } else {
-            assertThat(actualSeq.longValue()).isEqualTo(requestSeq);
-        }
+    protected void assertError(JsonNode frame, String code, Long requestSeq) {
+        assertThat(kind(frame)).isEqualTo("ERROR");
+        assertThat(frame.required("code").asText()).isEqualTo(code);
+        assertThat(frame.required("message").isTextual()).isTrue();
+        assertThat(frame.has("requestSeq")).isEqualTo(requestSeq != null);
+        if (requestSeq != null) assertThat(frame.required("requestSeq").longValue()).isEqualTo(requestSeq);
     }
 
-    protected static String ping(long seq) {
-        return "{\"version\":1,\"type\":\"PING\",\"roomId\":null,\"playerId\":null,\"seq\":"
-                + seq + ",\"tick\":null,\"payload\":{}}";
-    }
+    protected static String ping(long seq) { return command("PING", null, seq, "{}"); }
 
     protected record Client(WebSocket socket, Inbox listener) {
     }

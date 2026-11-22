@@ -5,7 +5,6 @@ import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -15,7 +14,6 @@ import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
@@ -32,12 +30,6 @@ public class RoomManager {
     private final SecureRandom random = new SecureRandom();
     private final Clock clock;
 
-    // Match publication, transitions and the single-consumer result queue share this monitor.
-    static final int MATCH_EVENT_CAPACITY = 256;
-    private final ArrayDeque<MatchEvent> matchEvents = new ArrayDeque<>(MATCH_EVENT_CAPACITY);
-    // Survives room removal, but never follows a player to a newer Binding or room.
-    private final Map<String, MatchDelivery> deliveries = new HashMap<>();
-    private int reservedEnds;
     private boolean acceptingMatches = true;
 
     private final ConnectionRegistry connections;
@@ -115,6 +107,7 @@ public class RoomManager {
     }
 
     synchronized void publishMatch(StartCandidate candidate, RoomMatch match, LongSupplier nanoTime) {
+        requireConnectionLock();
         requireMatchAdmission();
         GameRoom room = candidate.room();
         var participants = candidate.participants();
@@ -140,23 +133,37 @@ public class RoomManager {
                 deadline = binding.player().expiresAt();
             }
         }
-        // Reserve a slot for the end of every admitted match, even if the consumer never reads.
-        if (matchEvents.size() + reservedEnds + 2 > MATCH_EVENT_CAPACITY
-                || deliveries.size() >= MATCH_EVENT_CAPACITY) {
-            throw new RejectedExecutionException("Battle result capacity exhausted");
-        }
-        var started = new MatchEvent.Started(room.roomId, match.loop.matchId, room.difficulty, playerIds);
+        var started = new BattleFrame.Running(room.roomId, room.difficulty, match.settledWorld, Set.copyOf(playerIds), true);
         long firstStepBase = nanoTime.getAsLong();
-        if (!clock.instant().isBefore(deadline)) {
-            throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+        if (!clock.instant().isBefore(deadline)) throw new AuthFailure(AuthFailure.Code.UNAUTHENTICATED);
+        int staged = 0;
+        try {
+            for (var participant : participants) {
+                if (!participant.outbox().stage(started)) {
+                    throw new RejectedExecutionException("Participant outbox has no opening capacity");
+                }
+                staged++;
+            }
+            match.loop.startAt(firstStepBase);
+            room.start(match);
+        } catch (RuntimeException | Error failed) {
+            for (int i = 0; i < staged; i++) participants.get(i).outbox().rollback(started);
+            throw failed;
         }
-        match.loop.startAt(firstStepBase);
-        room.start(match);
-        deliveries.put(match.loop.matchId, new MatchDelivery(room.roomId, match.loop.matchId, participants));
-        reservedEnds++;
-        appendMatchEvent(started);
-        // From this point the task can run. Room observers and the result reader still take this monitor.
         match.state = RoomMatch.State.ACTIVE;
+    }
+
+    synchronized BattleFrame.Running runningFrame(RoomMatch match, boolean baseline) {
+        return new BattleFrame.Running(match.room.roomId, match.room.difficulty, match.settledWorld,
+                connectedPlayers(match.loop), baseline);
+    }
+
+    synchronized RoomMatch controlledMatch(ConnectionRegistry.Binding binding, String matchId) {
+        var roomId = playerRooms.get(binding.player().playerId());
+        var match = currentMatch(roomId);
+        if (match == null || !match.loop.matchId.equals(matchId)) throw error("INVALID_STATE", "不是当前对局");
+        requireParticipant(match, binding);
+        return match;
     }
 
     synchronized RoomMatch currentMatch(String roomId) {
@@ -164,51 +171,11 @@ public class RoomManager {
         return room == null ? null : room.match;
     }
 
-    synchronized MatchDelivery delivery(String matchId) {
-        return deliveries.get(matchId);
-    }
-
-    synchronized void releaseDelivery(String matchId) {
-        deliveries.remove(matchId);
-    }
-
-    synchronized int pendingDeliveries() {
-        return deliveries.size();
-    }
-
-    synchronized void discardStoppedDeliveries() {
-        if (acceptingMatches) throw new IllegalStateException("Stop matches before discarding delivery state");
-        matchEvents.clear();
-        deliveries.clear();
-    }
-
     // Both selection and termination use this check under connections -> rooms.
     synchronized void requireParticipant(RoomMatch match, ConnectionRegistry.Binding binding) {
         if (!isCurrentMatch(match) || !acceptsControl(match.loop, binding, clock.instant())) {
             throw error("INVALID_STATE", "对局、成员或连接资格已失效");
         }
-    }
-
-    static final class MatchDelivery {
-        private final String roomId;
-        private final String matchId;
-        private volatile List<ConnectionRegistry.Binding> recipients;
-        // End fences even a snapshot already dequeued by the consumer, or queued by a sender.
-        volatile boolean ended;
-
-        MatchDelivery(String roomId, String matchId, List<ConnectionRegistry.Binding> recipients) {
-            this.roomId = roomId;
-            this.matchId = matchId;
-            this.recipients = List.copyOf(recipients);
-        }
-        String roomId() { return roomId; }
-        String matchId() { return matchId; }
-        List<ConnectionRegistry.Binding> recipients() { return recipients; }
-        void replace(UUID playerId, ConnectionRegistry.Binding replacement) {
-            recipients = recipients.stream().map(binding -> binding.player().playerId().equals(playerId)
-                    ? replacement : binding).toList();
-        }
-        @Override public String toString() { return "MatchDelivery[" + matchId + "]"; }
     }
 
     private boolean isCurrentMatch(RoomMatch match) {
@@ -230,13 +197,13 @@ public class RoomManager {
             var current = connections.binding(player.playerId());
             if (!now.isBefore(player.expiresAt())
                     || (current != null && current.player() != null && current.player() != player)) {
-                match.ineligibleReason = MatchEvent.EndReason.PARTICIPANT_INELIGIBLE;
+                match.ineligibleReason = MatchResult.EndReason.PARTICIPANT_INELIGIBLE;
                 return false;
             }
             if (transport(member) == null) {
                 if (member.reconnectDeadline == null) markOffline(match.room, member);
                 if (!now.isBefore(member.reconnectDeadline)) {
-                    match.ineligibleReason = MatchEvent.EndReason.RECONNECT_TIMEOUT;
+                    match.ineligibleReason = MatchResult.EndReason.RECONNECT_TIMEOUT;
                     return false;
                 }
             }
@@ -249,8 +216,9 @@ public class RoomManager {
     }
 
     Set<UUID> connectedPlayers(RoomGameLoop loop) {
+        Instant now = clock.instant();
         return rooms.get(loop.roomId).members.values().stream()
-                .filter(member -> transport(member) != null)
+                .filter(member -> now.isBefore(member.player.expiresAt()) && transport(member) != null)
                 .map(member -> member.player.playerId()).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
@@ -268,7 +236,8 @@ public class RoomManager {
     }
 
     synchronized boolean publishSnapshot(RoomMatch match, RoomGameLoop.TickResult result) {
-        if (!isCurrentMatch(match) || result.status() != RoomGameLoop.Status.ADVANCED
+        requireConnectionLock();
+        if (!acceptingMatches || !isCurrentMatch(match) || result.status() != RoomGameLoop.Status.ADVANCED
                 || result.snapshot() == null
                 || result.tick() <= (match.settledWorld == null ? 0 : match.settledWorld.getTick())
                 || !match.loop.matchId.equals(result.snapshot().getMatchId())
@@ -276,21 +245,18 @@ public class RoomManager {
             return false;
         }
         match.settledWorld = result.snapshot();
-        if (matchEvents.size() + reservedEnds >= MATCH_EVENT_CAPACITY) return false;
-        appendMatchEvent(new MatchEvent.Snapshot(match.loop.roomId, match.loop.matchId,
-                result.tick(), result.snapshot()));
+        offerToMembers(match.room, runningFrame(match, false));
         return true;
     }
 
     /** 接纳游戏步与自然结束同锁竞争；主动退出先成功则丢弃整个迟到步，不读正在变更的世界。 */
     synchronized MatchScheduler.Task completeStep(RoomMatch match, RoomGameLoop.TickResult result) {
-        publishSnapshot(match, result);
-        if (result.snapshot() == null || match.settledWorld != result.snapshot() || !isCurrentMatch(match)
-                || result.snapshot().getEndReason() == null) return null;
-        return endMatch(match, MatchEvent.EndReason.valueOf(result.snapshot().getEndReason().name()));
+        if (!publishSnapshot(match, result) || result.snapshot().getEndReason() == null) return null;
+        return endMatch(match, MatchResult.EndReason.valueOf(result.snapshot().getEndReason().name()));
     }
 
-    synchronized MatchScheduler.Task endMatch(RoomMatch match, MatchEvent.EndReason reason) {
+    synchronized MatchScheduler.Task endMatch(RoomMatch match, MatchResult.EndReason reason) {
+        requireConnectionLock();
         if (!isCurrentMatch(match)) {
             return null;
         }
@@ -298,44 +264,42 @@ public class RoomManager {
         match.result = MatchResult.from(match, reason, clock.instant());
         retainResult(match);
         match.state = RoomMatch.State.ENDED;
-        deliveries.get(match.loop.matchId).ended = true;
+        offerToMembers(match.room, new BattleFrame.Ended(match.room.roomId, match.result));
         match.room.finish(match.loop.matchId);
         match.loop.stop();
-        reservedEnds--;
-        appendMatchEvent(new MatchEvent.Ended(match.loop.roomId, match.loop.matchId,
-                match.result.finalTick(), reason, match.result));
         removeRoom(match.room);
         return match.task;
     }
 
+    synchronized void stopAdmission() { acceptingMatches = false; }
+
     synchronized List<MatchScheduler.Task> endMatchesForShutdown() {
+        requireConnectionLock();
         acceptingMatches = false;
         List<MatchScheduler.Task> tasks = new ArrayList<>();
         for (GameRoom room : new ArrayList<>(rooms.values())) {
-            MatchScheduler.Task task = endMatch(room.match, MatchEvent.EndReason.SHUTDOWN);
+            MatchScheduler.Task task = endMatch(room.match, MatchResult.EndReason.SHUTDOWN);
             if (task != null) {
                 tasks.add(task);
             }
         }
-        notifyAll();
         return tasks;
     }
 
-    synchronized MatchEvent nextMatchEvent(long timeout, TimeUnit unit) throws InterruptedException {
-        // One logical consumer. Waiting releases the monitor; interpretation and I/O belong to the caller.
-        long start = System.nanoTime();
-        long budget = unit.toNanos(timeout);
-        long remaining = budget;
-        while (matchEvents.isEmpty() && acceptingMatches && remaining > 0) {
-            TimeUnit.NANOSECONDS.timedWait(this, remaining);
-            remaining = budget - (System.nanoTime() - start);
+    // Caller holds connections -> rooms. Never defer destination selection beyond this commit.
+    private void offerToMembers(GameRoom room, BattleFrame frame) {
+        Instant now = clock.instant();
+        for (var member : room.members.values()) {
+            var binding = connections.binding(member.player.playerId());
+            if (binding != null && binding.player() == member.player
+                    && connections.battleAccess(member.player.playerId(), binding.session(), now) == binding) {
+                binding.outbox().offer(frame);
+            }
         }
-        return matchEvents.poll();
     }
 
-    private void appendMatchEvent(MatchEvent event) {
-        matchEvents.addLast(event);
-        notifyAll();
+    private void requireConnectionLock() {
+        if (!Thread.holdsLock(connections)) throw new IllegalStateException("Acquire connections before rooms");
     }
 
     private void requireMatchAdmission() {
@@ -350,30 +314,28 @@ public class RoomManager {
         }
     }
 
-    /** Called once for the newly registered transport, under connections -> rooms. */
-    synchronized Update connected(ConnectionRegistry.Binding binding, boolean liveTakeover, Instant now) {
-        var player = binding.player();
+    /** Settle the old seat before the incoming transport becomes eligible to receive anything. */
+    synchronized Runnable prepareArrival(AuthenticatedPlayer player, boolean liveTakeover, Instant now) {
+        requireConnectionLock();
         var room = rooms.get(playerRooms.get(player.playerId()));
         if (room == null) return null;
         var member = room.members.get(player.playerId());
-        if (member.player != player) {
-            // A different valid login cannot inherit this seat or result.
-            sessionRevoked(player.playerId()).run();
-            return null;
-        }
+        if (member.player != player) return sessionRevoked(player.playerId());
         if (!liveTakeover && member.reconnectDeadline != null && !now.isBefore(member.reconnectDeadline)) {
             if (room.phase() == RoomPhase.WAITING) {
                 lobbyEvents.publishEvent(removeMember(room, player.playerId(), false));
             } else {
-                // cancel(false) releases the periodic reservation without waiting for an in-flight step.
-                endMatch(room.match, MatchEvent.EndReason.RECONNECT_TIMEOUT).cancel();
+                return endMatch(room.match, MatchResult.EndReason.RECONNECT_TIMEOUT)::cancel;
             }
-            return null;
         }
-        if (room.phase() == RoomPhase.RUNNING) {
-            if (liveTakeover) room.match.loop.detach(player.playerId());
-            deliveries.get(room.matchId()).replace(player.playerId(), binding);
-        }
+        return null;
+    }
+
+    synchronized Update connected(ConnectionRegistry.Binding binding, boolean liveTakeover) {
+        var player = binding.player();
+        var room = rooms.get(playerRooms.get(player.playerId()));
+        if (room == null) return null;
+        if (room.phase() == RoomPhase.RUNNING && liveTakeover) room.match.loop.detach(player.playerId());
         // The peer already sees this player online during a live takeover.
         return snapshot(room, liveTakeover ? List.of(binding.session()) : recipients(room));
     }
@@ -504,6 +466,7 @@ public class RoomManager {
 
     // Caller holds connections. A transport close can recover; a lost login session ends the match.
     public synchronized Runnable sessionRevoked(UUID playerId) {
+        requireConnectionLock();
         retainedResults.remove(playerId);
         GameRoom room = rooms.get(playerRooms.get(playerId));
         if (room == null) return () -> { };
@@ -511,7 +474,7 @@ public class RoomManager {
             lobbyEvents.publishEvent(removeMember(room, playerId, false));
             return () -> { };
         }
-        MatchScheduler.Task task = endMatch(room.match, MatchEvent.EndReason.PARTICIPANT_INELIGIBLE);
+        MatchScheduler.Task task = endMatch(room.match, MatchResult.EndReason.PARTICIPANT_INELIGIBLE);
         return task == null ? () -> { } : task::cancel;
     }
 
@@ -531,12 +494,12 @@ public class RoomManager {
         }
     }
 
-    synchronized MatchEvent.Ended retainedEnd(AuthenticatedPlayer player) {
+    synchronized BattleFrame.Ended retainedEnd(AuthenticatedPlayer player) {
         RetainedResult retained = retainedResults.get(player.playerId());
         if (retained == null || !retained.sessionId().equals(player.sessionId())
                 || !clock.instant().isBefore(retained.deadline())) return null;
         MatchResult result = retained.result();
-        return new MatchEvent.Ended(retained.roomId(), result.matchId(), result.finalTick(), result.reason(), result);
+        return new BattleFrame.Ended(retained.roomId(), result);
     }
 
     synchronized int retainedResultCount() { return retainedResults.size(); }

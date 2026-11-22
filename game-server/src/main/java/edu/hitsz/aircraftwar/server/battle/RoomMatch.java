@@ -11,8 +11,8 @@ final class RoomMatch {
     MatchScheduler.Task task;
     // Written under the RoomManager monitor. Early scheduler callbacks only inspect state.
     volatile State state = State.PREPARED;
-    MatchEvent.EndReason ineligibleReason;
-    // Accepted world state, even when the bounded event queue drops a snapshot. Never a mutable world.
+    MatchResult.EndReason ineligibleReason;
+    // Accepted world state, even when the a recipient skips a snapshot. Never a mutable world.
     SharedWorldView settledWorld;
     MatchResult result;
 

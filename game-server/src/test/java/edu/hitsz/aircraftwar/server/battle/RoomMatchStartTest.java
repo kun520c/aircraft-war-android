@@ -53,7 +53,7 @@ class RoomMatchStartTest {
                 Lobby other = readyRoom();
                 var otherMatch = manualService(connections, rooms).start(other.id(), other.host().socket());
                 assertThat(rooms.currentMatch(other.id())).isSameAs(otherMatch);
-                assertThat(poll(rooms)).isInstanceOf(MatchEvent.Started.class);
+                assertThat(other.host().box().poll()).isInstanceOf(BattleFrame.Running.class);
                 switch (change) {
                     case "ready" -> {
                         ready(lobby, lobby.guest(), false);
@@ -70,7 +70,7 @@ class RoomMatchStartTest {
                         var guest = lobby.guest();
                         var replacement = openSocket();
                         connections.replace(new ConnectionRegistry.Binding(replacement, guest.player()));
-                        rooms.connected(connections.binding(guest.id()), true, clock.instant());
+                        rooms.connected(connections.binding(guest.id()), true);
                         rooms.ready(guest.id(), replacement, lobby.id(), true);
                     }
                     case "new binding" -> register(connections, lobby.guest().player(), lobby.guest().socket());
@@ -86,7 +86,7 @@ class RoomMatchStartTest {
             if (change.equals("same ready")) {
                 assertThat(start.get(5, TimeUnit.SECONDS)).isSameAs(rooms.currentMatch(lobby.id()));
                 assertThat(scheduler.registrations.getFirst().cancellations().get()).isZero();
-                assertThat(poll(rooms)).isInstanceOf(MatchEvent.Started.class);
+                assertThat(lobby.host().box().poll()).isInstanceOf(BattleFrame.Running.class);
             } else {
                 assertThatThrownBy(() -> start.get(5, TimeUnit.SECONDS))
                         .isInstanceOfSatisfying(ExecutionException.class, rejected -> {
@@ -98,7 +98,7 @@ class RoomMatchStartTest {
                         });
                 assertThat(rooms.currentMatch(lobby.id())).isNull();
                 assertThat(scheduler.registrations.getFirst().cancellations().get()).isOne();
-                assertThat(poll(rooms)).isNull();
+                assertThat(lobby.host().box().poll()).isNull();
                 if (!change.equals("close")) assertWaiting(lobby);
             }
         }
@@ -138,8 +138,7 @@ class RoomMatchStartTest {
                 assertThat(winner.state).isEqualTo(RoomMatch.State.ACTIVE);
                 assertThat(winner.loop.isStopped()).isFalse();
             }
-            assertThat(poll(rooms)).isEqualTo(new MatchEvent.Started(lobby.id(), winner.loop.matchId, "HARD",
-                    List.of(lobby.host().id(), lobby.guest().id())));
+            assertThat(lobby.host().box().poll()).isEqualTo(rooms.runningFrame(winner, true));
             assertThat(scheduler.registrations).hasSize(2);
             var winnerTask = (MatchTestSupport.Registration) winner.task;
             var loser = scheduler.registrations.stream().filter(task -> task != winnerTask).findFirst().orElseThrow();
@@ -147,11 +146,11 @@ class RoomMatchStartTest {
             loser.step().run();
             assertThat(winnerTask.cancellations().get()).isZero();
             winnerTask.step().run();
-            assertThat(poll(rooms)).isNull();
+            assertThat(lobby.host().box().poll()).isNull();
 
             nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(40));
             winnerTask.step().run();
-            assertThat(poll(rooms)).isInstanceOfSatisfying(MatchEvent.Snapshot.class, event -> {
+            assertThat(lobby.host().box().poll()).isInstanceOfSatisfying(BattleFrame.Running.class, event -> {
                 assertThat(event.tick()).isOne();
                 assertThat(event.world().getPlayers()).extracting(player -> player.getPlayerId())
                         .containsExactly(lobby.host().id(), lobby.guest().id());
@@ -166,7 +165,7 @@ class RoomMatchStartTest {
         assertThatThrownBy(() -> service.start(lobby.id(), lobby.host().socket()))
                 .hasMessage("world assembly failed");
         assertWaiting(lobby);
-        assertThat(poll(rooms)).isNull();
+        assertThat(lobby.host().box().poll()).isNull();
         assertThat(scheduler.registrations).isEmpty();
     }
 
@@ -182,7 +181,7 @@ class RoomMatchStartTest {
         assertThatThrownBy(() -> service.start(lobby.id(), lobby.host().socket()))
                 .isInstanceOf(AuthFailure.class);
         assertWaiting(lobby);
-        assertThat(poll(rooms)).isNull();
+        assertThat(lobby.host().box().poll()).isNull();
         assertThat(scheduler.registrations.getFirst().cancellations().get()).isOne();
     }
 
@@ -210,7 +209,7 @@ class RoomMatchStartTest {
             var start = executor.submit(() -> service.start(lobby.id(), lobby.host().socket()));
             try {
                 await(registered);
-                assertThat(poll(rooms)).isNull();
+                assertThat(lobby.host().box().poll()).isNull();
                 service.close();
                 assertThat(pausedScheduler.registrations.getFirst().cancellations().get()).isZero();
             } finally {
@@ -222,7 +221,7 @@ class RoomMatchStartTest {
         assertWaiting(lobby);
         assertThat(pausedScheduler.registrations.getFirst().cancellations().get()).isOne();
         pausedScheduler.registrations.getFirst().step().run();
-        assertThat(poll(rooms)).isNull();
+        assertThat(lobby.host().box().poll()).isNull();
         assertThatThrownBy(() -> service.start(lobby.id(), lobby.host().socket()))
                 .isInstanceOf(RoomManager.RoomException.class);
     }
@@ -242,7 +241,7 @@ class RoomMatchStartTest {
 
     private void assertWaiting(Lobby lobby) {
         assertThat(rooms.currentMatch(lobby.id())).isNull();
-        var snapshot = rooms.connected(connections.binding(lobby.host().id()), true, clock.instant()).state();
+        var snapshot = rooms.connected(connections.binding(lobby.host().id()), true).state();
         assertThat(snapshot.state()).isEqualTo("WAITING");
         assertThat(snapshot.matchId()).isNull();
         assertThat(snapshot.members()).hasSize(2).allMatch(member -> member.ready() && member.connected());

@@ -21,6 +21,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
+import static edu.hitsz.aircraftwar.server.battle.BattleWire.kind;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.awaitility.Awaitility.await;
@@ -35,7 +36,6 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     @MockitoSpyBean private RoomMatchService matches;
     @MockitoSpyBean private edu.hitsz.aircraftwar.server.auth.AuthMapper accountMapper;
     private final Map<Client, Long> uploads = new IdentityHashMap<>();
-    private final Map<Client, Long> downloads = new IdentityHashMap<>();
     private final Map<Client, Map<String, Long>> ticks = new IdentityHashMap<>();
     private final Map<Client, java.util.Set<String>> ended = new IdentityHashMap<>();
     private String testRoom;
@@ -50,27 +50,18 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
 
     @Override protected JsonNode receive(Client client) throws Exception {
         JsonNode message = super.receive(client);
-        long expected = downloads.getOrDefault(client, 0L) + 1;
-        assertThat(message.size()).isEqualTo(7);
-        assertThat(message.path("seq").asLong()).isEqualTo(expected);
-        downloads.put(client, expected);
-        assertThat(message.path("playerId").isNull()).isTrue();
-        String type = message.path("type").asText();
-        String id = message.path("payload").path("matchId").asText();
+        String type = kind(message);
+        String id = message.path("matchId").asText();
         var seen = ticks.computeIfAbsent(client, ignored -> new HashMap<>());
         var stopped = ended.computeIfAbsent(client, ignored -> new java.util.HashSet<>());
-        if (type.equals("GAME_STARTED")) {
-            assertThat(seen).doesNotContainKey(id);
-            seen.put(id, 0L);
-            assertThat(message.path("payload").path("worldWidth").asInt()).isEqualTo(512);
-            assertThat(message.path("payload").path("worldHeight").asInt()).isEqualTo(768);
-            assertThat(message.path("payload").path("tickMs").asInt()).isEqualTo(40);
-        } else if (type.equals("SNAPSHOT")) {
-            assertThat(seen).containsKey(id);
+        if (type.equals("RUNNING")) {
+            assertThat(message.required("field").required("width").asInt()).isEqualTo(512);
+            assertThat(message.required("field").required("height").asInt()).isEqualTo(768);
+            assertThat(message.required("tickMs").asInt()).isEqualTo(40);
             assertThat(stopped).doesNotContain(id);
-            assertThat(message.path("tick").asLong()).isGreaterThan(seen.get(id));
+            assertThat(message.path("tick").asLong()).isGreaterThan(seen.getOrDefault(id, -1L));
             seen.put(id, message.path("tick").asLong());
-            JsonNode data = message.path("payload");
+            JsonNode data = message;
             assertThat(data.path("players")).hasSize(2);
             for (JsonNode player : data.path("players")) {
                 assertThat(player.path("score").asInt()).isGreaterThanOrEqualTo(0);
@@ -81,14 +72,14 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             }
             assertThat(data.path("enemies").isArray()).isTrue();
             assertThat(data.path("bullets").isArray()).isTrue();
-            assertThat(data.path("props")).isEmpty();
-        } else if (type.equals("GAME_ENDED")) {
+            assertThat(data.has("props")).isFalse();
+        } else if (type.equals("ENDED")) {
             assertThat(seen).containsKey(id);
             assertThat(stopped.add(id)).isTrue();
-            assertThat(message.path("tick").asLong()).isGreaterThanOrEqualTo(seen.get(id));
-            assertThat(message.path("payload").path("ranked").asBoolean()).isFalse();
-            assertThat(message.path("payload").path("results")).hasSize(2);
-            assertThat(message.path("payload").path("endedAtMs").asLong()).isEqualTo(clock.millis());
+            assertThat(message.required("finalTick").asLong()).isGreaterThanOrEqualTo(seen.get(id));
+            assertThat(message.has("ranked")).isFalse();
+            assertThat(message.path("players")).hasSize(2);
+            assertThat(message.path("endedAtMs").asLong()).isEqualTo(clock.millis());
         }
         return message;
     }
@@ -97,10 +88,10 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     void twoRealClientsHoldMoveCenterDashLeaveAndStartANewMatch() throws Exception {
         Lobby lobby = lobby(true);
         String id = start(lobby);
-        JsonNode first = next(lobby.host, "SNAPSHOT");
-        JsonNode other = next(lobby.guest, "SNAPSHOT");
+        JsonNode first = next(lobby.host, "RUNNING");
+        JsonNode other = next(lobby.guest, "RUNNING");
         assertThat(first.path("tick")).isEqualTo(other.path("tick"));
-        assertThat(first.path("payload")).isEqualTo(other.path("payload"));
+        assertThat(first).isEqualTo(other);
         assertThat(x(first, 0)).isEqualTo(170);
         assertThat(x(first, 1)).isEqualTo(341);
         assertThat(player(first, 0).path("playerId").asText()).isEqualTo(value(lobby.hostTokens, "playerId"));
@@ -120,10 +111,10 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         barrier(lobby.host);
         barrier(lobby.guest);
         JsonNode centered = stable(lobby.host, 3);
-        send(lobby.host, "ACTION_INPUT", testRoom, "{\"matchId\":\"" + id + "\",\"action\":\"DASH\"}");
+        send(lobby.host, "DASH", null, "{\"matchId\":\"" + id + "\"}");
         barrier(lobby.host);
         JsonNode dashed = snapshotUntil(lobby.host, snapshot -> y(snapshot, 0) < y(centered, 0));
-        assertThat(player(dashed, 0).path("invincible").asBoolean()).isTrue();
+        assertThat(player(dashed, 0).required("dashTicks").asInt() + player(dashed, 0).required("invincibleTicks").asInt()).isPositive();
         stable(lobby.host, 3);
 
         move(lobby.host, id, 1, 0);
@@ -134,30 +125,36 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         assertThat(x(held, 0)).isCloseTo(Math.min(462, x(movingAgain, 0) + 9.6 * elapsedSteps), within(1e-8));
         move(lobby.host, id, 0, 0);
         JsonNode released = stable(lobby.host, 3);
-        assertThat(x(next(lobby.host, "SNAPSHOT"), 0)).isEqualTo(x(released, 0));
+        assertThat(x(next(lobby.host, "RUNNING"), 0)).isEqualTo(x(released, 0));
         org.mockito.Mockito.verifyNoInteractions(accountMapper); // MOVE, DASH, PING and idle ticks are memory-only.
 
-        send(lobby.guest, "LEAVE_ROOM", testRoom, "{}");
+        send(lobby.guest, "LEAVE", null, "{\"matchId\":\"" + id + "\"}");
         assertEnd(lobby.host, id, "CANCELLED");
         assertEnd(lobby.guest, id, "CANCELLED");
         assertThat(rooms.currentMatch(testRoom)).isNull();
-        await().atMost(Duration.ofSeconds(5)).until(() -> rooms.pendingDeliveries() == 0);
         barrier(lobby.host);
         barrier(lobby.guest);
         createAndJoin(lobby);
         ready(lobby);
         String nextId = start(lobby);
         assertThat(nextId).isNotEqualTo(id);
+        send(lobby.host, "LEAVE", testRoom, "{}");
+        assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
+        send(lobby.host, "LEAVE", null, "{\"matchId\":\"" + id + "\"}");
+        assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
+        send(lobby.host, "LEAVE", testRoom, "{\"matchId\":\"" + nextId + "\"}");
+        assertCode(next(lobby.host, "ERROR"), "INVALID_INPUT");
+        assertThat(rooms.currentMatch(testRoom).loop.matchId).isEqualTo(nextId);
         move(lobby.host, id, 1, 0);
         assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
-        assertThat(next(lobby.guest, "SNAPSHOT").path("payload").path("matchId").asText()).isEqualTo(nextId);
-        send(lobby.host, "LEAVE_ROOM", testRoom, "{}");
+        assertThat(next(lobby.guest, "RUNNING").path("matchId").asText()).isEqualTo(nextId);
+        send(lobby.host, "LEAVE", null, "{\"matchId\":\"" + nextId + "\"}");
         assertEnd(lobby.host, nextId, "CANCELLED");
         assertEnd(lobby.guest, nextId, "CANCELLED");
-        send(lobby.host, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}");
-        assertRoom(next(lobby.host, "ROOM_STATE"), "WAITING", 1);
-        send(lobby.guest, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}");
-        assertRoom(next(lobby.guest, "ROOM_STATE"), "WAITING", 1);
+        send(lobby.host, "CREATE", null, "{\"difficulty\":\"EASY\"}");
+        assertRoom(next(lobby.host, "WAITING"), "WAITING", 1);
+        send(lobby.guest, "CREATE", null, "{\"difficulty\":\"EASY\"}");
+        assertRoom(next(lobby.guest, "WAITING"), "WAITING", 1);
     }
 
     @ParameterizedTest
@@ -165,12 +162,12 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     void startAdmissionErrorsNeverCreateASecondWorld(String scenario) throws Exception {
         Lobby lobby = lobby(!scenario.equals("not_ready"));
         if (scenario.equals("alone")) {
-            send(lobby.guest, "LEAVE_ROOM", testRoom, "{}");
-            next(lobby.guest, "ROOM_STATE"); next(lobby.host, "ROOM_STATE");
+            send(lobby.guest, "LEAVE", testRoom, "{}");
+            next(lobby.guest, "IDLE"); next(lobby.host, "WAITING");
         }
         String id = scenario.equals("duplicate") ? start(lobby) : null;
         Client requester = scenario.equals("guest") ? lobby.guest : lobby.host;
-        send(requester, "START_GAME", testRoom, "{}");
+        send(requester, "START", testRoom, "{}");
         assertCode(next(requester, "ERROR"), "INVALID_STATE");
         if (id == null) assertThat(rooms.currentMatch(testRoom)).isNull();
         else assertThat(rooms.currentMatch(testRoom).loop.matchId).isEqualTo(id);
@@ -191,9 +188,9 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     void invalidMovePayloadCannotMoveEitherPlayer(String payload) throws Exception {
         Lobby lobby = lobby(true);
         String id = start(lobby);
-        send(lobby.host, "MOVE_INPUT", testRoom, payload.replace("MATCH", id));
+        send(lobby.host, "MOVE", null, payload.replace("MATCH", id));
         assertCode(next(lobby.host, "ERROR"), "INVALID_INPUT");
-        JsonNode snapshot = next(lobby.guest, "SNAPSHOT");
+        JsonNode snapshot = next(lobby.guest, "RUNNING");
         assertThat(x(snapshot, 0)).isEqualTo(170);
         assertThat(x(snapshot, 1)).isEqualTo(341);
         assertThat(rooms.currentMatch(testRoom).loop.matchId).isEqualTo(id);
@@ -204,19 +201,19 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         Lobby lobby = lobby(true);
         String id = start(lobby);
         Client outsider = connect(account("net_outsider"), "");
-        send(outsider, "MOVE_INPUT", testRoom, axes(id, 1, 0));
+        send(outsider, "MOVE", null, axes(id, 1, 0));
         assertCode(next(outsider, "ERROR"), "INVALID_STATE");
-        send(outsider, "LEAVE_ROOM", testRoom, "{}");
+        send(outsider, "LEAVE", null, "{\"matchId\":\"" + id + "\"}");
         assertCode(next(outsider, "ERROR"), "INVALID_STATE");
         move(lobby.host, "old-match", 1, 0);
         assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
-        send(lobby.host, "MOVE_INPUT", "WrongRoom123", axes(id, 1, 0));
-        assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
-        send(lobby.host, "ACTION_INPUT", testRoom, "{\"matchId\":\"" + id + "\",\"action\":\"DASH\",\"axisX\":0}");
+        send(lobby.host, "MOVE", "WrongRoom123", axes(id, 1, 0));
+        assertCode(next(lobby.host, "ERROR"), "INVALID_INPUT");
+        send(lobby.host, "DASH", null, "{\"matchId\":\"" + id + "\",\"axisX\":0}");
         assertCode(next(lobby.host, "ERROR"), "INVALID_INPUT");
         long seq = uploads.merge(lobby.host, 1L, Long::sum);
-        String forged = command("MOVE_INPUT", testRoom, seq, axes(id, 1, 0))
-                .replace("\"playerId\":null", "\"playerId\":\"" + value(lobby.guestTokens, "playerId") + "\"");
+        String forged = command("MOVE", null, seq, axes(id, 1, 0))
+                .replace("}", ",\"playerId\":\"" + value(lobby.guestTokens, "playerId") + "\"}");
         lobby.host.socket().sendText(forged, true).get(5, TimeUnit.SECONDS);
         assertCode(next(lobby.host, "ERROR"), "INVALID_INPUT");
         barrier(lobby.host);
@@ -230,7 +227,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     void networkTerminationFollowsCredentialOrConnectionLoss(String mutation) throws Exception {
         Lobby lobby = lobby(true);
         String id = start(lobby);
-        next(lobby.host, "SNAPSHOT"); next(lobby.guest, "SNAPSHOT");
+        next(lobby.host, "RUNNING"); next(lobby.guest, "RUNNING");
         UUID guestId = UUID.fromString(value(lobby.guestTokens, "playerId"));
         WebSocketSession old = registry.find(guestId);
         Client replacement = null;
@@ -244,13 +241,11 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             default -> throw new AssertionError(mutation);
         }
         if (replacement != null) {
-            for (String type : java.util.List.of("ROOM_STATE", "GAME_STARTED", "SNAPSHOT")) {
-                assertThat(receive(replacement).path("type").asText()).isEqualTo(type);
-            }
+            assertThat(kind(receive(replacement))).isEqualTo("RUNNING");
             WebSocketSession current = registry.find(guestId);
             handler.afterConnectionClosed(old, CloseStatus.NORMAL);
             assertThat(registry.find(guestId)).isSameAs(current);
-            send(replacement, "LEAVE_ROOM", testRoom, "{}");
+            send(replacement, "LEAVE", null, "{\"matchId\":\"" + id + "\"}");
         }
         boolean recoverable = mutation.equals("disconnect");
         if (recoverable) {
@@ -278,8 +273,8 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             await().atMost(Duration.ofSeconds(5)).until(() -> lobby.host.socket().isInputClosed());
         if (replacement != null) {
             assertEnd(replacement, id, "CANCELLED");
-            send(replacement, "CREATE_ROOM", null, "{\"difficulty\":\"EASY\"}");
-            assertRoom(next(replacement, "ROOM_STATE"), "WAITING", 1);
+            send(replacement, "CREATE", null, "{\"difficulty\":\"EASY\"}");
+            assertRoom(next(replacement, "WAITING"), "WAITING", 1);
         }
     }
 
@@ -304,7 +299,7 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
                 throw failure;
             }
         }).when(matches).start(anyString(), any(WebSocketSession.class), any(ConnectionRegistry.Binding.class));
-        send(lobby.host, "START_GAME", testRoom, "{}");
+        send(lobby.host, "START", testRoom, "{}");
         try {
             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
             switch (mutation) {
@@ -319,22 +314,21 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
             // The B09 scanner can close the revoked requester before the refusal frame is sent.
             assertDenialAndClose(lobby.host, "UNAUTHENTICATED", 1008);
         } else {
-            assertRoom(next(lobby.host, "ROOM_STATE"), "WAITING", 1);
+            assertRoom(next(lobby.host, "WAITING"), "WAITING", 1);
             assertCode(next(lobby.host, "ERROR"), "INVALID_STATE");
         }
         assertThat(rooms.currentMatch(testRoom)).isNull();
-        assertThat(rooms.pendingDeliveries()).isZero();
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"START_GAME", "LEAVE_ROOM"})
+    @ValueSource(strings = {"START", "LEAVE"})
     void authorizationRefusalStillPrecedesMalformedBusinessAndSequenceErrors(String type) throws Exception {
         Lobby lobby = lobby(true);
         login("net_host");
         lobby.host.socket().sendText(command(type, "invalid", 0, "{\"extra\":true}"), true).get(5, TimeUnit.SECONDS);
         JsonNode error = next(lobby.host, "ERROR");
         assertCode(error, "UNAUTHENTICATED");
-        assertThat(error.path("payload").path("requestSeq").isNull()).isTrue();
+        assertThat(error.has("requestSeq")).isFalse();
         await().atMost(Duration.ofSeconds(5)).until(() -> lobby.host.socket().isInputClosed());
         assertThat(rooms.currentMatch(testRoom)).isNull();
     }
@@ -349,23 +343,23 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     }
 
     private void createAndJoin(Lobby lobby) throws Exception {
-        send(lobby.host, "CREATE_ROOM", null, "{\"difficulty\":\"MEDIUM\"}");
-        testRoom = next(lobby.host, "ROOM_STATE").path("roomId").asText();
-        send(lobby.guest, "JOIN_ROOM", testRoom, "{}");
-        next(lobby.guest, "ROOM_STATE"); next(lobby.host, "ROOM_STATE");
+        send(lobby.host, "CREATE", null, "{\"difficulty\":\"MEDIUM\"}");
+        testRoom = next(lobby.host, "WAITING").path("roomId").asText();
+        send(lobby.guest, "JOIN", testRoom, "{}");
+        next(lobby.guest, "WAITING"); next(lobby.host, "WAITING");
     }
 
     private void ready(Lobby lobby) throws Exception {
         send(lobby.host, "READY", testRoom, "{\"ready\":true}");
-        next(lobby.host, "ROOM_STATE"); next(lobby.guest, "ROOM_STATE");
+        next(lobby.host, "WAITING"); next(lobby.guest, "WAITING");
         send(lobby.guest, "READY", testRoom, "{\"ready\":true}");
-        next(lobby.guest, "ROOM_STATE"); next(lobby.host, "ROOM_STATE");
+        next(lobby.guest, "WAITING"); next(lobby.host, "WAITING");
     }
 
     private String start(Lobby lobby) throws Exception {
-        send(lobby.host, "START_GAME", testRoom, "{}");
-        String id = next(lobby.host, "GAME_STARTED").path("payload").path("matchId").asText();
-        assertThat(next(lobby.guest, "GAME_STARTED").path("payload").path("matchId").asText()).isEqualTo(id);
+        send(lobby.host, "START", testRoom, "{}");
+        String id = next(lobby.host, "RUNNING").path("matchId").asText();
+        assertThat(next(lobby.guest, "RUNNING").path("matchId").asText()).isEqualTo(id);
         return id;
     }
 
@@ -374,36 +368,36 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
         client.socket().sendText(command(type, room, seq, payload), true).get(5, TimeUnit.SECONDS);
     }
 
-    private void move(Client client, String id, double x, double y) throws Exception { send(client, "MOVE_INPUT", testRoom, axes(id, x, y)); }
+    private void move(Client client, String id, double x, double y) throws Exception { send(client, "MOVE", null, axes(id, x, y)); }
     private String axes(String id, double x, double y) { return "{\"matchId\":\"" + id + "\",\"axisX\":" + x + ",\"axisY\":" + y + "}"; }
     private void barrier(Client client) throws Exception { send(client, "PING", null, "{}"); next(client, "PONG"); }
-    private JsonNode player(JsonNode snapshot, int i) { return snapshot.path("payload").path("players").get(i); }
+    private JsonNode player(JsonNode snapshot, int i) { return snapshot.path("players").get(i); }
     private double x(JsonNode snapshot, int i) { return player(snapshot, i).path("x").asDouble(); }
     private double y(JsonNode snapshot, int i) { return player(snapshot, i).path("y").asDouble(); }
-    private void assertCode(JsonNode message, String code) { assertThat(message.path("payload").path("code").asText()).isEqualTo(code); }
+    private void assertCode(JsonNode message, String code) { assertThat(message.path("code").asText()).isEqualTo(code); }
 
     private JsonNode next(Client client, String type) throws Exception {
         for (int i = 0; i < 300; i++) {
             JsonNode message = receive(client);
-            if (message.path("type").asText().equals(type)) return message;
-            assertThat(message.path("type").asText()).isIn("SNAPSHOT", "ROOM_STATE");
+            if (kind(message).equals(type)) return message;
+            assertThat(kind(message)).isIn("RUNNING", "WAITING");
         }
         throw new AssertionError("Missing " + type);
     }
 
     private JsonNode snapshotUntil(Client client, java.util.function.Predicate<JsonNode> condition) throws Exception {
         for (int i = 0; i < 30; i++) {
-            JsonNode snapshot = next(client, "SNAPSHOT");
+            JsonNode snapshot = next(client, "RUNNING");
             if (condition.test(snapshot)) return snapshot;
         }
         throw new AssertionError("Expected authoritative movement");
     }
 
     private JsonNode stable(Client client, int count) throws Exception {
-        JsonNode previous = next(client, "SNAPSHOT");
+        JsonNode previous = next(client, "RUNNING");
         int equal = 0;
         for (int i = 0; i < 20; i++) {
-            JsonNode current = next(client, "SNAPSHOT");
+            JsonNode current = next(client, "RUNNING");
             equal = x(current, 0) == x(previous, 0) && y(current, 0) == y(previous, 0)
                     && x(current, 1) == x(previous, 1) && y(current, 1) == y(previous, 1) ? equal + 1 : 0;
             if (equal == count) return current;
@@ -413,9 +407,9 @@ class BattleNetworkIntegrationTest extends OnlineAuthorizationSupport {
     }
 
     private void assertEnd(Client client, String id, String reason) throws Exception {
-        JsonNode message = next(client, "GAME_ENDED");
-        assertThat(message.path("payload").path("matchId").asText()).isEqualTo(id);
-        assertThat(message.path("payload").path("reason").asText()).isEqualTo(reason);
+        JsonNode message = next(client, "ENDED");
+        assertThat(message.path("matchId").asText()).isEqualTo(id);
+        assertThat(message.path("reason").asText()).isEqualTo(reason);
     }
 
     private record Lobby(Client host, Client guest, JsonNode hostTokens, JsonNode guestTokens) { }

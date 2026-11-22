@@ -65,7 +65,7 @@ class BattleWebSocketHandlerTest {
         WebSocketSession oldSession = session();
         WebSocketSession newSession = session();
         handler.afterConnectionEstablished(oldSession);
-        handler.awaitDrained(5000);
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).until(() -> handler.senderIdle(oldSession));
         verify(oldSession).sendMessage(any(TextMessage.class)); // Initial IDLE.
         org.mockito.Mockito.clearInvocations(oldSession);
         handler.afterConnectionEstablished(newSession);
@@ -103,9 +103,7 @@ class BattleWebSocketHandlerTest {
     }
 
     private TextMessage ping() {
-        return new TextMessage("""
-                {"version":1,"type":"PING","roomId":null,"playerId":null,"seq":1,"tick":null,"payload":{}}
-                """);
+        return new TextMessage(BattleWire.command("PING", null, 1, "{}"));
     }
 
     private WebSocketSession session() {

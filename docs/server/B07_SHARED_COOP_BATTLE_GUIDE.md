@@ -74,7 +74,7 @@ Random 由本局 seed 创建，工厂和 Boss 只使用它，不共享可变随�
 
 `SharedWorldView` 包含 matchId、difficulty、tick、玩家、敌机、所有子弹、Boss、自然结束原因及最终击毁者。每个 `SharedEntityView` 复制 ID/归属和不可变 EntityView；PlayerAircraftView 复制小数坐标、HP/有效状态、分数和技能计数。集合使用只读副本，不把实体引用交给网络线程。
 
-`BattleNetworkDto.from` 显式映射协议，未直接序列化领域对象。SNAPSHOT 玩家新增 score/bossDamage/dashTicks/invincibleTicks/cooldownTicks/invincible；实体新增 kind、power 和 ownerPlayerId。字段全表与 JSON 见 [PROTOCOL](../PROTOCOL.md#下行消息)；七字段信封、原 seq、tick 和错误顺序保留。
+`BattleNetworkDto.from` 显式映射协议，未直接序列化领域对象。SNAPSHOT 玩家新增 score/bossDamage/dashTicks/invincibleTicks/cooldownTicks/invincible；实体新增 kind、power 和 ownerPlayerId。字段全表与 JSON 见 [PROTOCOL](https://github.com/kun520c/aircraft-war-android/blob/4de13ade736888c506dd02159f7c08b39eaf9043/docs/PROTOCOL.md#下行消息)；七字段信封、原 seq、tick 和错误顺序保留。
 
 `RoomMatch.settledWorld` 保存最后被生命周期接纳的值，即使内部快照 FIFO 已满也更新。`lastPublishedTick` 只记录实际排队的快照步，不能拿它代替结算步。`completeStep` 把接纳与自然结束放在同一个 RoomManager Monitor 内：
 
