@@ -3,7 +3,7 @@
 2026-11-22，正式 Java 后端冻结在 `main`。Android 组员从更新后的 `origin/main` 建分支，按账号与成绩 HTTP v1、战斗 WebSocket v2 联调。B01～B11、R1～R5 的阶段材料用于追溯。B08 为暂缓选做项。[主线交付与验收](docs/server/最终main集成与后端交付报告.md)
 
 - 目标是将桌面飞机大战迁移到 Android，并交付双人共享战场、实时协作 Boss 战和在线排行榜。
-- Java 后端负责人维护 `game-server/`，Android 负责人维护 `android-app/`。双方共同维护 `game-core/` 和 `docs/PROTOCOL.md`。
+- Java 后端负责人维护 `game-server/`，Android 负责人维护 `android-app/`。双方共同维护 `game-core/` 和 `docs/通信协议与成绩接口.md`。
 - `legacy-desktop/` 是只读参考。查阅原玩法、UML 和测试；在新模块开发功能。
 - 保持三档难度、敌机与 Boss、弹道、道具、伤害、冲刺和升级的原有重要规则与数值。涉及规则调整时在 PR 中说明并由双方确认。
 - 共享核心保持 Java 11 兼容和平台无关。每局分别持有玩家状态，碰撞尺寸来自逻辑配置。联机状态由服务端房间逻辑循环统一更新。

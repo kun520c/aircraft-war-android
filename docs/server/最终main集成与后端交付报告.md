@@ -77,7 +77,7 @@ gh pr view 37 --repo kun520c/aircraft-war-android --json mergeCommit --jq '.merg
 
 本次同步 README、AGENTS、需求、架构、协议、开发指南、Android 交接、分工、后端路线图、Git 跟踪、工程档案、中文导航和本报告。当前入口统一指向 `main`。旧 B01～B11、R1～R5 和历史 Draft 收据保留原时点。已合并的是 B06、B07、B09、R1～R5、B10/B11 的相应交付范围；B08 为选做暂缓。
 
-主线验收前已核验 #36 后的 55 份 Markdown、相对路径、标题锚点、GitHub 固定提交和 JSON。同步文档的最终路径核对、锚点、JSON 数量和原始清单随[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)归档。现行接口对应的 Java 类、方法、配置与命令分开对照源码、JUnit XML 和实际服务请求。[现行协议](../PROTOCOL.md) · [交接导航](../文档导航.md)
+主线验收前已核验 #36 后的 55 份 Markdown、相对路径、标题锚点、GitHub 固定提交和 JSON。同步文档的最终路径核对、锚点、JSON 数量和原始清单随[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)归档。现行接口对应的 Java 类、方法、配置与命令分开对照源码、JUnit XML 和实际服务请求。[现行协议](../通信协议与成绩接口.md) · [交接导航](../文档导航.md)
 
 ## F. 本地整理
 
@@ -95,9 +95,9 @@ gh pr view 37 --repo kun520c/aircraft-war-android --json mergeCommit --jq '.merg
 
 ## H. Android 组员交接
 
-从 `main` 克隆完整仓库，使用 JDK 21、仓库 Wrapper 和 Docker。服务端指定专用库的 `ACCOUNT_DB_URL`、`ACCOUNT_DB_USERNAME`、`ACCOUNT_DB_PASSWORD`，迁移另用 `ACCOUNT_DB_MIGRATION_USERNAME`、`ACCOUNT_DB_MIGRATION_PASSWORD`。在 `game-server/` 执行 `./gradlew bootRun` 后访问 `/actuator/health`。模拟器用 `10.0.2.2:8080`；真机用可达的测试服务地址。构建参数 `aircraftServerBaseUrl` 对应 Android 的服务地址。[构建命令与地址配置](../DEVELOPMENT_GUIDE.md) · [两个账号的联调入口](../ANDROID_BACKEND_INTEGRATION_GUIDE.md)
+从 `main` 克隆完整仓库，使用 JDK 21、仓库 Wrapper 和 Docker。服务端指定专用库的 `ACCOUNT_DB_URL`、`ACCOUNT_DB_USERNAME`、`ACCOUNT_DB_PASSWORD`，迁移另用 `ACCOUNT_DB_MIGRATION_USERNAME`、`ACCOUNT_DB_MIGRATION_PASSWORD`。在 `game-server/` 执行 `./gradlew bootRun` 后访问 `/actuator/health`。模拟器用 `10.0.2.2:8080`；真机用可达的测试服务地址。构建参数 `aircraftServerBaseUrl` 对应 Android 的服务地址。[构建命令与地址配置](../开发环境与运行指南.md) · [两个账号的联调入口](../Android接入与双端联调指南.md)
 
-账号 `/api/v1/auth/register`、`/api/v1/auth/login`、`/api/v1/auth/logout` 和 `/api/v1/me` 使用 HTTP v1。战斗握手 `/ws/v2/battle` 携带 Bearer。成绩接口为 `POST /api/v1/scores/solo`、`GET /api/v1/leaderboards` 和 `GET /api/v1/me/matches`。SOLO 固定四字段为 `clientMatchId`、`difficulty`、`score`、`finishedAtMs`。201/200 收到同一 `recordId` 后标记已同步，409 留作冲突。COOP 成绩由服务端写入。[各字段与 JSON 示例](../PROTOCOL.md#b10-scores)
+账号 `/api/v1/auth/register`、`/api/v1/auth/login`、`/api/v1/auth/logout` 和 `/api/v1/me` 使用 HTTP v1。战斗握手 `/ws/v2/battle` 携带 Bearer。成绩接口为 `POST /api/v1/scores/solo`、`GET /api/v1/leaderboards` 和 `GET /api/v1/me/matches`。SOLO 固定四字段为 `clientMatchId`、`difficulty`、`score`、`finishedAtMs`。201/200 收到同一 `recordId` 后标记已同步，409 留作冲突。COOP 成绩由服务端写入。[各字段与 JSON 示例](../通信协议与成绩接口.md#b10-scores)
 
 ## I. 课程剩余验收
 

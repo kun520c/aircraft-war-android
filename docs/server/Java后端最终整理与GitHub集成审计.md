@@ -38,7 +38,7 @@ HTTPS 独立克隆取得固定 HEAD，工作目录起始为 clean。北京时间
 | 容量与故障 | 64 房间、128 条真实 WS、4 次重连。64 次 PING 中位 142 µs、p95 459 µs。另用门闩阻塞 8 个 writer，第 9 个健康连接在 2.620 ms 收到新 tick。出站满、慢写、终局与新大厅竞争及关停均通过，普通/慢写场景回收后 writer 都为 0。 | BattleCapacityIntegrationTest、BattleNetworkConcurrencyTest、RoomBroadcastTest |
 | 成绩故障 | 暂停本轮数据库时，其他比赛推进到 tick 8。恢复后原比赛写入两行。队满、重试三次耗尽及关停待处理项用可控夹具验证。锁住提交后强制结束比赛 JVM，同库新 JVM 可查原 1 条 SOLO 与 4 条 COOP，提交前的一场为 0 行。 | CoopProcessRestartTest、CoopScoreWriterTest |
 
-Boss 场景固定种子和出场节奏，碰撞、命中、计分均执行真实 Core。局域测试经本机回环、Tomcat、HTTP 和 WS，慢 writer 用门闩控制。设备、WSS 部署、校园真实弱网和长时间压测均在本次执行范围之外。联机 ENDED 表示比赛已结算，个人历史出现相同 matchId 才说明已入库。内存待写结果在进程退出时仍可能丢失。[协议与查询](../PROTOCOL.md#b10-scores)
+Boss 场景固定种子和出场节奏，碰撞、命中、计分均执行真实 Core。局域测试经本机回环、Tomcat、HTTP 和 WS，慢 writer 用门闩控制。设备、WSS 部署、校园真实弱网和长时间压测均在本次执行范围之外。联机 ENDED 表示比赛已结算，个人历史出现相同 matchId 才说明已入库。内存待写结果在进程退出时仍可能丢失。[协议与查询](../通信协议与成绩接口.md#b10-scores)
 
 ## D. 课程文件整理
 
@@ -111,7 +111,7 @@ M01 解压目录有 14 个文件，ZIP 有 10 个。保留原 XML、MANIFEST、�
 | [#34](https://github.com/kun520c/aircraft-war-android/pull/34) | `d92c14a5e4e6` | `ab917ce989cc` | 28 | C05、Android 对接 |
 | [#35](https://github.com/kun520c/aircraft-war-android/pull/35) | `ab917ce989cc` | `33dd5bbbd21f` | 59 | C05、Android 对接 |
 
-双方审核时，请记录所审提交、成员及结论。后端成员核对账号失效、开局与终局竞态、双行事务和待写丢失窗口。Android 成员核对共享 Core 移动/伤害、C05 的 v2 STATE、握手恢复及成绩来源和同步显示。两人共同确认公共规则和协议。完成各项审核后，顺序从 #23 开始，每次合并后重新读取下一项 base/head、差异、祖先及测试结果，再决定调整 base 和合并。桌面测试和 GitHub 的 mergeable 字段不能代替成员签署。[集成跟踪](GIT_INTEGRATION_TRACKER.md#b11-integration)
+双方审核时，请记录所审提交、成员及结论。后端成员核对账号失效、开局与终局竞态、双行事务和待写丢失窗口。Android 成员核对共享 Core 移动/伤害、C05 的 v2 STATE、握手恢复及成绩来源和同步显示。两人共同确认公共规则和协议。完成各项审核后，顺序从 #23 开始，每次合并后重新读取下一项 base/head、差异、祖先及测试结果，再决定调整 base 和合并。桌面测试和 GitHub 的 mergeable 字段不能代替成员签署。[集成跟踪](GitHub分支集成与历史记录.md#b11-integration)
 
 ## G. 文档版本与修订
 
@@ -154,7 +154,7 @@ R1 的现行入口在架构和协议的移动章节，B08 是暂缓项。上述�
 
 沿注册/登录、连接换绑、开局、固定步、终局、成绩事务和读查询复核调用链。相对 R5，成绩模块新增 Controller、Service、Mapper、ScoreView 和后台 writer 共 5 个生产 Java 文件，Core 生产源码无变更。榜单与个人历史共用 ScoreView。UUID 固定席位与数据库唯一键处理并发重放，Spring 事务代理保障两条成绩共同提交。游戏步释放业务锁后才交付不可变结果，单写线程和容量 64 的队列用于限制数据库等待。字段 `activeMatch` 用于停机时定位在途比赛。对局投递回调用于接入 writer 和测试夹具。
 
-没有发现需要删除的重复 DTO、明显无用字段、生产调试输出或 Python 运行依赖。外部历史 Python 脚本仅用于旧阶段材料。现有 Java 分层足以覆盖课程要求，本次保留 R5 结构。[成绩源码与事务](B10_成绩与排行榜源码指南.md) · [共享战斗与终局](B07_SHARED_COOP_BATTLE_GUIDE.md)
+没有发现需要删除的重复 DTO、明显无用字段、生产调试输出或 Python 运行依赖。外部历史 Python 脚本仅用于旧阶段材料。现有 Java 分层足以覆盖课程要求，本次保留 R5 结构。[成绩源码与事务](B10_成绩与排行榜源码指南.md) · [共享战斗与终局](B07_双人协作Boss战与权威结算.md)
 
 ## I. 可核验收据
 

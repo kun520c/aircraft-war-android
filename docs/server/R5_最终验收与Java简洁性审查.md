@@ -33,7 +33,7 @@ R4 的 GitHub 递归树包含 357 个文件，查询结果未截断，`.py`、`.
 | 一次性 Python 与旧生成物 | 属于仓库外验证、文档编辑或证据。正式构建、运行和复测无需这些脚本，也未新增 Python 文件或依赖。 |
 | 历史证据和其他 worktree | 保留旧 XML、报文、日志、脚本和用户资料，以便复核历史阶段。R5 原始证据另存。 |
 
-在 Gradle、Wrapper、Shell、应用配置中搜索 Python 和本机绝对路径引用未命中。开发指南原有的可选 Python 登录演示已改为可直接重跑的 Java HTTP 用例。[账号联调入口](../DEVELOPMENT_GUIDE.md#正式账号-http-联调)
+在 Gradle、Wrapper、Shell、应用配置中搜索 Python 和本机绝对路径引用未命中。开发指南原有的可选 Python 登录演示已改为可直接重跑的 Java HTTP 用例。[账号联调入口](../开发环境与运行指南.md#正式账号-http-联调)
 
 ## C. Java 语法简洁性
 
@@ -58,7 +58,7 @@ Java 生产改动集中于四个文件，增 111 行、删 87 行。拆出阶段
 5. **接回原飞机**。`afterConnectionEstablished` 复核原登录、原成员与恢复期限。先处理过期的旧席，再替换 Binding。首条 STATE 来自当前 WAITING、已接纳 RUNNING、原登录可领取的 ENDED 或空闲 IDLE。旧 Binding 的迟到输入、异常与关闭回调不能修改新端。真实掉线期间清除未采纳的输入，已采纳方向及在途弹仍由原世界推进。
 6. **结算**。`SharedWorld` 决定击中、伤害、得分、Boss 击杀者和自然结束原因。`RoomManager.completeStep` 以递增 tick 接纳快照并在同一提交竞争中调用 `endMatch`，`MatchResult.from` 读取最后已接纳视图形成不可变结果。随后入队、关房、释放两个玩家索引、取消任务。短时留存的自然结果按原登录领取。
 
-连接监视器 → 房间监视器 → 单连接 outbox 是提交顺序。慢写、数据库账号操作、共享世界计算和任务取消有各自的锁外区段。房间索引与连接登记解决不同查找需求。`RoomMatch.settledWorld` 代表提交后的视图，`SharedWorld` 代表仍可能有一步正在计算的权威模型。结算只取前者，旧输入和写入按 Binding 隔离。现有结构能覆盖这些边界，无需新增协调层。[架构与锁边界](../ARCHITECTURE.md) · [R4-B 的历史投递源码](R4-B_直接投递源码指南.md)
+连接监视器 → 房间监视器 → 单连接 outbox 是提交顺序。慢写、数据库账号操作、共享世界计算和任务取消有各自的锁外区段。房间索引与连接登记解决不同查找需求。`RoomMatch.settledWorld` 代表提交后的视图，`SharedWorld` 代表仍可能有一步正在计算的权威模型。结算只取前者，旧输入和写入按 Binding 隔离。现有结构能覆盖这些边界，无需新增协调层。[架构与锁边界](../项目架构与模块边界.md) · [R4-B 的历史投递源码](R4-B_直接投递源码指南.md)
 
 ## E. 问题与处理
 
@@ -153,7 +153,7 @@ Java 生产改动集中于四个文件，增 111 行、删 87 行。拆出阶段
 | [#32 R3](https://github.com/kun520c/aircraft-war-android/pull/32) | `refactor/r2-single-token-auth` | `632bc39e` | 复验历史 v1 自动恢复和原会话条件。 |
 | [#33 R4](https://github.com/kun520c/aircraft-war-android/pull/33) | `refactor/r3-auto-resume` | `d92c14a5` | 双方确认唯一 v2 路径及 Android 更新顺序，复验投递、终局、恢复和容量。 |
 
-在双方审核和对应回归完成后，可沿 #23 → #24 → #25 → #26 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → R5 集成。使用保留祖先的 merge commit。每次上游合并后重新读取 `origin/main` 和后继 base/head，检查祖先与三点差异，复核 GitHub 的合并性，按新 base 再执行两模块测试。v1 中间提交用于历史集成验证，设备联调使用 v2。当前核验只覆盖原 base，改 base 后的状态需重新检查。[Git 集成跟踪](GIT_INTEGRATION_TRACKER.md#r5-integration)
+在双方审核和对应回归完成后，可沿 #23 → #24 → #25 → #26 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → R5 集成。使用保留祖先的 merge commit。每次上游合并后重新读取 `origin/main` 和后继 base/head，检查祖先与三点差异，复核 GitHub 的合并性，按新 base 再执行两模块测试。v1 中间提交用于历史集成验证，设备联调使用 v2。当前核验只覆盖原 base，改 base 后的状态需重新检查。[Git 集成跟踪](GitHub分支集成与历史记录.md#r5-integration)
 
 R4 树无仓库工作流，GitHub 查询 R4 的 PR 触发运行为空。最小 Actions 流程可以复用 JDK 21、两条 Wrapper 命令和 runner 的 Docker。私有仓库 runner 权限和额度尚未核实，本轮沿用已有验收流程，收据以 G 的实际执行为准。
 

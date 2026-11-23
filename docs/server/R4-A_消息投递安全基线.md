@@ -6,7 +6,7 @@
 
 **结论：有条件可行（`CONDITIONAL_GO`）。** 队列不是游戏事实的来源。可以删除它，但必须把它承担的排序职责移到**房间提交及具体连接入队的同一个临界区**，而不是在房间解锁后再按玩家查连接。另一个独立问题是慢写耗尽发送线程：删除队列不会解决它。
 
-评审对象是 [R3 Draft #32](https://github.com/kun520c/aircraft-war-android/pull/32) 的 `632bc39ec5138b0b0f968511686abe29f03d4a45`。本分支只增加测试、设计和导航；下文凡称「目标」均未实施。B 只动投递，仍发 v1；C 才切换 [v2 STATE 草案](R4-A_STATE_v2草案.md)。[实际构建与 Git 收据](GIT_INTEGRATION_TRACKER.md#r4-a-integration)。
+评审对象是 [R3 Draft #32](https://github.com/kun520c/aircraft-war-android/pull/32) 的 `632bc39ec5138b0b0f968511686abe29f03d4a45`。本分支只增加测试、设计和导航；下文凡称「目标」均未实施。B 只动投递，仍发 v1；C 才切换 [v2 STATE 草案](R4-A_STATE_v2草案.md)。[实际构建与 Git 收据](GitHub分支集成与历史记录.md#r4-a-integration)。
 
 ## 1. R3 实际怎样投递
 

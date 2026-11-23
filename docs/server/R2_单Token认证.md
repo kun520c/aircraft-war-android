@@ -23,7 +23,7 @@
 
 ## 一次登录怎样取得战斗资格
 
-以 `pilot_01` 为例，客户端先注册，再向 `POST /api/v1/auth/login` 提交用户名和密码。Spring Security 读取 MySQL 账号，使用 Argon2id 验证密码。`SessionRegistry.login` 用已验证的密码散列和账号启用状态作为 UPDATE 的条件。更新提交后，服务端撤销上次登录并发布新会话，返回单个 Bearer 和 UTC 到期时间。验证密码期间房间和游戏循环都可以继续运行。[HTTP 请求及完整响应](../PROTOCOL.md#r2-auth) · [密码认证](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/PasswordLoginProvider.java)
+以 `pilot_01` 为例，客户端先注册，再向 `POST /api/v1/auth/login` 提交用户名和密码。Spring Security 读取 MySQL 账号，使用 Argon2id 验证密码。`SessionRegistry.login` 用已验证的密码散列和账号启用状态作为 UPDATE 的条件。更新提交后，服务端撤销上次登录并发布新会话，返回单个 Bearer 和 UTC 到期时间。验证密码期间房间和游戏循环都可以继续运行。[HTTP 请求及完整响应](../通信协议与成绩接口.md#r2-auth) · [密码认证](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/PasswordLoginProvider.java)
 
 普通 HTTP 请求和 WebSocket 握手从 Authorization 头取 Token。`SessionRegistry.authenticate` 校验格式、按 SHA-256 摘要取玩家并核对固定期限。原文只在登录响应中返回。登记 WebSocket 前再次检查同一个会话，连接向房间提交命令时携带该次登记的 Binding。短线重连须用原有效 Token 并显式发送 v1 RESUME。[会话实现](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/SessionRegistry.java) · [连接登记与消息入口](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java)
 
@@ -39,4 +39,4 @@
 
 同一 JVM 的两份索引分别按 Token 摘要查询玩家、按玩家查现有摘要，两者在同一个连接监视器内更新。MySQL 保留账号和历史 Flyway 表，运行时认证不访问旧会话表。默认 `auth.session-ttl=2h`、`auth.session-capacity=1024`。认证碰到到期即清除，接纳新玩家遇到容量压力时清理过期项，仍满则返回 503，现有账号仍可替换自己的会话。重启后重新登录。外部 SQL 和其他 JVM 的写入不会即时踢出当前连接。[配置](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthProperties.java)
 
-R1 移动、CENTER、DASH 和 B09 显式恢复沿用原规则。R3～R5 的连接归属整合、自动恢复、全量 STATE 与投递链简化均待开发。B10 成绩与排行榜尚未开发，Android 双真机尚未验收。[本轮构建记录](GIT_INTEGRATION_TRACKER.md#r2-integration)
+R1 移动、CENTER、DASH 和 B09 显式恢复沿用原规则。R3～R5 的连接归属整合、自动恢复、全量 STATE 与投递链简化均待开发。B10 成绩与排行榜尚未开发，Android 双真机尚未验收。[本轮构建记录](GitHub分支集成与历史记录.md#r2-integration)

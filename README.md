@@ -4,11 +4,11 @@
 
 哈尔滨工业大学（深圳）《软件构造实践》两人小组项目。以 Java Swing 版 `AircraftWar-base1.3-readable` 为基线，计划实现 Android 单机、双人实时共享战场与协作 Boss 战、在线排行榜和战绩同步。
 
-**Java 后端已集成到 `main`（2026-11-22）。** Android 组员从 `main` 开发。账号和成绩使用 HTTP v1，权威双人战场使用 WebSocket v2。独立主线构建通过Core 465 项、Server 507 项，失败、错误和跳过均为 0。Android 目前只有工程骨架，双真机、WSS 和校园网络留待联调。[交付报告](docs/server/最终main集成与后端交付报告.md) · [Android 配置与请求样例](docs/ANDROID_BACKEND_INTEGRATION_GUIDE.md)
+**Java 后端已集成到 `main`（2026-11-22）。** Android 组员从 `main` 开发。账号和成绩使用 HTTP v1，权威双人战场使用 WebSocket v2。独立主线构建通过Core 465 项、Server 507 项，失败、错误和跳过均为 0。Android 目前只有工程骨架，双真机、WSS 和校园网络留待联调。[交付报告](docs/server/最终main集成与后端交付报告.md) · [Android 配置与请求样例](docs/Android接入与双端联调指南.md)
 
 **联机移动。** 游戏步采纳的 MOVE 持续生效，松杆发送 `MOVE(0,0)` 回中。断线清除待处理输入，飞机继续沿最近生效的方向移动。
 
-从[移动与断线规则](docs/PROTOCOL.md#r1-movement)了解客户端行为，从[架构说明](docs/ARCHITECTURE.md#r1-movement)跟进源码。提交和完整测试结果见 [R1 Git 收据](docs/server/GIT_INTEGRATION_TRACKER.md#r1-integration)。
+从[移动与断线规则](docs/通信协议与成绩接口.md#r1-movement)了解客户端行为，从[架构说明](docs/项目架构与模块边界.md#r1-movement)跟进源码。提交和完整测试结果见 [R1 Git 收据](docs/server/GitHub分支集成与历史记录.md#r1-integration)。
 
 ## 工程目录
 
@@ -21,7 +21,7 @@
 
 从 `main` 克隆完整仓库，使用 JDK 21 运行 Gradle。Android 工程还需 Android SDK Platform 36 与 Build Tools 35.0.0。以下命令从仓库根目录执行，服务端启动后可在另一个终端检查健康状态。
 
-服务端通过 MyBatis、MySQL、Flyway 和 Spring 事务保存账号和成绩。测试会自动创建隔离 MySQL 容器，启动服务需要显式提供开发库和迁移账号。两位玩家各自注册并登录后建房，双方 READY，由房主发送 START。配置见 [A1 账号持久化导航](docs/server/B02_A1_ACCOUNT_PERSISTENCE.md)，当前认证源码与测试见 [R2 单 Token](docs/server/R2_单Token认证.md)。
+服务端通过 MyBatis、MySQL、Flyway 和 Spring 事务保存账号和成绩。测试会自动创建隔离 MySQL 容器，启动服务需要显式提供开发库和迁移账号。两位玩家各自注册并登录后建房，双方 READY，由房主发送 START。配置见 [A1 账号持久化导航](docs/server/B02-A1_玩家账号与MyBatis持久化.md)，当前认证源码与测试见 [R2 单 Token](docs/server/R2_单Token认证.md)。
 
 ```sh
 (cd game-core && ./gradlew build)
@@ -38,19 +38,19 @@ Windows 使用各模块的 `gradlew.bat`。请从整个仓库的 Clone 打开模
 - [中文文档导航（全部主题和阶段入口）](docs/文档导航.md)
 - [历史 B09 运行中断线恢复与安全续战](docs/server/B09_运行中断线恢复与安全续战.md)
 
-- [Java 后端工程亮点、技术难题与设计决策档案](docs/server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md)
-- [Java 后端开发进度、阶段安排与待办跟踪](docs/server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)
-- [B05/B05.1 房间输入生产源码指南](docs/server/B05_ROOM_LOOP_GUIDE.md)
-- [B06-A 双玩家共享世界生产源码指南](docs/server/B06_A_SHARED_WORLD_GUIDE.md)
-- [B06-B 权威移动与安全停止阶段指南](docs/server/B06_B_AUTHORITATIVE_MOVEMENT_GUIDE.md)
-- [B06-C 双玩家授权、原子开局与内部调度指南](docs/server/B06_C_MATCH_LIFECYCLE_GUIDE.md)
-- [B06-D 战斗网络、异步发送与真实双客户端验证](docs/server/B06_D_BATTLE_NETWORK_GUIDE.md)
-- [B07 共享战斗、Boss、DASH、权威结果与源码学习](docs/server/B07_SHARED_COOP_BATTLE_GUIDE.md)
-- [D01 文档审计与历史基线（2026-11-15）](docs/server/DOCUMENTATION_ALIGNMENT_20261115.md)
-- [B04 房间状态机生产源码学习指南](docs/server/B04_ROOM_STATE_MACHINE_GUIDE.md)
-- [课程任务书需求与验收范围](docs/REQUIREMENTS.md)
-- [架构与构建](docs/ARCHITECTURE.md)
-- [任务分工与验收](docs/WORK_SPLIT.md)
-- [WebSocket v2 联机协议与成绩 REST](docs/PROTOCOL.md)
-- [桌面代码迁移计划](docs/MIGRATION_PLAN.md)
-- [开发与两机联调指南](docs/DEVELOPMENT_GUIDE.md)
+- [Java 后端工程亮点、技术难题与设计决策档案](docs/server/后端工程实践与问题复盘.md)
+- [Java 后端开发进度、阶段安排与待办跟踪](docs/server/后端开发进度与后续规划.md)
+- [B05/B05.1 房间输入生产源码指南](docs/server/B05_房间游戏循环与摇杆输入.md)
+- [B06-A 双玩家共享世界生产源码指南](docs/server/B06-A_双玩家共享战场与不可变快照.md)
+- [B06-B 权威移动与安全停止阶段指南](docs/server/B06-B_权威摇杆移动与安全停止规则.md)
+- [B06-C 双玩家授权、原子开局与内部调度指南](docs/server/B06-C_双玩家原子开局与对局调度.md)
+- [B06-D 战斗网络、异步发送与真实双客户端验证](docs/server/B06-D_战斗WebSocket与异步投递.md)
+- [B07 共享战斗、Boss、DASH、权威结果与源码学习](docs/server/B07_双人协作Boss战与权威结算.md)
+- [D01 文档审计与历史基线（2026-11-15）](docs/server/D01_全仓文档审计与阶段状态核对.md)
+- [B04 房间状态机生产源码学习指南](docs/server/B04_房间状态机与并发控制.md)
+- [课程任务书需求与验收范围](docs/课程需求与验收范围.md)
+- [架构与构建](docs/项目架构与模块边界.md)
+- [任务分工与验收](docs/团队分工与实验验收.md)
+- [WebSocket v2 联机协议与成绩 REST](docs/通信协议与成绩接口.md)
+- [桌面代码迁移计划](docs/桌面版迁移计划.md)
+- [开发与两机联调指南](docs/开发环境与运行指南.md)
