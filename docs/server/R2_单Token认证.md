@@ -1,5 +1,7 @@
 # R2 单 Token 认证与测试迁移
 
+**阶段记录**　供两端核对 R2 引入的单 Token 会话，核心是数据库账号与 JVM 登录状态的分工。认证方式仍在主线使用，当时使用的 v1 战斗握手已升级。 [源码入口 · SessionRegistry](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/SessionRegistry.java) · [现行协议](../通信协议与成绩接口.md)
+
 本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
 
 > 本文保留 R2 的实现和测试证据。R3 退役显式 RESUME，R4 将恢复合并到一条 v2 STATE。当前认证仍使用 R2 的单 Token。[R3 历史源码](R3_握手自动恢复.md) · [现行 v2 接入](R4-C_WebSocket_v2_STATE与Android接入.md)

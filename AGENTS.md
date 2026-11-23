@@ -1,5 +1,7 @@
 # 项目开发约定
 
+供向本仓库提交改动的组员与开发工具查阅。开始前先确认分支基线、模块责任和验收边界，涉及共享规则或接口时由双方评审。 [源码入口 · SharedWorld](game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)
+
 2026-11-22，正式 Java 后端冻结在 `main`。Android 组员从更新后的 `origin/main` 建分支，按账号与成绩 HTTP v1、战斗 WebSocket v2 联调。B01～B11、R1～R5 的阶段材料用于追溯。B08 为暂缓选做项。[主线交付与验收](docs/server/最终main集成与后端交付报告.md)
 
 - 目标是将桌面飞机大战迁移到 Android，并交付双人共享战场、实时协作 Boss 战和在线排行榜。

@@ -1,5 +1,7 @@
 # R4-A｜WebSocket v2 STATE 草案（未实施）
 
+**阶段记录**　供协议维护者比较 R4-A 的草案和 R4-C 的落地报文。先区分 IDLE、WAITING、RUNNING、ENDED，再对照现行消息投影。 [源码入口 · BattleNetworkDto](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java) · [现行协议](../通信协议与成绩接口.md)
+
 本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
 
 > 2026-11-20 实施附记。下面为 R4-A 设计原文，文中的“当前”指 R4-A 提交。四个 phase 已按草案落地。可选 requestSeq、bossKillerPlayerId 和实体的非适用字段省略，未出现 Boss 时为 null。运行中的同伴在线变化随下一次接纳的 RUNNING 发布。 [R4-B 实现](R4-B_直接投递源码指南.md) · [可联调的 v2](R4-C_WebSocket_v2_STATE与Android接入.md) · [实际验收](R4_完整重构交付与测试收据.md)

@@ -1,9 +1,8 @@
 # B06-D｜战斗 WebSocket 与网络生命周期
 
-> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](R2_单Token认证.md)。
+**阶段记录**　供后端同学追溯战斗首次接入真实 WebSocket 的过程。先了解开局与调度，再看出站队列、旧连接隔离和双客户端测试。 [源码入口 · ConnectionOutbox](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionOutbox.java) · [现行协议](../通信协议与成绩接口.md)
 
-
-> **历史阶段记录：** 本文反映 B06-D 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](后端开发进度与后续规划.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+**页内导读**　[编码前设计核对](#编码前设计核对) · [实际请求调用链与锁边界](#实际请求调用链与锁边界) · [可执行 JSON](#可执行-json) · [Android 交接与后续阶段](#android-交接与后续阶段) · [四个源码学习入口](#四个源码学习入口)
 
 状态：`DONE_DRAFT`，[Draft PR #27](https://github.com/kun520c/aircraft-war-android/pull/27) 为 Open / Draft，尚未合并。基线核实于 2026-11-16：#26 仍 Open / Draft，HEAD `0ff91a1f8f437f882946a11fb96dc8b76211b895`，base `docs/d02-chat-handoff-20261115`；main 仍为 `10fafc1a225640cb13aeb2120b543ec740f7479f`。独立分支 `feature/b06-d-battle-websocket` 以 #26 分支为直接 base，复用干净的 B06-C checkout，原始含用户改动的 checkout 不变。
 
@@ -108,7 +107,7 @@ DASH 无冲刺效果。主动退出继续用当前 roomId、空 payload 的 LEAV
 - **Server**：37 suites / 484 tests / 484 个 testcase 元素；失败 0、错误 0、跳过 0，BUILD SUCCESSFUL。相对 B06-C 439 项净增 45 项：真实网络 30、受控并发 15。历史测试名称按网络能力更新，未将内部消费者测试伪装成网络闭环。
 - **开发期实测失败**：首轮定向 128 项中 2 项失败（RoomBroadcastTest 的阻塞门和批量收发超时）。原因是异步测试辅助函数默认 100 ms 轮询叠加；改为基于 senderIdle 条件的 1 ms 轮询后，广播原断言通过。没有放宽权限、序号、队列或顺序断言。随后 33 项、42 项专项通过，最终定向 142 项全通过，完整 484 项再次覆盖。
 - **退化与对照**：临时导出固定代码，只去掉内部结束后的网络快照准入/发送检查，以及原 Binding 的对象身份比较。3 项筛选中 2 项在行为断言处失败：出队快照越过内部结束、同 Session 新 Binding 收到旧局结束。恢复原固定提交，完全相同的 3 项全部通过。退化补丁只保存在本机证据目录，未进入正式源码或 PR。
-- **证据路径**：`/Users/kun/Documents/University/实验课/软件构造实验/2026-11-16-B06-D-测试证据/`，保留 initial-focused、network-first、concurrency-first、focused-final、core-full、server-full、mutation-red 和 mutation-control-green 的日志/XML，包含 full-build-summary.json、mutation.patch 及 SHA-256 清单。日志及原始 XML 不提交仓库，构建输出目录会被后续 clean 覆盖。
+- **证据路径**：`~/Documents/University/实验课/软件构造实验/2026-11-16-B06-D-测试证据/`，保留 initial-focused、network-first、concurrency-first、focused-final、core-full、server-full、mutation-red 和 mutation-control-green 的日志/XML，包含 full-build-summary.json、mutation.patch 及 SHA-256 清单。日志及原始 XML 不提交仓库，构建输出目录会被后续 clean 覆盖。
 - **未执行**：Android UI/构建/双机、WSS/部署、真实慢 socket/黑洞、持续 TPS/吞吐/容量压测、完整 RUNNING 恢复、Boss/正式结算及排行榜。专用 Security Review 子代理不可用，本轮是 Codex 直接源码复核、自动化测试及故障注入，没有声称独立代理审核或双方正式协议确认。
 
 ## Android 交接与后续阶段

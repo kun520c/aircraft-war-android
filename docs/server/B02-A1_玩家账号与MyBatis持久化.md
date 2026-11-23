@@ -1,9 +1,8 @@
 # B02-A1：账号持久化实现与源码学习导航
 
-> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](R2_单Token认证.md)。
+**阶段记录**　学习账号如何落库，可从 A1 的用户名约束、Flyway V1 和 Mapper XML 读起。阶段测试记录保留首次接入真实 MySQL 的证据。 [源码入口 · AccountRepository](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java) · [现行协议](../通信协议与成绩接口.md)
 
-
-> **历史阶段记录：** 本文反映 B02-A1 交付时的实现范围、当时尚未开发项和原测试结果，不代表项目最新进度。当前请看[中文文档导航](../文档导航.md)和[长期进度表](后端开发进度与后续规划.md)。B06-B/C/D、B07、B09 已在未合并 Draft 链交付后端能力；main 仍以 B06-A 与 G03 为边界。
+**页内导读**　[1. 基线与待审设计](#1-基线与待审设计) · [2. A1 的数据与安全边界](#2-a1-的数据与安全边界) · [4. 实际验证结果](#4-实际验证结果) · [6. 修改文件索引](#6-修改文件索引) · [7. IntelliJ IDEA 独立学习目录安全同步](#7-intellij-idea-独立学习目录安全同步)
 
 日期：2026-11-11（Asia/Shanghai）。范围：仅 `game-server` 的账号数据库基础及配套文档。本页记录 A1 实施时点。实现已随 #12 合入 main，原技术选型与验证范围保留。
 
@@ -143,7 +142,7 @@ AccountRow 只表达数据库类型，PlayerAccount 表达领域类型，两者�
 1. [AccountRepositoryTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountRepositoryTest.java) 的 `concurrentNormalizedUsernameInsertsHaveExactlyOneWinner`：从屏障位置、独立事务到每个 Future 的结果，解释为什么最终只能有一个成功者。
 2. 同文件的 `failureAfterInsertRollsBackTheWholeCallerTransaction` 和 `duplicateFailureRollsBackEarlierInsertButKeepsCommittedAccount`：观察事务内可见的数据怎样在异常后消失，以及事务外数据为何保留。
 3. 同文件的 `recreatedRepositoryAndConnectionPoolKeepTheOriginalPlayerId`：新对象和新连接仍查回同一账号，证明身份来自数据库。
-4. 同文件的 `storesUtcWithMicrosecondsDespiteNonUtcJvmAndServerDefaults` 与 `truncatesRatherThanRoundsAcrossSecondAndDayBoundaries`：对照原始 SQL 字符串和 Instant，区分时区转换与精度截断。Connector/J 的时区选项可参考[官方时间配置说明](https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-datetime-types-processing.html)。
+4. 同文件的 `storesUtcWithMicrosecondsDespiteNonUtcJvmAndServerDefaults` 与 `truncatesRatherThanRoundsAcrossSecondAndDayBoundaries`：对照原始 SQL 字符串和 Instant，区分时区转换与精度截断。Connector/J 的时区选项可参考[官方时间配置说明](https://docs.oracle.com/cd/E17952_01/connector-j-en/connector-j-connp-props-datetime-types-processing.html)。
 5. [AccountMigrationTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountMigrationTest.java)：从干净数据库建表，到同库第二次应用启动，验证 Flyway 历史和 playerId 不变。
 6. [DatabaseHealthTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/DatabaseHealthTest.java)：实际停库后健康状态改变，理解“应用进程还在”与“数据库可服务”的区别。
 7. `AccountRepositoryTest` 新增的 `mapperXmlIsLoadedAndBindsQueryValuesInsteadOfInterpolatingSql`：实际加载 XML，绕过 Java 校验直接向 Mapper 传入 SQL 注入形状的字符串，确认只作为查询值处理；`explicitResultMapPreservesEveryFieldIncludingLargeVersionAndNullableLoginTime` 验证 2³² 的版本值、微秒时间、枚举、UUID 和 NULL 均未丢失；`mapperInsertIsInvisibleOutsideTheSpringTransactionUntilCommit` 验证 Mapper 确实参与 Spring 事务。

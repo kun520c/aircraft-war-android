@@ -1,5 +1,9 @@
 # Java 后端最终整理与 GitHub 集成审计
 
+**阶段记录**　本次独立审计发生在主线合并之前。评审者可按原分支、测试提交和 SHA 核对 B11 候选版本，再查正式主线交付报告了解后续合并结果。 [对应测试 · CoopScoreTransactionTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java) · [现行协议](../通信协议与成绩接口.md)
+
+**页内导读**　[A. 验收结论](#a-验收结论) · [B. 从空构建目录运行两模块](#b-从空构建目录运行两模块) · [E. GitHub 起始 36 个分支](#e-github-起始-36-个分支) · [I. 可核验收据](#i-可核验收据) · [J. 剩余工作](#j-剩余工作)
+
 2026-11-22，北京时间。复验对象为 `feature/b10-score-leaderboard` 的 `33dd5bbbd21fc347f9b386216c0dcdaf7116b3a8`，直接基线为 R5 的 `ab917ce989cc68a80119e65a40c4c47c206a0d4b`。GitHub 默认分支 `main` 指向 `10fafc1a225640cb13aeb2120b543ec740f7479f`，落后候选 42 个提交。[候选代码](https://github.com/kun520c/aircraft-war-android/tree/33dd5bbbd21fc347f9b386216c0dcdaf7116b3a8) · [主线快照](https://github.com/kun520c/aircraft-war-android/tree/10fafc1a225640cb13aeb2120b543ec740f7479f) · [原始 B11 阶段收据](B11_Java后端最终验收.md)
 
 ## A. 验收结论

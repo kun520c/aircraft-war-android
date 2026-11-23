@@ -1,11 +1,13 @@
 # Android 与 Java 后端交接指南
 
+Android 组员接手联网功能时，先用两个测试账号走通请求，再按首条 STATE 重建页面。下文给出当前主线的地址配置、断线恢复和成绩同步步骤。 [源码入口 · MainActivity](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/MainActivity.java)
+
 从私有仓库克隆 `main`：`git clone --branch main https://github.com/kun520c/aircraft-war-android.git`。已有干净的 `main` 可执行 `git pull --ff-only origin main`。账号和成绩使用 HTTP v1，握手路径为 `/ws/v2/battle`。Android 正式客户端尚待开发，双真机、WSS 和校园网络待联合验收。[固定主线与测试证据](server/最终main集成与后端交付报告.md) · [JDK、数据库与可达地址](开发环境与运行指南.md) · [v2 完整报文](server/R4-C_WebSocket_v2_STATE与Android接入.md)
 
 <a id="b10-android"></a>
 ## 用两个响应判断单机同步状态
 
-在测试库启动服务后，在同一个终端执行以下示例。需要 curl 和 jq。每次执行创建一个示例账号，两次补传使用完全相同的请求体。
+在专用开发库启动服务后，在同一个终端执行以下示例。需要 curl 和 jq。每次执行创建一个示例账号，两次补传使用完全相同的请求体。
 
 ```sh
 api=http://127.0.0.1:8080/api/v1

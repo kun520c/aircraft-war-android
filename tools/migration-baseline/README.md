@@ -1,5 +1,7 @@
 # 桌面迁移基线取证
 
+维护迁移基线时，可用本工具重跑桌面原始测试和几何特征测试。准备 JDK 与独立 JUnit Console JAR 后，按下列步骤从仓库根目录执行。 [对应测试 · LegacyGeometryTest](src/edu/hitsz/migration/LegacyGeometryTest.java)
+
 脚本适用于 macOS 和 Linux，需要 Bash、JDK 21 和 Maven Central 的 `org.junit.platform:junit-platform-console-standalone:1.11.4`。将 JAR 放在仓库外。从仓库根目录执行，路径可含空格和中文。
 
 ```sh

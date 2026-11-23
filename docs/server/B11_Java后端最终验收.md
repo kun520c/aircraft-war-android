@@ -1,5 +1,7 @@
 # B11 Java 后端最终验收
 
+**阶段记录**　这是 B11 候选分支的验收收据，适合复核数据库故障、进程重启和并发场景。核对时请先区分本页的测试提交和随后正式合入的主线提交。 [对应测试 · CoopProcessRestartTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopProcessRestartTest.java) · [现行协议](../通信协议与成绩接口.md)
+
 2026-11-22，北京时间。本次验证提交为 `695514f1a29b9228244b7e849569a3822a815954`，依赖 R5 的 `ab917ce989cc68a80119e65a40c4c47c206a0d4b`。本报告与机器收据随 B10 分支交付。[Draft PR #35](https://github.com/kun520c/aircraft-war-android/pull/35) · [机器可读的测试及构建收据](B11_自动化验收收据.json)
 
 ## A. 完成状态
@@ -55,7 +57,7 @@ V3 新增一张 InnoDB 表 match_score。id 为稳定自增主键，player_id �
 - 64 房间、128 条真实 WS、4 次重连，64 次 PING 的中位数 132 µs、p95 为 228 µs，正常关停 8 ms 后 writer 为零。另用门闩阻塞 8 个 writer，第 9 个健康连接 3.489 ms 收到新 tick。320 次手动推进的 p95/p99 为 187/240 µs。慢写关停 2519 ms 后 writer 为零。数值来自本机单次样本。
 - 阶段调试曾遇到 JSON 数字节点的 Java 类型差异、无 Boss 时省略击杀者字段、测试账号无法创建触发器，以及跨 JVM 夹具等待父进程注册表。改为核对协议数值和字段、用测试 CHECK 验证第二条写入、用新进程首帧确认握手。修正后两个门禁和全量均通过。
 
-原始收据包保存在 `/Users/kun/Documents/Reports/aircraft-war-android/2026-11-22-B11-后端验收收据.zip`。其中有两模块 87 份全量 XML、阶段 XML 与日志、SHA-256 清单、Flyway 升级记录、真实 HTTP 回执与 PR 链核对记录。Core 日志、Server 日志和 Boot JAR 的 SHA-256 已写入版本管理的收据。[机器收据](B11_自动化验收收据.json)
+原始收据包保存在 `~/Documents/Reports/aircraft-war-android/2026-11-22-B11-后端验收收据.zip`。其中有两模块 87 份全量 XML、阶段 XML 与日志、SHA-256 清单、Flyway 升级记录、真实 HTTP 回执与 PR 链核对记录。Core 日志、Server 日志和 Boot JAR 的 SHA-256 已写入版本管理的收据。[机器收据](B11_自动化验收收据.json)
 
 收据 ZIP 的 SHA-256 为 `14244f9390f0be5144882ccabf24aebbd7dfb3d22af1c73cc9d82f1b02f3ce05`。已复核 54 份 Markdown、847 个相对链接、159 个本地章节锚点和 16 个固定 GitHub 锚点。协议与 v2 指南中的 28 个 JSON 样例均可解析。另将 6 个成绩样例与实收回执、公开 DTO 和 Boss 贡献语义交叉核验。
 

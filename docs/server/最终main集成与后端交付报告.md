@@ -1,5 +1,7 @@
 # 最终 main 集成与后端交付报告
 
+供老师和两位组员核对 11 月 22 日的正式交付。先看集成提交与两次独立回归的关系，再按功能追到源码、XML 指纹及 GitHub 回执。 [对应测试 · CoopBattleNetworkIntegrationTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
+
 2026-11-22，北京时间。Java 后端交接分支为 `main`。#23～#36 完成普通合并后的实测提交为 [6fa32f350290e9f9bd49196f33cd59c99443a415](https://github.com/kun520c/aircraft-war-android/commit/6fa32f350290e9f9bd49196f33cd59c99443a415)。账号及成绩使用 HTTP v1，双人战斗使用 WebSocket v2。Android 组员从同一主线开发。文档发布后的精确 HEAD、第二次干净构建、原始 XML 指纹及最终五项裁决见[最终文档 PR 的交付回执](https://github.com/kun520c/aircraft-war-android/pull/37#issuecomment-7076709118)。
 
 ## A. PR 合并

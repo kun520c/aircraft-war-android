@@ -1,6 +1,8 @@
 # M09｜完整主流程模板与英雄 HUD 状态视图
 
-> **历史记录说明（2026-11-15）**：本文的“当前”“Draft”“尚未合并”及实现范围保留撰写时点。PR #7/#8 后续已合入 main；多人增量与最新 Git、验证边界见 [D01 文档对齐收据](../server/D01_全仓文档审计与阶段状态核对.md)。本文不代表 Android 设备或多人功能已验收。
+**阶段记录**　供学习模板方法和画面状态投影的同学追溯 M09。先读世界的一次推进，再看英雄 HUD 如何读取血量、经验与计时。 [源码入口 · HeroStatusView](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/HeroStatusView.java) · [从主线源码阅读](README.md)
+
+**页内导读**　[1. Git 基线、提交及 PR](#1-git-基线提交及-pr) · [2. A09：真实主流程模板](#2-a09真实主流程模板) · [5. 回归结果与兼容性证据](#5-回归结果与兼容性证据) · [8. 交付文件与证据目录](#8-交付文件与证据目录) · [2026-11-11 M10 后续状态补充](#2026-11-11-m10-后续状态补充)
 
 日期：2026-11-11（Asia/Shanghai）。范围：`game-core/`、`docs/core-migration/`。A09、A10 已完成实现和本地回归；PR #8 保持 Draft，等待人工验收。本报告不代表未批准玩法、Android 设备运行或多人规则已经验收。
 
@@ -8,7 +10,7 @@
 
 ## 1. Git 基线、提交及 PR
 
-仓库实际路径：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android`。
+仓库实际路径：`.`。
 
 - 开工分支：`feature/core-legacy-completion`；本地与远端 HEAD 均为 `5ed19b3c6a546a7a956ee7cce169dbb05f139290`。
 - `origin/main`：`332fd419f57d9a45628289969fac43b610464e78`。
@@ -98,15 +100,15 @@ Android 或 Java 调用方可通过 `WorldView.getHeroStatus()` 读取上述单�
 
 本轮全部 Java 文件如下（均为实际绝对路径）：
 
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java`
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java`
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/EntityView.java`
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/WorldView.java`
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/HeroStatusView.java`（新增）
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/test/java/edu/hitsz/aircraftwar/core/difficulty/GameFlowTemplateTest.java`（新增 10 项）
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/test/java/edu/hitsz/aircraftwar/core/world/GameFlowIntegrationTest.java`（新增 6 项）
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/test/java/edu/hitsz/aircraftwar/core/world/HeroStatusViewTest.java`（新增 20 项）
-- `/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/game-core/src/test/java/edu/hitsz/aircraftwar/core/world/DashProgressionTest.java`（保留 3 项，将世界内英雄 HUD 反射读取改为公开快照）
+- `./game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java`
+- `./game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java`
+- `./game-core/src/main/java/edu/hitsz/aircraftwar/core/world/EntityView.java`
+- `./game-core/src/main/java/edu/hitsz/aircraftwar/core/world/WorldView.java`
+- `./game-core/src/main/java/edu/hitsz/aircraftwar/core/world/HeroStatusView.java`（新增）
+- `./game-core/src/test/java/edu/hitsz/aircraftwar/core/difficulty/GameFlowTemplateTest.java`（新增 10 项）
+- `./game-core/src/test/java/edu/hitsz/aircraftwar/core/world/GameFlowIntegrationTest.java`（新增 6 项）
+- `./game-core/src/test/java/edu/hitsz/aircraftwar/core/world/HeroStatusViewTest.java`（新增 20 项）
+- `./game-core/src/test/java/edu/hitsz/aircraftwar/core/world/DashProgressionTest.java`（保留 3 项，将世界内英雄 HUD 反射读取改为公开快照）
 
 `GameFlowTemplateTest` 通过仅测试用的窄上下文记录器验证完整阶段顺序、三个难度真实继承同一 final 方法、暂停/结束、两种致命分支、配置失败回退和桥接可见性。`GameFlowIntegrationTest` 对三档及未配置世界实际调用 step，验证移动先于碰撞、致命后仍清理、空事件终局、手工世界行为及 Boss 先 BULLET_HIT、BOMB、BOSS_DEFEATED，计分含升级奖励后再确定下次分差。
 
@@ -155,9 +157,9 @@ A11 未借此次局部重构全面处理：CoreWorld 仍为 1083 行；普通敌
 
 ## 8. 交付文件与证据目录
 
-- 本报告：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/docs/core-migration/M09_FINALIZATION_REPORT.md`。
-- 更新的迁移状态：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-android/docs/core-migration/M03_M08_STATUS.md`。
-- 仓库外原始证据：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/m09-20261111/`。
+- 本报告：`./docs/core-migration/M09_FINALIZATION_REPORT.md`。
+- 更新的迁移状态：`./docs/core-migration/M03_M08_STATUS.md`。
+- 仓库外原始证据：`~/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/m09-20261111/`。
 
 主要证据为 `structure-plan.md`、`a09-targeted.log`、`a09-full.log`、`a09-full-xml/`、`a10-targeted.log`、`a10-full.log`、`a10-full-xml/`、`core-clean-test.log`、`core-build.log`、`core-final-xml/`、`desktop-geometry.log`、`desktop-regression-xml/`、`junit-counts.json`、`gradle-version.txt`、`java-version.txt`、`runtime-dependencies.txt`、`bytecode-check.json`、`jdeps-summary.txt`、`jdeps-classes.txt`、`template-bytecode.txt`、`public-api.txt`、`protected-paths.json`、`ancestry-check.json`、`final-git-state.txt`、`final-pr-state.json`。
 
@@ -172,4 +174,4 @@ A11 未借此次局部重构全面处理：CoreWorld 仍为 1083 行；普通敌
 - 可配置递增/递减周期已实现；普通模式新增双策略构造，困难模式复用原构造。原无参兼容值 24/20/14 不变。困难英雄延长方向已批准，增长参数及上限、普通英雄是否递进、敌机最终数值仍待批准。
 - 最终 Core 374 项（原 289 + M10 新增 85）、桌面 29 项、几何 58 项全部通过。JDK21、release11、全部 51 个生产 class 的 major55、仅 java.base 均通过。
 - A11 的极长时间容量、Android API26 实机及多人规则限制仍保留；M10 不修改服务端、Android 或协议，不自动解除 Draft 或合并。
-- 本轮证据目录：`/Users/kun/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/m10-20261111/`，最终完整 SHA 与 PR 核实值在 `final-git-state.txt` 和 `final-pr-state.json`。
+- 本轮证据目录：`~/Documents/University/实验课/软件构造实验/aircraft-war-core-migration-evidence/m10-20261111/`，最终完整 SHA 与 PR 核实值在 `final-git-state.txt` 和 `final-pr-state.json`。

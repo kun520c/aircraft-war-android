@@ -1,6 +1,6 @@
 # D02｜Aircraft War Android 新对话工程交接入口
 
-> **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/后端开发进度与后续规划.md)。
+**历史快照**　这是 11 月 15 日 D02 交接包的原入口。需要还原当时进度时可先查提交与阅读顺序，再读各主题快照。 [源码入口 · RoomGameLoop](../../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoop.java) · [现行接入](../../Android接入与双端联调指南.md)
 
 更新时间：2026-11-15（Asia/Shanghai）。本包为有时点的证据快照，不取代实时 Git、生产源码及现行协议。仓库为私有仓库；新对话若没有访问权限，可复制 [CHAT_CONTEXT_SUMMARY.md](CHAT_CONTEXT_SUMMARY.md)，并提供本包或授权后的固定链接。
 
