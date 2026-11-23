@@ -1,11 +1,8 @@
 # 项目当前状态｜2026-11-15
 
-> **历史阶段资料。** 以下认证、会话与测试记录保留编写时的实现。当前分支采用 JVM 单 Token，接口、恢复边界及测试迁移见 [R2 单 Token 认证](../../server/R2_单Token认证.md)。
+**历史快照**　供复核 D02 时间点的读者查阅 11 月 15 日各模块、分支与测试状态。今天的后端交付与 Android 待办见现行导航。 [源码入口 · SharedWorld](../../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) · [现行接入](../../Android接入与双端联调指南.md)
 
-
-> **历史快照（2026-11-15）：** 本文保留当时进度、下一步和测试证据；其中 B06-C/D、B07/B09 的计划描述不代表今天仍未实现。最新状态请看[中文文档导航](../../文档导航.md)和[长期进度表](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)。
-
-维护入口：[交接总入口](HANDOFF_INDEX.md) · [持续开发进度](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md) · [课程要求](../../REQUIREMENTS.md) · [分工](../../WORK_SPLIT.md)。本页是时点快照，开始新任务先重新查远端 PR 和源码。
+维护入口：[交接总入口](HANDOFF_INDEX.md) · [持续开发进度](../../server/后端开发进度与后续规划.md) · [课程要求](../../课程需求与验收范围.md) · [分工](../../团队分工与实验验收.md)。本页是时点快照，开始新任务先重新查远端 PR 和源码。
 
 ## 目标、职责与结构
 
@@ -27,11 +24,11 @@
 - **B06-B 仅 #23 Draft**：可信内部 loop 以双玩家方向推进共享世界，绑定资格失效后安全停止，在同一 CAS 执行权中复制按步快照。它没有进入 main，也没有对外战斗调用链。
 - **单机 Core**：已有按既定阶段迁移的单机难度、移动、射击、敌机、碰撞、道具、Boss、冲刺和结算；单机测试或代码存在不等于 Android 单机 APK 已验收，也不等于多人共享战斗已接通。
 
-`RoomManager.commitStart()`、`openLoop()`、`finishMatch()` 与 loop 的 `submit()`、`tickOnce()` 当前是内部方法/夹具的基础，不能把它们的存在当成可用的生产开局和持续调度。`SharedWorld.applyDamage()` 是可信领域方法，不是网络攻击入口。[D01 源码调用核对](../../server/DOCUMENTATION_ALIGNMENT_20261115.md)。
+`RoomManager.commitStart()`、`openLoop()`、`finishMatch()` 与 loop 的 `submit()`、`tickOnce()` 当前是内部方法/夹具的基础，不能把它们的存在当成可用的生产开局和持续调度。`SharedWorld.applyDamage()` 是可信领域方法，不是网络攻击入口。[D01 源码调用核对](../../server/D01_全仓文档审计与阶段状态核对.md)。
 
 ## 对外能力与真实限制
 
-已实现并可作为后端侧联调起点：`GET /actuator/health`；`/api/v1/auth/register`、`login`、`refresh`、`logout`、`GET /api/v1/me`；`/ws/v1/battle` Bearer 握手及 PING/PONG、CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME、ROOM_STATE。细节以 [PROTOCOL.md](../../PROTOCOL.md) 为准。真实 Java HTTP/MySQL/WebSocket 自动化通过，**不等于 Android 双机联调通过或对外部署可用**。
+已实现并可作为后端侧联调起点：`GET /actuator/health`；`/api/v1/auth/register`、`login`、`refresh`、`logout`、`GET /api/v1/me`；`/ws/v1/battle` Bearer 握手及 PING/PONG、CREATE_ROOM/JOIN_ROOM/READY/LEAVE_ROOM/RESUME、ROOM_STATE。细节以 [通信协议与成绩接口.md](../../通信协议与成绩接口.md) 为准。真实 Java HTTP/MySQL/WebSocket 自动化通过，**不等于 Android 双机联调通过或对外部署可用**。
 
 `START_GAME`、`MOVE_INPUT`、`ACTION_INPUT` 仍返回 `INVALID_INPUT`；没有可下发的战斗 `GAME_STARTED`/`SNAPSHOT`、多人伤害、共享 Boss、结算、在线榜、RUNNING 恢复或真实可玩对局。单实例房间在内存中，服务重启丢房；静默断网检测未实现。B06-B 的 loop 和快照仅供内部测试。详见[协议与 Android 交接](ANDROID_AND_PROTOCOL_HANDOFF.md)。
 
@@ -41,14 +38,14 @@ Android：当前基线的 `android-app` 只有显示 Core 难度数量的初始�
 
 D01 在代码 `ca0db13790b38617896d9a4e8b08ef8600f6f43d` 的隔离克隆，两模块分别执行 `./gradlew clean test build --offline --no-daemon --console=plain`：Core 40 suites / **439** 项，server 31 suites / **392** 项，失败、错误、跳过均为 0；真实 Testcontainers MySQL 8.4.7。实测环境记为 macOS 26.7.1 ARM64、Temurin 21.0.13、Gradle 8.14.3、Docker Engine 29.9.2，是 D01 测试记录，不假定当前环境版本相同。
 
-D02 重新解析了 D01 保存的 71 份 JUnit XML，并核对两份构建日志 SHA-256，与 [D01 收据](../../server/DOCUMENTATION_ALIGNMENT_20261115.md)一致；**D02 未重跑 Java 构建或测试**。历史 G03 有红灯、绿灯及逐层 376 server / 425 Core 集成记录，不与 439/392 相加。证据保存在用户本机课程目录，非共享 CI 制品；#23 HEAD 查询的提交状态和 PR 触发工作流为空，不声称 GitHub CI 已通过，也不推断所有 check-run 类型。Java 11 运行时、Android API 26、WSS/真实部署、多实例、真实慢连接与负载、Android 双设备均未验收。
+D02 重新解析了 D01 保存的 71 份 JUnit XML，并核对两份构建日志 SHA-256，与 [D01 收据](../../server/D01_全仓文档审计与阶段状态核对.md)一致；**D02 未重跑 Java 构建或测试**。历史 G03 有红灯、绿灯及逐层 376 server / 425 Core 集成记录，不与 439/392 相加。证据保存在用户本机课程目录，非共享 CI 制品；#23 HEAD 查询的提交状态和 PR 触发工作流为空，不声称 GitHub CI 已通过，也不推断所有 check-run 类型。Java 11 运行时、Android API 26、WSS/真实部署、多实例、真实慢连接与负载、Android 双设备均未验收。
 
 ## 风险与下一步
 
-1. **安全与生命周期**：G03 限单 JVM 受协调入口，外部 SQL/其他进程不参与锁；无空闲撤销推送，PING 不查库。失效/故障和到期边界见 [P-019 / V-002](../../server/ENGINEERING_HIGHLIGHTS_AND_ISSUES.md#p019-g03-s1)。
+1. **安全与生命周期**：G03 限单 JVM 受协调入口，外部 SQL/其他进程不参与锁；无空闲撤销推送，PING 不查库。失效/故障和到期边界见 [P-019 / V-002](../../server/后端工程实践与问题复盘.md#p019-g03-s1)。
 2. **启动原子性**：B06-C 需构造候选、最终复核双方资格、一次发布世界/loop/matchId/RUNNING；不能把现有 `commitStart → openLoop` 拼成生产开局。调度失败和过期快照的顺序必须闭合。
 3. **容量与 I/O**：FIFO 128、每步最多 32、每连接每固定秒 100 次，队满拒绝新消息；单连接出站队列 256，发送可能阻塞调用线程。均不是已验证容量；晚到只推进一步。单 JVM 重启丢房。
 4. **产品和协作**：多人归属、Boss、结束和排名资格仍待确认；队友协议认可、设备、可达网络及实际进度待核实。外部 MQ/Redis/微服务/分布式锁不是当前必要依赖。
 5. **学习**：源码和测试主要由 Codex 编写，用户 G03 与 B06-B 已完成分项问答，但独立实现、调试、修改未验收；详见 [学习交接](LEARNING_AND_INTERVIEW_HANDOFF.md)。
 
-后续优先级按[现有路线](../../server/DEVELOPMENT_PROGRESS_AND_ROADMAP.md)：共享战场、共享 Boss、在线榜，配合必要恢复与联调；B08 增强为可选。B06-C 的可执行拆分见[路线与任务](DEVELOPMENT_ROADMAP_AND_B06C.md)。
+后续优先级按[现有路线](../../server/后端开发进度与后续规划.md)：共享战场、共享 Boss、在线榜，配合必要恢复与联调；B08 增强为可选。B06-C 的可执行拆分见[路线与任务](DEVELOPMENT_ROADMAP_AND_B06C.md)。

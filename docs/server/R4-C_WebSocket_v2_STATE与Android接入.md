@@ -1,8 +1,12 @@
 # R4-C · WebSocket v2 STATE 与 Android 接入
 
+Android 解析器可用本页核对主线仍采用的 WebSocket v2 报文。先取两个账号各自的 Bearer，再按连接分别计数 seq。RUNNING 和 ENDED 保留了同场实收数据。 [源码入口 · BattleNetworkDto](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java)
+
+**页内导读**　[两个账号建立连接](#两个账号建立连接) · [建房、双方准备、开局](#建房双方准备开局) · [移动、冲刺与心跳](#移动冲刺与心跳) · [一条 RUNNING 建立画面](#一条-running-建立画面) · [断线接管与单次结算](#断线接管与单次结算)
+
 本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
 
-R4 建立的 v2 协议继续用于 R5 联调。账号使用 HTTP v1，战场只在 `/ws/v2/battle` 提供服务。每条物理连接有独立的输入序号。开局、普通游戏步和接回原机均收到同一种完整 RUNNING。下面的 RUNNING 与 ENDED 取自 R4 同一场普通模式的 Java 客户端实收报文，保留所有实体。登录与操作消息是便于复现流程的示例，凭据使用占位文本。[协议字段与限制](../PROTOCOL.md#r4-state) · [R5 本轮实测](R5_最终验收与Java简洁性审查.md) · [完整双人测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
+R4 建立的 v2 协议继续用于 R5 联调。账号使用 HTTP v1，战场只在 `/ws/v2/battle` 提供服务。每条物理连接有独立的输入序号。开局、普通游戏步和接回原机均收到同一种完整 RUNNING。下面的 RUNNING 与 ENDED 取自 R4 同一场普通模式的 Java 客户端实收报文，保留所有实体。登录与操作消息是便于复现流程的示例，凭据使用占位文本。[协议字段与限制](../通信协议与成绩接口.md#r4-state) · [R5 本轮实测](R5_最终验收与Java简洁性审查.md) · [完整双人测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
 
 ## 两个账号建立连接
 

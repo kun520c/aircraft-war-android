@@ -1,5 +1,9 @@
 # 飞机大战 R5 最终验收与 Java 简洁性审查
 
+**阶段记录**　这是 R5 的后端收口记录。学习者可读六条调用链，评审者可查当时的代码与测试范围。后续 B10 加入成绩持久化，最终数量见主线收据。 [源码入口 · RoomMatchService](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java) · [现行协议](../通信协议与成绩接口.md)
+
+**页内导读**　[A. 总体结论](#a-总体结论) · [B. Python 文件与非 Java 工具](#b-python-文件与非-java-工具) · [E. 问题与处理](#e-问题与处理) · [I. 尚未完成的课程事项](#i-尚未完成的课程事项) · [J. 个人源码学习验收](#j-个人源码学习验收)
+
 本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
 
 2026-11-20，北京时间。验收分支 `review/r5-final-acceptance`。#33 仍为 Draft，base 是 R3 的 `632bc39ec5138b0b0f968511686abe29f03d4a45`，R5 从其 head `d92c14a5e4e61d832b4362907d851dedeb206582` 开始。R4-B 的 `a5551b2e168bb4cae36e900179227d99c1b5a37d` 是历史 v1 回退点，已核对其祖先关系。[R4 Draft #33](https://github.com/kun520c/aircraft-war-android/pull/33)
@@ -23,7 +27,7 @@ R4 的 GitHub 递归树包含 357 个文件，查询结果未截断，`.py`、`.
 | `/private/tmp/aircraft-r3.7GH4uV/` | `activity.py`、`behaviors.py`、`check_runtime_docs.py`、`checks.py`、`cleanup.py`、`docs.py`、`docs_refine.py`、`extra.py`、`finish_tracker.py`、`guide.py`、`handler.py`、`input.py`、`last_source.py`、`network_tests.py`、`prod.py`、`races.py`、`receipt.py`、`record_doc_check.py`、`recover_tests.py`、`report.py`、`tracker_base.py`、`units.py`。用于阶段性编辑、恢复测试和验收文档核对。 |
 | `/private/tmp/aircraft-r4a-qa.ULjA2S/`、`/private/tmp/aircraft-r4bc.hROhur/` | 前者 `verify_design.py` 核对 R4-A 草案和锁图。后者 `audit-code.py`、`audit.py`、`receipt.py`、`verify-docs.py` 用于静态统计、文档和测试收据，所在目录还保留历史 XML、报文和 Gradle 日志。 |
 | `/private/tmp/` 下 B06-D、B07、B09 | `b06_d_check_docs.py`、`b06_d_docs_update.py`、`b06_d_protocol_update.py`、`b06_d_tracking_update.py`、`b07-docs-qa.py`、`b07-docs-rest.py`、`b07-docs.py`、`b09_docs_cases.py`、`b09_docs_protocol.py`、`b09_docs_status.py`、`b09_finalize.py`。用于历史阶段编辑和文档验收。 |
-| `/Users/kun/Documents/University/实验课/软件构造实验/` | `2026-11-15-D01-测试证据.lPaBQc/aircraft-d01-linkcheck.py`、`2026-11-15-D01-测试证据.lPaBQc/aircraft-d01-verify.py`、`2026-11-16-B07-测试证据.qjImws/documentation-check.py`、`2026-11-16-B09-测试证据/check_markdown.py` 和 `aircraft-war-core-migration-evidence/m12-20261111/check-production-scope-api.py` 属于历史证据或迁移审查。 |
+| `~/Documents/University/实验课/软件构造实验/` | `2026-11-15-D01-测试证据.lPaBQc/aircraft-d01-linkcheck.py`、`2026-11-15-D01-测试证据.lPaBQc/aircraft-d01-verify.py`、`2026-11-16-B07-测试证据.qjImws/documentation-check.py`、`2026-11-16-B09-测试证据/check_markdown.py` 和 `aircraft-war-core-migration-evidence/m12-20261111/check-production-scope-api.py` 属于历史证据或迁移审查。 |
 
 | 分类 | 处理 |
 | --- | --- |
@@ -33,7 +37,7 @@ R4 的 GitHub 递归树包含 357 个文件，查询结果未截断，`.py`、`.
 | 一次性 Python 与旧生成物 | 属于仓库外验证、文档编辑或证据。正式构建、运行和复测无需这些脚本，也未新增 Python 文件或依赖。 |
 | 历史证据和其他 worktree | 保留旧 XML、报文、日志、脚本和用户资料，以便复核历史阶段。R5 原始证据另存。 |
 
-在 Gradle、Wrapper、Shell、应用配置中搜索 Python 和本机绝对路径引用未命中。开发指南原有的可选 Python 登录演示已改为可直接重跑的 Java HTTP 用例。[账号联调入口](../DEVELOPMENT_GUIDE.md#正式账号-http-联调)
+在 Gradle、Wrapper、Shell、应用配置中搜索 Python 和本机绝对路径引用未命中。开发指南原有的可选 Python 登录演示已改为可直接重跑的 Java HTTP 用例。[账号联调入口](../开发环境与运行指南.md#正式账号-http-联调)
 
 ## C. Java 语法简洁性
 
@@ -58,7 +62,7 @@ Java 生产改动集中于四个文件，增 111 行、删 87 行。拆出阶段
 5. **接回原飞机**。`afterConnectionEstablished` 复核原登录、原成员与恢复期限。先处理过期的旧席，再替换 Binding。首条 STATE 来自当前 WAITING、已接纳 RUNNING、原登录可领取的 ENDED 或空闲 IDLE。旧 Binding 的迟到输入、异常与关闭回调不能修改新端。真实掉线期间清除未采纳的输入，已采纳方向及在途弹仍由原世界推进。
 6. **结算**。`SharedWorld` 决定击中、伤害、得分、Boss 击杀者和自然结束原因。`RoomManager.completeStep` 以递增 tick 接纳快照并在同一提交竞争中调用 `endMatch`，`MatchResult.from` 读取最后已接纳视图形成不可变结果。随后入队、关房、释放两个玩家索引、取消任务。短时留存的自然结果按原登录领取。
 
-连接监视器 → 房间监视器 → 单连接 outbox 是提交顺序。慢写、数据库账号操作、共享世界计算和任务取消有各自的锁外区段。房间索引与连接登记解决不同查找需求。`RoomMatch.settledWorld` 代表提交后的视图，`SharedWorld` 代表仍可能有一步正在计算的权威模型。结算只取前者，旧输入和写入按 Binding 隔离。现有结构能覆盖这些边界，无需新增协调层。[架构与锁边界](../ARCHITECTURE.md) · [R4-B 的历史投递源码](R4-B_直接投递源码指南.md)
+连接监视器 → 房间监视器 → 单连接 outbox 是提交顺序。慢写、数据库账号操作、共享世界计算和任务取消有各自的锁外区段。房间索引与连接登记解决不同查找需求。`RoomMatch.settledWorld` 代表提交后的视图，`SharedWorld` 代表仍可能有一步正在计算的权威模型。结算只取前者，旧输入和写入按 Binding 隔离。现有结构能覆盖这些边界，无需新增协调层。[架构与锁边界](../项目架构与模块边界.md) · [R4-B 的历史投递源码](R4-B_直接投递源码指南.md)
 
 ## E. 问题与处理
 
@@ -121,7 +125,7 @@ Java 生产改动集中于四个文件，增 111 行、删 87 行。拆出阶段
 
 上述耗时是这次本机样本。真实 WS 用例验证了本机网络与 Tomcat，慢 writer 使用受控传输。测试夹具固定种子或 Boss 出场节奏，伤害、位移、子弹和结算由真实 Core 计算。
 
-原始证据保存于 `/Users/kun/Documents/University/实验课/软件构造实验/2026-11-20-R5-验收证据.zip`。其中包含本轮 `core.log`、`server.log`、83 份 JUnit XML、逐文件 SHA-256 清单、汇总 JSON、首次 Server 编译失败日志及打包服务检查。Git 提交保留本节收据。
+原始证据保存于 `~/Documents/University/实验课/软件构造实验/2026-11-20-R5-验收证据.zip`。其中包含本轮 `core.log`、`server.log`、83 份 JUnit XML、逐文件 SHA-256 清单、汇总 JSON、首次 Server 编译失败日志及打包服务检查。Git 提交保留本节收据。
 
 - 证据 ZIP SHA-256 `818956ac37f345d2386cd48c4aa7b6ffff50cdeec0a877ccf551e776bf45fe66`
 - `core.log` SHA-256 `c34ea32e41b20133454060e05a83f2eb9d2748048615b66ac2108a500e415ac4`
@@ -153,7 +157,7 @@ Java 生产改动集中于四个文件，增 111 行、删 87 行。拆出阶段
 | [#32 R3](https://github.com/kun520c/aircraft-war-android/pull/32) | `refactor/r2-single-token-auth` | `632bc39e` | 复验历史 v1 自动恢复和原会话条件。 |
 | [#33 R4](https://github.com/kun520c/aircraft-war-android/pull/33) | `refactor/r3-auto-resume` | `d92c14a5` | 双方确认唯一 v2 路径及 Android 更新顺序，复验投递、终局、恢复和容量。 |
 
-在双方审核和对应回归完成后，可沿 #23 → #24 → #25 → #26 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → R5 集成。使用保留祖先的 merge commit。每次上游合并后重新读取 `origin/main` 和后继 base/head，检查祖先与三点差异，复核 GitHub 的合并性，按新 base 再执行两模块测试。v1 中间提交用于历史集成验证，设备联调使用 v2。当前核验只覆盖原 base，改 base 后的状态需重新检查。[Git 集成跟踪](GIT_INTEGRATION_TRACKER.md#r5-integration)
+在双方审核和对应回归完成后，可沿 #23 → #24 → #25 → #26 → #27 → #28 → #29 → #30 → #31 → #32 → #33 → R5 集成。使用保留祖先的 merge commit。每次上游合并后重新读取 `origin/main` 和后继 base/head，检查祖先与三点差异，复核 GitHub 的合并性，按新 base 再执行两模块测试。v1 中间提交用于历史集成验证，设备联调使用 v2。当前核验只覆盖原 base，改 base 后的状态需重新检查。[Git 集成跟踪](GitHub分支集成与历史记录.md#r5-integration)
 
 R4 树无仓库工作流，GitHub 查询 R4 的 PR 触发运行为空。最小 Actions 流程可以复用 JDK 21、两条 Wrapper 命令和 runner 的 Docker。私有仓库 runner 权限和额度尚未核实，本轮沿用已有验收流程，收据以 G 的实际执行为准。
 
