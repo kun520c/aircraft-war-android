@@ -30,12 +30,18 @@ class RoomServiceTest {
 
     @AfterEach void shutdown() { rooms.close(); }
 
+    WebSocketSession openSocket() {
+        var socket = mock(WebSocketSession.class);
+        when(socket.isOpen()).thenReturn(true);
+        return socket;
+    }
+
     class Peer {
         final PlayerConnection c;
         long seq;
         Peer() { this(new Guest(UUID.randomUUID(),"玩家")); }
         Peer(Guest guest) {
-            c = new PlayerConnection(guest,mock(WebSocketSession.class));
+            c = new PlayerConnection(guest, openSocket());
             rooms.open(c);
         }
         void send(String type, Object... fields) { command(c, ++seq, type, fields); }
@@ -140,6 +146,56 @@ class RoomServiceTest {
         assertThat(((BattleMessages.Waiting) returned.next()).members()).hasSize(2);
     }
 
+    @Test void stoppedOrFullReplacementPreservesReadySeatAndControl() throws Exception {
+        Peer host = new Peer(), peer = new Peer();
+        String id = lobby(host, peer);
+        prepare(id, host, peer);
+
+        var stopped = new PlayerConnection(peer.c.guest, openSocket());
+        rooms.disconnect(stopped, CloseStatus.NORMAL);
+        rooms.open(stopped);
+        assertThat(stopped.take()).isNull();
+
+        var full = new PlayerConnection(peer.c.guest, openSocket());
+        for (int i = 0; i < PlayerConnection.CAPACITY; i++) {
+            assertThat(full.offer(BattleMessages.IDLE, null)).isTrue();
+        }
+        rooms.open(full);
+        assertThat(full.take()).isNull();
+        rooms.disconnect(full, CloseStatus.NORMAL);
+
+        peer.send("PING");
+        assertThat(peer.c.take()).isNotNull()
+                .extracting(PlayerConnection.Outgoing::message).isInstanceOf(BattleMessages.Pong.class);
+        host.send("START", "roomId", id);
+        assertThat(host.next()).isInstanceOf(BattleMessages.Running.class).isEqualTo(peer.next());
+    }
+
+    @Test void failedSnapshotForLivePlayerPreservesPendingInputAndPresence() throws Exception {
+        Peer host = new Peer(), peer = new Peer();
+        GameRoom room = start(host, peer);
+        String match = room.latest.getMatchId();
+        double initialX = room.latest.getPlayers().getLast().getX();
+        peer.send("MOVE", "matchId", match, "axisX", 1, "axisY", 0);
+        peer.send("DASH", "matchId", match);
+        room.latest = spy(room.latest);
+        doThrow(new IllegalStateException("controlled snapshot copy failure")).doCallRealMethod()
+                .when(room.latest).getPlayers();
+
+        var rejected = new Peer(peer.c.guest);
+        assertThat(rejected.c.take()).isNull();
+        rooms.disconnect(rejected.c, CloseStatus.SERVER_ERROR);
+        assertThat(room.members.get(peer.c.id()).reconnectUntil).isZero();
+        rooms.tick();
+        var frame = (BattleMessages.Running) host.next();
+        assertThat(peer.next()).isEqualTo(frame);
+        assertThat(frame.matchId()).isEqualTo(match);
+        assertThat(frame.tick()).isEqualTo(1);
+        assertThat(frame.players().getLast().online()).isTrue();
+        assertThat(frame.players().getLast().x()).isGreaterThan(initialX);
+        assertThat(frame.players().getLast().dashTicks()).isEqualTo(5);
+    }
+
     @Test void pendingDashOldCallbacksAndStaleInputCannotControlReplacement() throws Exception {
         Peer host = new Peer(), old = new Peer();
         GameRoom room = start(host,old);
@@ -179,7 +235,9 @@ class RoomServiceTest {
         assertThat(room.members.get(peer.c.id()).reconnectUntil).isEqualTo(time.get() + 30_000);
         time.addAndGet(20_000);
         Peer restored = new Peer(peer.c.guest);
-        assertThat(((BattleMessages.Running)restored.next()).matchId()).isEqualTo(room.latest.getMatchId());
+        var baseline = (BattleMessages.Running)restored.next();
+        assertThat(baseline.matchId()).isEqualTo(room.latest.getMatchId());
+        assertThat(baseline.players().getLast().online()).isTrue();
         assertThat(room.members.get(peer.c.id()).reconnectUntil).isZero();
         rooms.disconnect(restored.c,CloseStatus.NORMAL);
         long secondDeadline = time.get()+30_000;
@@ -203,7 +261,7 @@ class RoomServiceTest {
         rooms.disconnect(peer.c,CloseStatus.NORMAL);
         long deadline = room.members.get(peer.c.id()).reconnectUntil;
         time.addAndGet(4000);
-        var broken = new PlayerConnection(peer.c.guest,mock(WebSocketSession.class));
+        var broken = new PlayerConnection(peer.c.guest, openSocket());
         broken.stop(CloseStatus.SERVER_ERROR);
         rooms.open(broken);
         assertThat(room.members.get(peer.c.id()).reconnectUntil).isEqualTo(deadline);

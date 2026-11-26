@@ -26,6 +26,10 @@ final class PlayerConnection {
 
     UUID id() { return guest.playerId(); }
 
+    synchronized boolean offerFirst(Object state) {
+        return socket.isOpen() && offer(state, null);
+    }
+
     synchronized boolean offer(Object message, String ordinaryMatch) {
         if (closing != null) return false;
         var tail = pending.peekLast();
@@ -50,19 +54,20 @@ final class PlayerConnection {
     }
 
     void writeUntilClosed(ObjectMapper json, RoomService rooms) {
+        CloseStatus status = CloseStatus.NORMAL;
         try {
             Outgoing item;
             while ((item = take()) != null) {
                 socket.sendMessage(new TextMessage(json.writeValueAsString(item.message())));
             }
         } catch (IOException | RuntimeException failure) {
-            stop(CloseStatus.SERVER_ERROR);
+            status = CloseStatus.SERVER_ERROR;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            stop(CloseStatus.GOING_AWAY);
+            status = CloseStatus.GOING_AWAY;
         } finally {
             try {
-                rooms.disconnect(this, CloseStatus.NORMAL);
+                rooms.disconnect(this, status);
             } finally {
                 try {
                     socket.close(closing);

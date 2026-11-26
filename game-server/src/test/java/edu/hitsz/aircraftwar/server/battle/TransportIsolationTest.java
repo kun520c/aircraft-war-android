@@ -32,6 +32,7 @@ class TransportIsolationTest {
             attrs.put("guest", guest);
             when(session.getAttributes()).thenReturn(attrs);
             when(session.getId()).thenReturn(UUID.randomUUID().toString());
+            when(session.isOpen()).thenReturn(true);
             doAnswer(call -> {
                 writer = Thread.currentThread();
                 entered.countDown();
@@ -58,6 +59,27 @@ class TransportIsolationTest {
     }
 
     Guest guest() { return new Guest(UUID.randomUUID(),"飞行员"); }
+
+    @Test void socketClosedBeforeBindingCannotReplaceHealthySocket() throws Exception {
+        Guest id = guest();
+        var healthy = new Socket(id, false);
+        healthy.phase("IDLE");
+        var closed = mock(WebSocketSession.class);
+        Map<String, Object> attributes = new ConcurrentHashMap<>();
+        attributes.put("guest", id);
+        when(closed.getAttributes()).thenReturn(attributes);
+        when(closed.getId()).thenReturn("closed-before-binding");
+        when(closed.isOpen()).thenReturn(false);
+        handler.afterConnectionClosed(closed, CloseStatus.NORMAL);
+        handler.afterConnectionEstablished(closed);
+
+        healthy.send("PING");
+        var pong = healthy.sent.poll(2, TimeUnit.SECONDS);
+        assertThat(pong).isNotNull();
+        assertThat(pong.path("type").asText()).isEqualTo("PONG");
+        verify(closed, timeout(2000)).close(any(CloseStatus.class));
+        verify(closed, never()).sendMessage(any());
+    }
 
     void start(Socket owner, Socket peer) throws Exception {
         owner.phase("IDLE");

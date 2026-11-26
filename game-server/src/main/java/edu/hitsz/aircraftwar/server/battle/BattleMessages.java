@@ -28,11 +28,13 @@ final class BattleMessages {
     record Error(String type, String code, String message, Long requestSeq) { }
     record Pong(String type, long requestSeq, long serverTimeMs) { }
 
-    static Waiting waiting(GameRoom room, Set<UUID> online) {
+    static Waiting waiting(GameRoom room, Set<UUID> online, UUID connecting) {
         var members = new ArrayList<Member>(2);
         for (var member : room.members.values()) {
             var guest = member.guest;
-            members.add(new Member(guest.playerId(), guest.nickname(), member.ready, online.contains(guest.playerId())));
+            UUID id = guest.playerId();
+            boolean ready = member.ready && !id.equals(connecting);
+            members.add(new Member(id, guest.nickname(), ready, online.contains(id)));
         }
         return new Waiting("STATE", "WAITING", room.id, room.difficulty.name(), room.host, List.copyOf(members));
     }

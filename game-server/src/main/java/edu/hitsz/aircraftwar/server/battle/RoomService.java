@@ -57,29 +57,35 @@ public class RoomService {
         expire(now);
         UUID id = c.id();
         GameRoom room = byPlayer.get(id);
-        var old = current.put(id, c);
-        if (old != null) old.stop(new CloseStatus(1008, "Replaced"));
-        c.lastSeen = now;
+        Object first;
         try {
-            Object first = BattleMessages.IDLE;
             if (room != null) {
-                room.inputs.removeIf(input -> input.connection().id().equals(id));
-                room.members.get(id).ready = false;
-                first = state(room);
-            } else if (results.containsKey(id)) {
-                first = results.get(id).message();
+                var online = new HashSet<>(current.keySet());
+                online.add(id);
+                first = state(room, online, id);
+            } else {
+                Retained retained = results.get(id);
+                first = retained == null ? BattleMessages.IDLE : retained.message();
             }
-            if (!c.offer(first, null)) {
-                disconnect(c, OVERLOAD);
+            if (!c.offerFirst(first)) {
+                c.stop(new CloseStatus(1013, "First state unavailable"));
                 return;
             }
-            if (room != null) {
-                room.members.get(id).reconnectUntil = 0;
-                broadcast(room, first, null, c);
-            }
         } catch (RuntimeException failure) {
-            // 构造失败仍按本连接断开；原有宽限只在首帧成功入队后清除。
-            disconnect(c, CloseStatus.SERVER_ERROR);
+            c.stop(CloseStatus.SERVER_ERROR);
+            return;
+        }
+
+        // 首帧已入队。到这里才转移控制权，并提交首帧所描述的成员状态。
+        var old = current.put(id, c);
+        c.lastSeen = now;
+        if (old != null) old.stop(new CloseStatus(1008, "Replaced"));
+        if (room != null) {
+            var member = room.members.get(id);
+            member.ready = false;
+            member.reconnectUntil = 0;
+            room.inputs.removeIf(input -> input.connection().id().equals(id));
+            broadcast(room, first, null, c);
         }
     }
 
@@ -316,8 +322,12 @@ public class RoomService {
     }
 
     private Object state(GameRoom room) {
-        if (room.world == null) return BattleMessages.waiting(room, current.keySet());
-        return BattleMessages.running(room.id, room.latest, current.keySet());
+        return state(room, current.keySet(), null);
+    }
+
+    private Object state(GameRoom room, Set<UUID> online, UUID connecting) {
+        if (room.world == null) return BattleMessages.waiting(room, online, connecting);
+        return BattleMessages.running(room.id, room.latest, online);
     }
 
     private void broadcast(GameRoom room, Object message, String ordinaryMatch, PlayerConnection except) {

@@ -40,9 +40,9 @@ class BattleWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         var c = new PlayerConnection((Guest) socket.getAttributes().get("guest"), socket);
+        boolean writerStarted = false;
         try {
             socket.getAttributes().put("connection", c);
-            rooms.open(c);
             Thread.ofPlatform().daemon().name("battle-writer-" + socket.getId()).start(() -> {
                 try {
                     c.writeUntilClosed(json, rooms);
@@ -50,10 +50,14 @@ class BattleWebSocketHandler extends TextWebSocketHandler {
                     writers.release();
                 }
             });
+            writerStarted = true;
+            rooms.open(c);
         } catch (RuntimeException | Error failure) {
-            writers.release();
             rooms.disconnect(c, CloseStatus.SERVER_ERROR);
-            socket.close(CloseStatus.SERVER_ERROR);
+            if (!writerStarted) {
+                writers.release();
+                socket.close(CloseStatus.SERVER_ERROR);
+            }
             throw failure;
         }
     }
