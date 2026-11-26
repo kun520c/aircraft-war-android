@@ -1,6 +1,8 @@
 # R4-A｜WebSocket v2 STATE 草案（未实施）
 
-**阶段记录**　供协议维护者比较 R4-A 的草案和 R4-C 的落地报文。先区分 IDLE、WAITING、RUNNING、ENDED，再对照现行消息投影。 [源码入口 · BattleNetworkDto](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/R4-A_STATE_v2草案.md) · [游客版源码入口](README.md)
+
+**阶段记录**　供协议维护者比较 R4-A 的草案和 R4-C 的落地报文。先区分 IDLE、WAITING、RUNNING、ENDED，再对照现行消息投影。 [源码入口 · BattleNetworkDto](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
 

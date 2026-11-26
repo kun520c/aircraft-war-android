@@ -1,6 +1,6 @@
 # 架构与工程案例交接
 
-**历史快照**　供学习 G03、房间锁和队列的同学查阅该次交接列出的工程案例。正文中的源码与测试范围属于 11 月 15 日。 [源码入口 · RoomManager](../../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java) · [现行接入](../../Android接入与双端联调指南.md)
+**历史快照**　供学习 G03、房间锁和队列的同学查阅该次交接列出的工程案例。正文中的源码与测试范围属于 11 月 15 日。 [源码入口 · RoomManager](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java) · [现行接入](../../Android接入与双端联调指南.md)
 
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [工程档案 H/P/D/R/V](../../server/后端工程实践与问题复盘.md) · [开发进度](../../server/后端开发进度与后续规划.md)。以下引用固定源码提交；涉及 B06-B 的 `25e7a6e...` 是 #23 Draft，不属于当前 main。P 条目是开发/审查发现及构造测试，**没有证据表明发生过线上事故**。
 

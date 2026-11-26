@@ -1,6 +1,6 @@
 # Android 协作与协议交接
 
-**历史快照**　供追溯旧客户端契约的组员阅读。记录 11 月 15 日可调用的账号、大厅和旧消息信封，今天接入请从现行 v2 指南开始。 [源码入口 · BattleNetworkDto](../../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java) · [现行接入](../../Android接入与双端联调指南.md)
+**历史快照**　供追溯旧客户端契约的组员阅读。记录 11 月 15 日可调用的账号、大厅和旧消息信封，游客版接入请从 HTTP v2 / WebSocket v3 指南开始。 [源码入口 · BattleNetworkDto](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java) · [现行接入](../../Android接入与双端联调指南.md)
 
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [协议权威来源 通信协议与成绩接口.md](../../通信协议与成绩接口.md) · [Android 原指南](../../Android接入与双端联调指南.md) · [任务分工](../../团队分工与实验验收.md)。本页只导航和解释当前状态，不另造第二套协议；出现字段或错误顺序差异时以协议和对应生产源码为准。v1 是后端暂定基线，尚无 Android 同学已确认的证据。
 

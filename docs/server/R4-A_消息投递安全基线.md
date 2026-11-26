@@ -1,6 +1,8 @@
 # R4-A｜删除全局比赛消息队列之前
 
-**阶段记录**　供后端维护者回看 R4-A 重构前的锁顺序、积压边界和验证条件。建议结合下一阶段的连接出站队列阅读，正文保留设计当时的判断。 [源码入口 · ConnectionOutbox](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionOutbox.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/R4-A_消息投递安全基线.md) · [游客版源码入口](README.md)
+
+**阶段记录**　供后端维护者回看 R4-A 重构前的锁顺序、积压边界和验证条件。建议结合下一阶段的连接出站队列阅读，正文保留设计当时的判断。 [源码入口 · ConnectionOutbox](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionOutbox.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 **页内导读**　[1. R3 实际怎样投递](#1-r3-实际怎样投递) · [2. 锁图与调用点审计](#2-锁图与调用点审计) · [3. 目标：谁提交、谁发送](#3-目标谁提交谁发送) · [5. 可以重跑的不变量](#5-可以重跑的不变量) · [6. B 的修改清单、收益与停止线](#6-b-的修改清单收益与停止线)
 

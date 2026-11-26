@@ -1,6 +1,8 @@
 # B11 Java 后端最终验收
 
-**阶段记录**　这是 B11 候选分支的验收收据，适合复核数据库故障、进程重启和并发场景。核对时请先区分本页的测试提交和随后正式合入的主线提交。 [对应测试 · CoopProcessRestartTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopProcessRestartTest.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/B11_Java后端最终验收.md) · [游客版源码入口](README.md)
+
+**阶段记录**　这是 B11 候选分支的验收收据，适合复核数据库故障、进程重启和并发场景。核对时请先区分本页的测试提交和随后正式合入的主线提交。 [对应测试 · CoopProcessRestartTest](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopProcessRestartTest.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 2026-11-22，北京时间。本次验证提交为 `695514f1a29b9228244b7e849569a3822a815954`，依赖 R5 的 `ab917ce989cc68a80119e65a40c4c47c206a0d4b`。本报告与机器收据随 B10 分支交付。[Draft PR #35](https://github.com/kun520c/aircraft-war-android/pull/35) · [机器可读的测试及构建收据](B11_自动化验收收据.json)
 
@@ -12,7 +14,7 @@ B10-A 的迁移、单机补传与查询通过 52 项阶段测试。B10-B 的双�
 
 单机离线对局由 Android 保存，恢复原账号后向 `POST /api/v1/scores/solo` 补传。服务端把来源标为 CLIENT_SOLO，进行字段和重复键校验。客户端上报分数的真实性仍依赖客户端。联机自然结果由服务端标为 SERVER_COOP，自动保存各自贡献。三个成绩接口均使用 Bearer，玩家身份来自已认证 principal。
 
-`GET /api/v1/leaderboards` 按指定模式和难度返回合资格成绩记录，同一玩家可以多次上榜。`GET /api/v1/me/matches` 按当前玩家查询，支持模式与难度筛选。两者默认每页 20、最多 100 条，空页返回空数组。来源、昵称、对局标识、时间及联机贡献均有可直接解析的字段。[C05 契约与样例](../通信协议与成绩接口.md#b10-scores)
+`GET /api/v1/leaderboards` 按指定模式和难度返回合资格成绩记录，同一玩家可以多次上榜。`GET /api/v1/me/matches` 按当前玩家查询，支持模式与难度筛选。两者默认每页 20、最多 100 条，空页返回空数组。来源、昵称、对局标识、时间及联机贡献均有可直接解析的字段。[C05 契约与样例](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md#b10-scores)
 
 ## C. 数据库与升级
 
@@ -32,7 +34,7 @@ V3 新增一张 InnoDB 表 match_score。id 为稳定自增主键，player_id �
 
 ## E. SOLO 补传与并发
 
-全量验收中，8 个同账号请求同时提交同一键，取得 1 个 201 和 7 个 200，八份回执的 recordId 均为 32。替换账号登录后原 Token 返回 401，原账号新 Token 仍能以相同内容取回原记录。同键改分、难度或完成时间分别返回 409。不同账号可复用同一个 clientMatchId，各自历史只有自己的记录。打包服务上实际执行 Android 指南，同样得到 201、200，改分重试返回 409，个人历史与榜单中的单机记录逐值一致。[可执行请求](../Android接入与双端联调指南.md#b10-android)
+全量验收中，8 个同账号请求同时提交同一键，取得 1 个 201 和 7 个 200，八份回执的 recordId 均为 32。替换账号登录后原 Token 返回 401，原账号新 Token 仍能以相同内容取回原记录。同键改分、难度或完成时间分别返回 409。不同账号可复用同一个 clientMatchId，各自历史只有自己的记录。打包服务上实际执行 Android 指南，同样得到 201、200，改分重试返回 409，个人历史与榜单中的单机记录逐值一致。[可执行请求](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/Android接入与双端联调指南.md#b10-android)
 
 ## F. 可靠性边界与故障实测
 
@@ -75,4 +77,4 @@ V3 新增一张 InnoDB 表 match_score。id 为稳定自增主键，player_id �
 
 ## J. Android 交接与课程剩余工作
 
-Java 后端已交付账号、战斗 v2、成绩及故障语义。Android A07/A12 仍需在设备上验证本地存储、原账号离线补传、来源展示和两种同步状态。A08–A11/C07 需两台真机演示同房 Boss、断线恢复、结算与跨账号查询。APK、组员仓库外实现情况、部署 HTTPS/WSS、真实校园弱网和切网体验均待双方验收。公共 Core、C05、正式 PR 集成与课程演示仍需两人审核。[Android 接入与可执行样例](../Android接入与双端联调指南.md#b10-android)
+Java 后端已交付账号、战斗 v2、成绩及故障语义。Android A07/A12 仍需在设备上验证本地存储、原账号离线补传、来源展示和两种同步状态。A08–A11/C07 需两台真机演示同房 Boss、断线恢复、结算与跨账号查询。APK、组员仓库外实现情况、部署 HTTPS/WSS、真实校园弱网和切网体验均待双方验收。公共 Core、C05、正式 PR 集成与课程演示仍需两人审核。[Android 接入与可执行样例](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/Android接入与双端联调指南.md#b10-android)

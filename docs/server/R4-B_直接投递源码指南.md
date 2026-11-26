@@ -1,6 +1,8 @@
 # R4-B 直接 outbox 与 writer 源码指南
 
-供阅读游戏步与网络线程的同学追踪 R4-B。先看一个 MOVE 怎样确定两个收件连接，再看积压和终局保序。战斗报文示例使用后续 R4-C。 [源码入口 · ConnectionOutbox](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionOutbox.java)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/R4-B_直接投递源码指南.md) · [游客版源码入口](README.md)
+
+供阅读游戏步与网络线程的同学追踪 R4-B。先看一个 MOVE 怎样确定两个收件连接，再看积压和终局保序。战斗报文示例使用后续 R4-C。 [源码入口 · ConnectionOutbox](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionOutbox.java)
 
 本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
 

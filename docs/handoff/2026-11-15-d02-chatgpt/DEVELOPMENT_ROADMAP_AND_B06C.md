@@ -1,6 +1,6 @@
 # 后续路线与 B06-C 实施交接
 
-**历史快照**　供追溯开局设计的维护者查阅 B06-C 动工前的依赖、前置检查与验收条件。后来交付的开局实现可用于对照原计划。 [源码入口 · RoomMatchService](../../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java) · [现行接入](../../Android接入与双端联调指南.md)
+**历史快照**　供追溯开局设计的维护者查阅 B06-C 动工前的依赖、前置检查与验收条件。后来交付的开局实现可用于对照原计划。 [源码入口 · RoomMatchService](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java) · [现行接入](../../Android接入与双端联调指南.md)
 
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [长期路线图](../../server/后端开发进度与后续规划.md) · [B06-B 指南](../../server/B06-B_权威摇杆移动与安全停止规则.md) · [工程档案](../../server/后端工程实践与问题复盘.md)。本页是阶段任务和验收建议，动手前须重新核实远端及已有评审；不代替双方公共接口审核。
 

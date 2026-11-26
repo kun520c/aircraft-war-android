@@ -1,6 +1,8 @@
 # Java 后端最终整理与 GitHub 集成审计
 
-**阶段记录**　本次独立审计发生在主线合并之前。评审者可按原分支、测试提交和 SHA 核对 B11 候选版本，再查正式主线交付报告了解后续合并结果。 [对应测试 · CoopScoreTransactionTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/Java后端最终整理与GitHub集成审计.md) · [游客版源码入口](README.md)
+
+**阶段记录**　本次独立审计发生在主线合并之前。评审者可按原分支、测试提交和 SHA 核对 B11 候选版本，再查正式主线交付报告了解后续合并结果。 [对应测试 · CoopScoreTransactionTest](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 **页内导读**　[A. 验收结论](#a-验收结论) · [B. 从空构建目录运行两模块](#b-从空构建目录运行两模块) · [E. GitHub 起始 36 个分支](#e-github-起始-36-个分支) · [I. 可核验收据](#i-可核验收据) · [J. 剩余工作](#j-剩余工作)
 
@@ -42,7 +44,7 @@ HTTPS 独立克隆取得固定 HEAD，工作目录起始为 clean。北京时间
 | 容量与故障 | 64 房间、128 条真实 WS、4 次重连。64 次 PING 中位 142 µs、p95 459 µs。另用门闩阻塞 8 个 writer，第 9 个健康连接在 2.620 ms 收到新 tick。出站满、慢写、终局与新大厅竞争及关停均通过，普通/慢写场景回收后 writer 都为 0。 | BattleCapacityIntegrationTest、BattleNetworkConcurrencyTest、RoomBroadcastTest |
 | 成绩故障 | 暂停本轮数据库时，其他比赛推进到 tick 8。恢复后原比赛写入两行。队满、重试三次耗尽及关停待处理项用可控夹具验证。锁住提交后强制结束比赛 JVM，同库新 JVM 可查原 1 条 SOLO 与 4 条 COOP，提交前的一场为 0 行。 | CoopProcessRestartTest、CoopScoreWriterTest |
 
-Boss 场景固定种子和出场节奏，碰撞、命中、计分均执行真实 Core。局域测试经本机回环、Tomcat、HTTP 和 WS，慢 writer 用门闩控制。设备、WSS 部署、校园真实弱网和长时间压测均在本次执行范围之外。联机 ENDED 表示比赛已结算，个人历史出现相同 matchId 才说明已入库。内存待写结果在进程退出时仍可能丢失。[协议与查询](../通信协议与成绩接口.md#b10-scores)
+Boss 场景固定种子和出场节奏，碰撞、命中、计分均执行真实 Core。局域测试经本机回环、Tomcat、HTTP 和 WS，慢 writer 用门闩控制。设备、WSS 部署、校园真实弱网和长时间压测均在本次执行范围之外。联机 ENDED 表示比赛已结算，个人历史出现相同 matchId 才说明已入库。内存待写结果在进程退出时仍可能丢失。[协议与查询](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md#b10-scores)
 
 ## D. 课程文件整理
 
