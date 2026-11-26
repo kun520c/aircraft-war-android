@@ -1,7 +1,6 @@
 package edu.hitsz.aircraftwar.server.score;
 
 import edu.hitsz.aircraftwar.server.battle.MatchResult;
-import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -15,19 +14,17 @@ import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
 
-/** 仅交付已结算的比赛。一个写线程，最多 64 场排队，每次尝试单独开启事务。 */
+/** 仅交付已结算的比赛。一个写线程，最多 16 场排队，每次尝试单独开启事务。 */
 @Component
 public class CoopScoreWriter implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(CoopScoreWriter.class);
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(64), Thread.ofPlatform().daemon().name("coop-score-writer").factory());
+            new ArrayBlockingQueue<>(16), Thread.ofPlatform().daemon().name("coop-score-writer").factory());
     private final ScoreService scores;
-    private final MeterRegistry metrics;
     private volatile String activeMatch;
 
-    public CoopScoreWriter(ScoreService scores, MeterRegistry metrics) {
+    public CoopScoreWriter(ScoreService scores) {
         this.scores = scores;
-        this.metrics = metrics;
     }
 
     public void submit(MatchResult result) {
@@ -50,7 +47,6 @@ public class CoopScoreWriter implements AutoCloseable {
                 for (int attempt = 1; attempt <= 3; attempt++) {
                     try {
                         scores.saveCoop(result);
-                        count("committed");
                         return;
                     } catch (TransientDataAccessException | DataAccessResourceFailureException
                             | RecoverableDataAccessException | TransactionException failure) {
@@ -58,7 +54,6 @@ public class CoopScoreWriter implements AutoCloseable {
                             failed(result, "exhausted", failure);
                             return;
                         }
-                        count("retry");
                         log.warn("COOP retry match={} attempt={} cause={}", result.matchId(), attempt,
                                 failure.getClass().getSimpleName());
                         Thread.sleep(250L * attempt);
@@ -75,12 +70,7 @@ public class CoopScoreWriter implements AutoCloseable {
         }
     }
 
-    private void count(String status) {
-        metrics.counter("aircraft.score.delivery", "status", status).increment();
-    }
-
     private void failed(MatchResult result, String status, Exception cause) {
-        count(status);
         log.error("COOP save unconfirmed match={} status={} cause={}", result.matchId(), status,
                 cause.getClass().getSimpleName());
     }

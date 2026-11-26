@@ -14,7 +14,6 @@ import java.util.List;
 public final class WorldView {
     private final EntityView hero;
     private final HeroStatusView heroStatus;
-    private final List<EntityView> mobEnemies;
     private final List<EntityView> heroBullets;
     private final List<EntityView> enemyBullets;
     private final List<EntityView> enemies;
@@ -25,54 +24,8 @@ public final class WorldView {
     private final int tick;
     private final boolean gameOver;
 
-    public WorldView(
+    WorldView(
             EntityView hero,
-            List<EntityView> mobEnemies,
-            List<EntityView> heroBullets,
-            List<EntityView> enemyBullets) {
-        this(hero, mobEnemies, heroBullets, enemyBullets, false, new ArrayList<EntityView>());
-    }
-
-    public WorldView(
-            EntityView hero,
-            List<EntityView> mobEnemies,
-            List<EntityView> heroBullets,
-            List<EntityView> enemyBullets,
-            boolean gameOver) {
-        this(hero, mobEnemies, heroBullets, enemyBullets, gameOver, new ArrayList<EntityView>());
-    }
-
-    public WorldView(
-            EntityView hero,
-            List<EntityView> mobEnemies,
-            List<EntityView> heroBullets,
-            List<EntityView> enemyBullets,
-            boolean gameOver,
-            List<EntityView> enemies) {
-        this(hero, mobEnemies, heroBullets, enemyBullets, gameOver, enemies,
-                0, 0, new ArrayList<WorldEvent>(), null, new ArrayList<EntityView>());
-    }
-
-    public WorldView(
-            EntityView hero,
-            List<EntityView> mobEnemies,
-            List<EntityView> heroBullets,
-            List<EntityView> enemyBullets,
-            boolean gameOver,
-            List<EntityView> enemies,
-            int score,
-            int tick,
-            List<WorldEvent> events,
-            EntityView boss,
-            List<EntityView> props) {
-        this(hero, mobEnemies, heroBullets, enemyBullets, gameOver, enemies,
-                score, tick, events, boss, props, null);
-    }
-
-    /** 完整快照构造；旧构造函数没有 HUD 数据，沿用 null 表示缺失而不推测等级/技能状态。 */
-    public WorldView(
-            EntityView hero,
-            List<EntityView> mobEnemies,
             List<EntityView> heroBullets,
             List<EntityView> enemyBullets,
             boolean gameOver,
@@ -83,15 +36,14 @@ public final class WorldView {
             EntityView boss,
             List<EntityView> props,
             HeroStatusView heroStatus) {
-        if (hero == null) {
-            throw new IllegalArgumentException("hero");
+        if (hero == null || heroStatus == null) {
+            throw new IllegalArgumentException("hero and HUD required");
         }
         if (score < 0 || tick < 0) {
             throw new IllegalArgumentException("score or tick");
         }
         this.hero = hero;
         this.heroStatus = heroStatus;
-        this.mobEnemies = immutableCopy(mobEnemies, "views");
         this.heroBullets = immutableCopy(heroBullets, "views");
         this.enemyBullets = immutableCopy(enemyBullets, "views");
         this.enemies = immutableCopy(enemies, "views");
@@ -103,7 +55,7 @@ public final class WorldView {
         this.gameOver = gameOver;
     }
 
-    private static <T> List<T> immutableCopy(List<T> values, String name) {
+    static <T> List<T> immutableCopy(List<T> values, String name) {
         if (values == null) {
             throw new IllegalArgumentException(name);
         }
@@ -122,14 +74,9 @@ public final class WorldView {
 
     /**
      * 英雄领域状态。CoreWorld.view()/step() 始终提供完整值，包括未配置难度的世界。
-     * 仅使用旧构造函数或显式传 null 手工构造的快照没有此数据，返回 null。
      */
     public HeroStatusView getHeroStatus() {
         return heroStatus;
-    }
-
-    public List<EntityView> getMobEnemies() {
-        return mobEnemies;
     }
 
     public List<EntityView> getHeroBullets() {
@@ -140,10 +87,7 @@ public final class WorldView {
         return enemyBullets;
     }
 
-    /**
-     * 全部敌机的模拟顺序。{@link #getMobEnemies()} 只包含普通敌机。
-     * 早期构造入口未接收全体敌机，沿用空列表。
-     */
+    /** 全部敌机按模拟顺序排列。 */
     public List<EntityView> getEnemies() {
         return enemies;
     }

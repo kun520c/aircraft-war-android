@@ -31,27 +31,26 @@ class CoreWorldViewTest {
         world.addEnemyBullet(70, 80, 0, 0);
         WorldView view = world.view();
 
-        assertEquals(EntityKind.MOB_ENEMY, view.getMobEnemies().get(0).getKind());
-        assertEquals(10, view.getMobEnemies().get(0).getLocationX());
-        assertEquals(30, view.getMobEnemies().get(1).getLocationX());
+        assertEquals(EntityKind.MOB_ENEMY, view.getEnemies().get(0).getKind());
+        assertEquals(10, view.getEnemies().get(0).getLocationX());
+        assertEquals(30, view.getEnemies().get(1).getLocationX());
 
-        assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().add(view.getHero()));
-        assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().set(0, view.getHero()));
-        assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().remove(0));
-        assertThrows(UnsupportedOperationException.class, view.getMobEnemies()::clear);
+        assertThrows(UnsupportedOperationException.class, () -> view.getEnemies().add(view.getHero()));
+        assertThrows(UnsupportedOperationException.class, () -> view.getEnemies().set(0, view.getHero()));
+        assertThrows(UnsupportedOperationException.class, () -> view.getEnemies().remove(0));
+        assertThrows(UnsupportedOperationException.class, view.getEnemies()::clear);
         assertThrows(UnsupportedOperationException.class, () -> view.getHeroBullets().iterator().remove());
         assertThrows(UnsupportedOperationException.class, () -> view.getEnemyBullets().clear());
-        assertEquals(2, world.view().getMobEnemies().size());
-        assertEquals(10, world.view().getMobEnemies().get(0).getLocationX());
+        assertEquals(2, world.view().getEnemies().size());
+        assertEquals(10, world.view().getEnemies().get(0).getLocationX());
         assertEquals(1, world.view().getHeroBullets().size());
         assertEquals(1, world.view().getEnemyBullets().size());
 
         world.addMobEnemy(9, 9, 1, 1);
         WorldView updated = world.view();
-        assertEquals(2, view.getMobEnemies().size());
-        assertEquals(3, updated.getMobEnemies().size());
-        assertEquals(9, updated.getMobEnemies().get(2).getLocationX());
-        assertEquals(updated.getMobEnemies(), updated.getEnemies());
+        assertEquals(2, view.getEnemies().size());
+        assertEquals(3, updated.getEnemies().size());
+        assertEquals(9, updated.getEnemies().get(2).getLocationX());
     }
 
     @Test
@@ -79,8 +78,8 @@ class CoreWorldViewTest {
         assertTrue(before.getHero().isFrozen());
         assertTrue(before.getHero().isSlowed());
         assertTrue(before.getHero().isValid());
-        assertEquals(300, before.getMobEnemies().get(0).getLocationX());
-        assertEquals(500, before.getMobEnemies().get(0).getLocationY());
+        assertEquals(300, before.getEnemies().get(0).getLocationX());
+        assertEquals(500, before.getEnemies().get(0).getLocationY());
         assertEquals(10, before.getHeroBullets().get(0).getLocationX());
         assertEquals(20, before.getHeroBullets().get(0).getLocationY());
         assertEquals(15, before.getEnemyBullets().get(0).getLocationX());
@@ -95,45 +94,49 @@ class CoreWorldViewTest {
         assertFalse(moving.getHero().isFrozen());
         assertTrue(moving.getHero().isSlowed());
         assertFalse(slowed.getHero().isSlowed());
-        assertEquals(320, slowed.getMobEnemies().get(0).getLocationX());
-        assertEquals(516, slowed.getMobEnemies().get(0).getLocationY());
-        assertPositionUnchanged(before.getMobEnemies().get(0), 300, 500);
+        assertEquals(320, slowed.getEnemies().get(0).getLocationX());
+        assertEquals(516, slowed.getEnemies().get(0).getLocationY());
+        assertPositionUnchanged(before.getEnemies().get(0), 300, 500);
     }
 
     @Test
     void callerSuppliedListDoesNotAliasTheSnapshot() {
-        EntityView hero = new CoreWorld().view().getHero();
+        WorldView source = new CoreWorld().view();
+        EntityView hero = source.getHero();
         List<EntityView> supplied = new ArrayList<>();
         supplied.add(new EntityView(EntityKind.MOB_ENEMY, 1, 2, 75, 50, true, false, false));
-        WorldView view = new WorldView(hero, supplied, new ArrayList<>(), new ArrayList<>());
+        WorldView view = new WorldView(hero, List.of(), List.of(), false, supplied, 0, 0,
+                List.of(), null, List.of(), source.getHeroStatus());
         supplied.clear();
         supplied.add(new EntityView(EntityKind.HERO_BULLET, 9, 9, 10, 25, false, true, true));
 
-        assertEquals(1, view.getMobEnemies().size());
-        assertEquals(EntityKind.MOB_ENEMY, view.getMobEnemies().get(0).getKind());
-        assertEquals(1, view.getMobEnemies().get(0).getLocationX());
-        assertNull(view.getMobEnemies().get(0).getHp());
-        assertNull(view.getMobEnemies().get(0).getMaxHp());
-        assertNull(view.getMobEnemies().get(0).getPower());
+        assertEquals(1, view.getEnemies().size());
+        assertEquals(EntityKind.MOB_ENEMY, view.getEnemies().get(0).getKind());
+        assertEquals(1, view.getEnemies().get(0).getLocationX());
+        assertNull(view.getEnemies().get(0).getHp());
+        assertNull(view.getEnemies().get(0).getMaxHp());
+        assertNull(view.getEnemies().get(0).getPower());
         assertTrue(view.getHeroBullets().isEmpty());
         assertFalse(view.isGameOver());
-        assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().add(hero));
+        assertThrows(UnsupportedOperationException.class, () -> view.getEnemies().add(hero));
     }
 
     @Test
-    void legacyConstructorAcceptsImmutableEntityLists() {
+    void fullConstructorAcceptsImmutableEntityLists() {
         CoreWorld world = new CoreWorld(1L);
         world.addMobEnemy(20, 30, 0, 0);
         WorldView source = world.view();
-        List<EntityView> mobs = List.copyOf(source.getMobEnemies());
-        WorldView view = new WorldView(source.getHero(), mobs, List.of(), List.of());
+        List<EntityView> mobs = List.copyOf(source.getEnemies());
+        WorldView view = new WorldView(source.getHero(), List.of(), List.of(), false, mobs, 0, 0,
+                List.of(), null, List.of(), source.getHeroStatus());
 
-        assertEquals(mobs, view.getMobEnemies());
+        assertEquals(mobs, view.getEnemies());
         assertTrue(view.getHeroBullets().isEmpty());
         assertTrue(view.getEnemyBullets().isEmpty());
-        assertThrows(UnsupportedOperationException.class, () -> view.getMobEnemies().clear());
+        assertThrows(UnsupportedOperationException.class, () -> view.getEnemies().clear());
         assertThrows(IllegalArgumentException.class,
-                () -> new WorldView(source.getHero(), Collections.singletonList(null), List.of(), List.of()));
+                () -> new WorldView(source.getHero(), List.of(), List.of(), false, Collections.singletonList(null),
+                        0, 0, List.of(), null, List.of(), source.getHeroStatus()));
     }
 
     @Test
@@ -142,13 +145,13 @@ class CoreWorldViewTest {
         List<EntityView> empty = Collections.emptyList();
         List<WorldEvent> events = List.of(new WorldEvent(1, 1, WorldEventType.BOMB),
                 new WorldEvent(2, 1, WorldEventType.PROP_COLLECTED));
-        WorldView view = new WorldView(source.getHero(), empty, empty, empty, false, empty, 0, 1,
+        WorldView view = new WorldView(source.getHero(), empty, empty, false, empty, 0, 1,
                 events, null, empty, source.getHeroStatus());
 
         assertEquals(events, view.getEvents());
         assertThrows(UnsupportedOperationException.class, () -> view.getEvents().clear());
         assertThrows(IllegalArgumentException.class,
-                () -> new WorldView(source.getHero(), empty, empty, empty, false, empty, 0, 1,
+                () -> new WorldView(source.getHero(), empty, empty, false, empty, 0, 1,
                         Collections.singletonList(null), null, empty, source.getHeroStatus()));
     }
 
@@ -165,9 +168,9 @@ class CoreWorldViewTest {
         assertEquals(120, view.getHero().getMaxHp());
         assertNull(view.getHero().getPower());
         assertTrue(view.getHero().isValid());
-        assertEquals(45, view.getMobEnemies().get(0).getHp());
-        assertEquals(45, view.getMobEnemies().get(0).getMaxHp());
-        assertNull(view.getMobEnemies().get(0).getPower());
+        assertEquals(45, view.getEnemies().get(0).getHp());
+        assertEquals(45, view.getEnemies().get(0).getMaxHp());
+        assertNull(view.getEnemies().get(0).getPower());
         assertNull(view.getHeroBullets().get(0).getHp());
         assertNull(view.getHeroBullets().get(0).getMaxHp());
         assertEquals(15, view.getHeroBullets().get(0).getPower());
@@ -197,9 +200,9 @@ class CoreWorldViewTest {
         assertEquals(1, before.getEnemyBullets().size());
         assertEquals(30, before.getEnemyBullets().get(0).getPower());
         assertEquals(371, before.getEnemyBullets().get(0).getLocationY());
-        assertEquals(20, before.getMobEnemies().get(0).getHp());
-        assertTrue(before.getMobEnemies().get(0).isValid());
-        assertEquals(200, before.getMobEnemies().get(0).getLocationY());
+        assertEquals(20, before.getEnemies().get(0).getHp());
+        assertTrue(before.getEnemies().get(0).isValid());
+        assertEquals(200, before.getEnemies().get(0).getLocationY());
         assertEquals(20, before.getHeroBullets().get(0).getPower());
         assertEquals(175, before.getHeroBullets().get(0).getLocationY());
 
@@ -207,11 +210,11 @@ class CoreWorldViewTest {
         assertEquals(100, after.getHero().getMaxHp());
         assertTrue(after.getHero().isValid());
         assertTrue(after.getEnemyBullets().isEmpty());
-        assertTrue(after.getMobEnemies().isEmpty());
+        assertTrue(after.getEnemies().isEmpty());
         assertTrue(after.getHeroBullets().isEmpty());
         assertFalse(after.isGameOver());
         assertEquals(100, before.getHero().getHp());
-        assertEquals(1, before.getMobEnemies().size());
+        assertEquals(1, before.getEnemies().size());
     }
 
     @Test
@@ -229,23 +232,23 @@ class CoreWorldViewTest {
         assertEquals(500, before.getHero().getMaxHp());
         assertTrue(before.getHero().isValid());
         assertFalse(before.isGameOver());
-        assertEquals(367, before.getMobEnemies().get(0).getLocationY());
-        assertEquals(70, before.getMobEnemies().get(0).getHp());
+        assertEquals(367, before.getEnemies().get(0).getLocationY());
+        assertEquals(70, before.getEnemies().get(0).getHp());
 
         assertEquals(0, after.getHero().getHp());
         assertEquals(500, after.getHero().getMaxHp());
         assertFalse(after.getHero().isValid());
         assertEquals(256, after.getHero().getLocationX());
         assertEquals(400, after.getHero().getLocationY());
-        assertTrue(after.getMobEnemies().isEmpty());
+        assertTrue(after.getEnemies().isEmpty());
         assertTrue(after.isGameOver());
         assertTrue(stopped.isGameOver());
         assertEquals(0, stopped.getHero().getHp());
         assertEquals(400, stopped.getHero().getLocationY());
         assertFalse(before.isGameOver());
         assertEquals(500, before.getHero().getHp());
-        assertEquals(1, before.getMobEnemies().size());
-        assertTrue(before.getMobEnemies().get(0).isValid());
+        assertEquals(1, before.getEnemies().size());
+        assertTrue(before.getEnemies().get(0).isValid());
     }
 
     @Test

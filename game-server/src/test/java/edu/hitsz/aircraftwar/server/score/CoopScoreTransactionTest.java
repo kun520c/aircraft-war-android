@@ -1,10 +1,9 @@
 package edu.hitsz.aircraftwar.server.score;
 
-import edu.hitsz.aircraftwar.server.auth.AuthFailure;
-import edu.hitsz.aircraftwar.server.auth.AuthHttpTestSupport;
+import edu.hitsz.aircraftwar.server.http.ApiException;
+import edu.hitsz.aircraftwar.server.support.MySqlIntegrationTest;
 import edu.hitsz.aircraftwar.server.battle.MatchResult;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
-import edu.hitsz.aircraftwar.server.battle.MatchResult.Outcome;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.PlayerResult;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,19 +18,19 @@ import org.springframework.dao.DataAccessException;
 
 import static org.assertj.core.api.Assertions.*;
 
-class CoopScoreTransactionTest extends AuthHttpTestSupport {
+class CoopScoreTransactionTest extends MySqlIntegrationTest {
     @Autowired ScoreService scores;
     @Autowired ScoreMapper mapper;
 
     private UUID player(String name) throws Exception {
-        return UUID.fromString(value(register(name), "playerId"));
+        return UUID.fromString(value(createGuest(name), "playerId"));
     }
 
     private MatchResult result() throws Exception {
-        var a = new PlayerResult(player("transaction_a"), 40, 60);
-        var b = new PlayerResult(player("transaction_b"), 110, 120);
-        return new MatchResult(UUID.randomUUID().toString(), "MEDIUM", EndReason.BOSS_DEFEATED, Outcome.VICTORY,
-                158, clock.instant(), true, List.of(a, b), b.playerId());
+        var a = new PlayerResult(player("transaction_a"), 40);
+        var b = new PlayerResult(player("transaction_b"), 110);
+        return new MatchResult(UUID.randomUUID().toString(), "MEDIUM", EndReason.BOSS_DEFEATED,
+                158, clock.millis(), List.of(a, b));
     }
 
     @Test
@@ -73,30 +72,28 @@ class CoopScoreTransactionTest extends AuthHttpTestSupport {
         var a = match.players().getFirst();
         var b = match.players().getLast();
         // 玩家排列顺序不影响同一份成绩，替换两人也不能给同场增加第三个席位。
-        scores.saveCoop(copy(match, List.of(b, a), match.finalTick(), b.playerId()));
-        var c = new PlayerResult(player("transaction_c"), 40, 60);
-        var d = new PlayerResult(player("transaction_d"), 110, 120);
-        for (var changed : List.of(copy(match, List.of(c, d), 158, d.playerId()),
-                copy(match, List.of(c, b), 158, b.playerId()), copy(match, List.of(a, b), 159, b.playerId()),
-                copy(match, List.of(a, b), 158, a.playerId()),
-                copy(match, List.of(new PlayerResult(a.playerId(), 41, 60), b), 158, b.playerId()),
-                copy(match, List.of(a, new PlayerResult(b.playerId(), 110, 121)), 158, b.playerId()),
-                new MatchResult(match.matchId(), "HARD", match.reason(), match.outcome(), 158, match.endedAt(),
-                        true, match.players(), b.playerId()),
-                new MatchResult(match.matchId(), "MEDIUM", EndReason.ALL_PLAYERS_DOWN, Outcome.DEFEAT, 158,
-                        match.endedAt().plusMillis(1), true, match.players(), null))) {
-            assertThatThrownBy(() -> scores.saveCoop(changed)).isInstanceOfSatisfying(AuthFailure.class,
-                    failure -> assertThat(failure.code()).isEqualTo(AuthFailure.Code.SCORE_CONFLICT));
+        scores.saveCoop(copy(match, List.of(b, a), match.finalTick()));
+        // 历史贡献可以保留，重放只比较现行成绩内容。
+        jdbc.update("UPDATE match_score SET boss_damage=60, boss_killer=FALSE WHERE match_id=?", match.matchId());
+        scores.saveCoop(match);
+        var c = new PlayerResult(player("transaction_c"), 40);
+        var d = new PlayerResult(player("transaction_d"), 110);
+        for (var changed : List.of(copy(match, List.of(c, d), 158), copy(match, List.of(c, b), 158),
+                copy(match, List.of(a, b), 159), copy(match, List.of(new PlayerResult(a.playerId(), 41), b), 158),
+                new MatchResult(match.matchId(), "HARD", match.reason(), 158, match.endedAtMs(), match.players()),
+                new MatchResult(match.matchId(), "MEDIUM", EndReason.ALL_PLAYERS_DOWN, 158, match.endedAtMs(), match.players()),
+                new MatchResult(match.matchId(), "MEDIUM", match.reason(), 158, match.endedAtMs()+1, match.players()))) {
+            assertThatThrownBy(() -> scores.saveCoop(changed)).isInstanceOfSatisfying(ApiException.class,
+                    failure -> assertThat(failure.code).isEqualTo(ApiException.Code.SCORE_CONFLICT));
         }
-        var aborted = new MatchResult(UUID.randomUUID().toString(), "MEDIUM", EndReason.CANCELLED, Outcome.ABORTED,
-                158, match.endedAt(), false, match.players(), null);
+        var aborted = new MatchResult(UUID.randomUUID().toString(), "MEDIUM", EndReason.LEFT,
+                158, match.endedAtMs(), match.players());
         scores.saveCoop(aborted);
         assertThat(mapper.coop(match.matchId())).isEqualTo(original);
         assertThat(count("match_score")).isEqualTo(2);
     }
 
-    private MatchResult copy(MatchResult match, List<PlayerResult> players, long tick, UUID killer) {
-        return new MatchResult(match.matchId(), match.difficulty(), match.reason(), match.outcome(),
-                tick, match.endedAt(), true, players, killer);
+    private MatchResult copy(MatchResult match, List<PlayerResult> players, long tick) {
+        return new MatchResult(match.matchId(), match.difficulty(), match.reason(), tick, match.endedAtMs(), players);
     }
 }

@@ -35,7 +35,7 @@ class CoreWorldOwnershipTest {
         assertTrue(hero.isValid());
         assertFalse(hero.isFrozen());
         assertFalse(hero.isSlowed());
-        assertTrue(view.getMobEnemies().isEmpty());
+        assertTrue(view.getEnemies().isEmpty());
         assertTrue(view.getHeroBullets().isEmpty());
         assertTrue(view.getEnemyBullets().isEmpty());
     }
@@ -48,7 +48,7 @@ class CoreWorldOwnershipTest {
         world.addEnemyBullet(70, 80, 4, 5);
         WorldView view = world.view();
 
-        EntityView mob = view.getMobEnemies().get(0);
+        EntityView mob = view.getEnemies().get(0);
         EntityView heroBullet = view.getHeroBullets().get(0);
         EntityView enemyBullet = view.getEnemyBullets().get(0);
         assertEquals(EntityKind.MOB_ENEMY, mob.getKind());
@@ -89,20 +89,20 @@ class CoreWorldOwnershipTest {
 
         assertEquals(12, moved.getHero().getLocationX());
         assertEquals(20, moved.getHero().getLocationY());
-        assertEquals(205, moved.getMobEnemies().get(0).getLocationX());
-        assertEquals(101, moved.getMobEnemies().get(0).getLocationY());
+        assertEquals(205, moved.getEnemies().get(0).getLocationX());
+        assertEquals(101, moved.getEnemies().get(0).getLocationY());
         assertEquals(57, moved.getHeroBullets().get(0).getLocationY());
         assertEquals(301, moved.getEnemyBullets().get(0).getLocationX());
         assertEquals(84, moved.getEnemyBullets().get(0).getLocationY());
         assertEquals(256, untouched.getHero().getLocationX());
         assertEquals(685, untouched.getHero().getLocationY());
         assertTrue(untouched.getHero().isValid());
-        assertEquals(200, untouched.getMobEnemies().get(0).getLocationX());
-        assertEquals(100, untouched.getMobEnemies().get(0).getLocationY());
+        assertEquals(200, untouched.getEnemies().get(0).getLocationX());
+        assertEquals(100, untouched.getEnemies().get(0).getLocationY());
         assertEquals(60, untouched.getHeroBullets().get(0).getLocationY());
         assertFalse(untouched.getEnemyBullets().get(0).isFrozen());
         assertTrue(untouched.getHeroBullets().get(0).isValid());
-        assertEquals(1, untouched.getMobEnemies().size());
+        assertEquals(1, untouched.getEnemies().size());
         assertEquals(1, untouched.getHeroBullets().size());
         assertEquals(1, untouched.getEnemyBullets().size());
     }

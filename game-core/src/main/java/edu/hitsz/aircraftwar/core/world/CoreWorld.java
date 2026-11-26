@@ -55,7 +55,6 @@ import java.util.function.LongSupplier;
 public final class CoreWorld {
     private final Random random;
     private final HeroAircraft hero;
-    private final List<MobEnemy> mobEnemies = new ArrayList<>();
     /** 按加入顺序保存全部敌机，包含普通敌机。碰撞和移动只走这一条列表。 */
     private final List<AbstractAircraft> enemyAircrafts = new ArrayList<>();
     private final List<Bullet> heroBullets = new ArrayList<>();
@@ -138,7 +137,7 @@ public final class CoreWorld {
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY) {
         requireOpenWorld();
-        adoptMob(new MobEnemy(locationX, locationY, speedX, speedY));
+        enemyAircrafts.add(new MobEnemy(locationX, locationY, speedX, speedY));
     }
 
     /**
@@ -148,7 +147,7 @@ public final class CoreWorld {
      */
     public void addMobEnemy(int locationX, int locationY, int speedX, int speedY, int hp) {
         requireOpenWorld();
-        adoptMob(new MobEnemy(locationX, locationY, speedX, speedY, hp));
+        enemyAircrafts.add(new MobEnemy(locationX, locationY, speedX, speedY, hp));
     }
 
     /**
@@ -164,7 +163,7 @@ public final class CoreWorld {
         requireOpenWorld();
         AircraftFactory factory = new MobEnemyFactory(hp);
         AbstractAircraft enemy = factory.createAircraft(locationX, locationY);
-        adoptMob((MobEnemy) enemy);
+        enemyAircrafts.add(enemy);
     }
 
     /**
@@ -301,11 +300,6 @@ public final class CoreWorld {
 
     public int getBossScoreInterval() {
         return bossScoreInterval;
-    }
-
-    private void adoptMob(MobEnemy enemy) {
-        mobEnemies.add(enemy);
-        enemyAircrafts.add(enemy);
     }
 
     /** 在本世界内创建一发威力为 0 的英雄弹。尺寸来自 {@link EntityKind#HERO_BULLET}。 */
@@ -620,7 +614,6 @@ public final class CoreWorld {
             enemyBullets.removeIf(FlyingObject::notValid);
             heroBullets.removeIf(FlyingObject::notValid);
             enemyAircrafts.removeIf(FlyingObject::notValid);
-            mobEnemies.removeIf(FlyingObject::notValid);
             props.removeIf(FlyingObject::notValid);
             if (activeBoss != null && activeBoss.notValid()) {
                 activeBoss = null;
@@ -718,11 +711,7 @@ public final class CoreWorld {
         AbstractAircraft enemy = factory.createAircraft(locationX, locationY);
         enemy.scaleHp(enemyHpMultiplier);
         enemy.scaleSpeed(enemySpeedMultiplier);
-        if (enemy instanceof MobEnemy) {
-            adoptMob((MobEnemy) enemy);
-        } else {
-            enemyAircrafts.add(enemy);
-        }
+        enemyAircrafts.add(enemy);
     }
 
     /**
@@ -1021,7 +1010,6 @@ public final class CoreWorld {
     }
 
     private WorldView snapshot(List<WorldEvent> events) {
-        List<EntityView> mobViews = entityViews(mobEnemies);
         List<EntityView> heroBulletViews = entityViews(heroBullets);
         List<EntityView> enemyBulletViews = entityViews(enemyBullets);
         List<EntityView> enemyViews = entityViews(enemyAircrafts);
@@ -1029,7 +1017,6 @@ public final class CoreWorld {
         EntityView bossView = activeBoss == null ? null : EntityView.of(activeBoss);
         return new WorldView(
                 EntityView.of(hero),
-                mobViews,
                 heroBulletViews,
                 enemyBulletViews,
                 gameOver,

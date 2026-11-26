@@ -17,11 +17,11 @@ public class MySqlTestConfiguration {
 
     @Bean
     @ServiceConnection
-    MySQLContainer<?> accountTestDatabase() {
+    MySQLContainer<?> guestTestDatabase() {
         // 只连接新建容器；不用固定主机端口、已有数据卷、外部数据库地址或容器复用。
         return new MySQLContainer<>("mysql:8.4.7")
-                .withDatabaseName("account_a1_test")
-                .withUsername("account_a1_test")
+                .withDatabaseName("guest_test")
+                .withUsername("guest_test")
                 .withPassword(UUID.randomUUID().toString())
                 .withCommand("--default-time-zone=+09:00")
                 .withReuse(false);
@@ -29,7 +29,7 @@ public class MySqlTestConfiguration {
 
     @Bean
     @Primary
-    Clock fixedAccountClock() {
+    Clock fixedGameClock() {
         return Clock.fixed(NOW, ZoneOffset.UTC);
     }
 }

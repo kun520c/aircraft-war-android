@@ -3,7 +3,7 @@ package edu.hitsz.aircraftwar.core.world;
 import edu.hitsz.aircraftwar.core.entity.Bullet;
 import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
-import edu.hitsz.aircraftwar.core.entity.MobEnemy;
+import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -31,11 +31,11 @@ class CoreWorldCombatTest {
         assertFalse(hero.notValid());
         assertFalse(world.isGameOver());
         assertTrue(hit.getEnemyBullets().isEmpty());
-        assertEquals(12, hit.getMobEnemies().get(0).getLocationX());
+        assertEquals(12, hit.getEnemies().get(0).getLocationX());
 
         WorldView later = world.step();
         assertEquals(70, hero.getHp());
-        assertEquals(14, later.getMobEnemies().get(0).getLocationX());
+        assertEquals(14, later.getEnemies().get(0).getLocationX());
         assertFalse(world.isGameOver());
     }
 
@@ -63,7 +63,7 @@ class CoreWorldCombatTest {
         world.addMobEnemy(200, 200, 0, 0, 50);
         world.addMobEnemy(200, 200, 0, 0, 50);
         world.addHeroBullet(200, 175, 0, 1, 10);
-        List<MobEnemy> mobs = mobs(world);
+        List<AbstractAircraft> mobs = mobs(world);
         Bullet bullet = heroBullets(world).get(0);
 
         // 子弹从 (200, 175) 走到 (200, 176)。移动前和第一架目标相切，不算命中。
@@ -77,7 +77,7 @@ class CoreWorldCombatTest {
         assertEquals(50, mobs.get(2).getHp());
         assertFalse(mobs.get(2).notValid());
         assertTrue(after.getHeroBullets().isEmpty());
-        assertEquals(3, after.getMobEnemies().size());
+        assertEquals(3, after.getEnemies().size());
     }
 
     @Test
@@ -86,7 +86,7 @@ class CoreWorldCombatTest {
         world.addMobEnemy(200, 200, 0, 0, 40);
         world.addHeroBullet(200, 175, 0, 1, 40);
         world.addHeroBullet(190, 175, 0, 1, 7);
-        MobEnemy mob = mobs(world).get(0);
+        AbstractAircraft mob = mobs(world).get(0);
         List<Bullet> bullets = heroBullets(world);
 
         assertFalse(mob.crash(bullets.get(0)));
@@ -130,7 +130,7 @@ class CoreWorldCombatTest {
         assertEquals(15, heroBullets(world).get(0).getPower());
         assertEquals(100, after.getHeroBullets().get(0).getLocationX());
         assertEquals(76, after.getHeroBullets().get(0).getLocationY());
-        assertEquals(2, after.getMobEnemies().size());
+        assertEquals(2, after.getEnemies().size());
         assertEquals(15, mobs(world).get(0).getHp());
         assertFalse(mobs(world).get(0).notValid());
         assertEquals(90, mobs(world).get(1).getHp());
@@ -145,7 +145,7 @@ class CoreWorldCombatTest {
         world.addMobEnemy(256, 367, 0, 1, 70);
         world.addMobEnemy(400, 300, 5, 0, 10);
         HeroAircraft hero = hero(world);
-        List<MobEnemy> mobs = mobs(world);
+        List<AbstractAircraft> mobs = mobs(world);
 
         assertFalse(hero.crash(mobs.get(0)));
         WorldView death = world.step();
@@ -153,7 +153,7 @@ class CoreWorldCombatTest {
         assertEquals(0, hero.getHp());
         assertTrue(hero.notValid());
         assertTrue(world.isGameOver());
-        assertEquals(2, death.getMobEnemies().size());
+        assertEquals(2, death.getEnemies().size());
         assertEquals(70, mobs(world).get(0).getHp());
         assertEquals(368, mobs(world).get(0).getLocationY());
         assertFalse(mobs(world).get(0).notValid());
@@ -161,8 +161,8 @@ class CoreWorldCombatTest {
         assertEquals(300, mobs(world).get(1).getLocationY());
 
         WorldView stopped = world.step();
-        assertEquals(405, stopped.getMobEnemies().get(1).getLocationX());
-        assertEquals(300, stopped.getMobEnemies().get(1).getLocationY());
+        assertEquals(405, stopped.getEnemies().get(1).getLocationX());
+        assertEquals(300, stopped.getEnemies().get(1).getLocationY());
         assertEquals(10, mobs(world).get(1).getHp());
         assertEquals(0, hero.getHp());
         assertTrue(world.isGameOver());
@@ -217,7 +217,7 @@ class CoreWorldCombatTest {
         assertEquals(256, other.getEnemyBullets().get(0).getLocationX());
         assertEquals(371, other.getEnemyBullets().get(0).getLocationY());
         assertEquals(33, mobs(second).get(0).getHp());
-        assertEquals(80, other.getMobEnemies().get(0).getLocationX());
+        assertEquals(80, other.getEnemies().get(0).getLocationX());
         assertFalse(second.isGameOver());
         assertFalse(first.isGameOver());
     }
@@ -242,9 +242,9 @@ class CoreWorldCombatTest {
         assertEquals(120, view.getHero().getMaxHp());
         assertTrue(view.getHero().isValid());
         assertFalse(world.isGameOver());
-        assertEquals(1, view.getMobEnemies().size());
-        assertEquals(20, view.getMobEnemies().get(0).getHp());
-        assertTrue(view.getMobEnemies().get(0).isValid());
+        assertEquals(1, view.getEnemies().size());
+        assertEquals(20, view.getEnemies().get(0).getHp());
+        assertTrue(view.getEnemies().get(0).isValid());
         assertEquals(1, view.getHeroBullets().size());
         assertEquals(0, view.getHeroBullets().get(0).getPower());
         assertEquals(1, view.getEnemyBullets().size());
@@ -263,8 +263,8 @@ class CoreWorldCombatTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<MobEnemy> mobs(CoreWorld world) throws Exception {
-        return (List<MobEnemy>) field(world, "mobEnemies").get(world);
+    private static List<AbstractAircraft> mobs(CoreWorld world) throws Exception {
+        return (List<AbstractAircraft>) field(world, "enemyAircrafts").get(world);
     }
 
     @SuppressWarnings("unchecked")

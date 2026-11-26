@@ -240,22 +240,11 @@ class HeroStatusViewTest {
     }
 
     @Test
-    void allLegacyConstructorsRemainUsableAndRepresentMissingHudAsNull() {
-        WorldView current = new CoreWorld(1L).view();
-        EntityView hero = current.getHero();
-        assertNull(new WorldView(hero, Collections.emptyList(), Collections.emptyList(),
-                Collections.emptyList()).getHeroStatus());
-        assertNull(new WorldView(hero, Collections.emptyList(), Collections.emptyList(),
-                Collections.emptyList(), false).getHeroStatus());
-        assertNull(new WorldView(hero, Collections.emptyList(), Collections.emptyList(),
-                Collections.emptyList(), false, Collections.emptyList()).getHeroStatus());
-        assertNull(new WorldView(hero, Collections.emptyList(), Collections.emptyList(),
-                Collections.emptyList(), false, Collections.emptyList(), 0, 0,
-                Collections.emptyList(), null, Collections.emptyList()).getHeroStatus());
-        WorldView complete = new WorldView(hero, Collections.emptyList(), Collections.emptyList(),
-                Collections.emptyList(), false, Collections.emptyList(), 0, 0,
-                Collections.emptyList(), null, Collections.emptyList(), current.getHeroStatus());
-        assertEquals(current.getHeroStatus(), complete.getHeroStatus());
+    void completeViewRequiresHud() {
+        WorldView source = new CoreWorld(1L).view();
+        var empty = Collections.<EntityView>emptyList();
+        assertThrows(IllegalArgumentException.class, () -> new WorldView(source.getHero(), empty,
+                empty, false, empty, 0, 0, Collections.emptyList(), null, empty, null));
     }
 
     private static void arrangeMobKills(CoreWorld world, int count) {

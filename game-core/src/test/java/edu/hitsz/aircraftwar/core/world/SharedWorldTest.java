@@ -163,7 +163,7 @@ class SharedWorldTest {
     void snapshotCopiesListAndExposesOnlyFinalImmutableValueFields() {
         List<PlayerAircraftView> values = new ArrayList<>(world("m").snapshot().getPlayers());
         SharedWorldView snapshot = new SharedWorldView("m", values, List.of(), List.of(), null,
-                edu.hitsz.aircraftwar.core.Difficulty.MEDIUM, 0, null, null);
+                edu.hitsz.aircraftwar.core.Difficulty.MEDIUM, 0, null);
         values.clear();
         assertEquals(2, snapshot.getPlayers().size());
         // 防止后续为视图引入可变实体/数组/集合元素引用；集合本身由上一测试验证。

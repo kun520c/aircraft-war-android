@@ -22,8 +22,8 @@ class EnemySpawnAndShootTest {
         List<List<int[]>> expected = simulateMobs(seed, 1, 2, 6, 10, 30);
         for (int i = 0; i < 6; i++) {
             WorldView view = world.step();
-            assertEquals(expectedPositions(expected, i), positions(view.getMobEnemies()));
-            assertEquals(view.getMobEnemies().size(), view.getEnemies().size());
+            assertEquals(expectedPositions(expected, i), positions(view.getEnemies()));
+            assertTrue(view.getEnemies().stream().allMatch(e -> e.getKind() == EntityKind.MOB_ENEMY));
             assertTrue(view.getEnemyBullets().isEmpty());
         }
     }
@@ -71,7 +71,7 @@ class EnemySpawnAndShootTest {
         assertEquals(eliteX, eliteView.getEnemyBullets().get(0).getLocationX());
         assertEquals(eliteY + 17, eliteView.getEnemyBullets().get(0).getLocationY());
         assertEquals(10, eliteView.getEnemyBullets().get(0).getPower());
-        assertTrue(eliteView.getMobEnemies().isEmpty());
+        assertTrue(eliteView.getEnemies().stream().noneMatch(e -> e.getKind() == EntityKind.MOB_ENEMY));
 
         CoreWorld ace = new CoreWorld(7L);
         ace.setEnemySpawnCycle(1);

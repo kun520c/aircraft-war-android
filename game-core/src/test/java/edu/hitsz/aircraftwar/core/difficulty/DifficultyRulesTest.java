@@ -162,7 +162,7 @@ class DifficultyRulesTest {
     }
 
     @Test
-    void hardShootCyclesStayConfigurableAndDoNotCopyTheShorteningFormula() throws Exception {
+    void hardHeroPeriodLengthensWhileEnemyPeriodShortens() throws Exception {
         CoreWorld held = bind(2L, new HardDifficultyRules());
         setInt(held, "elapsedTicks", 750);
         held.step();
@@ -170,33 +170,6 @@ class DifficultyRulesTest {
         assertEquals(13, held.getEnemyShootCycle());
         assertEquals(10, held.getEnemySpawnCycle());
 
-        ShootCycleRule lengtheningProbe = new ShootCycleRule() {
-            @Override
-            public int cycle(int difficultyStep) {
-                return 14 + difficultyStep;
-            }
-        };
-        HardDifficultyRules rules = new HardDifficultyRules(lengtheningProbe, new FixedShootCycle(14));
-        CoreWorld probed = new CoreWorld(2L);
-        probed.useDifficulty(rules);
-        setInt(probed, "elapsedTicks", 750);
-        probed.step();
-        assertEquals(15, probed.getHeroShootCycle());
-        assertEquals(14, probed.getEnemyShootCycle());
-
-        ShootCycleRule zeroAfterStart = new ShootCycleRule() {
-            @Override
-            public int cycle(int difficultyStep) {
-                return difficultyStep == 0 ? 14 : 0;
-            }
-        };
-        HardDifficultyRules rejected = new HardDifficultyRules(zeroAfterStart, new FixedShootCycle(14));
-        CoreWorld stable = new CoreWorld(2L);
-        stable.useDifficulty(rejected);
-        setInt(stable, "elapsedTicks", 750);
-        assertThrows(IllegalArgumentException.class, () -> rejected.apply(stable));
-        assertEquals(14, stable.getHeroShootCycle());
-        assertEquals(12, stable.getEnemySpawnCycle());
     }
 
     @Test
@@ -408,9 +381,6 @@ class DifficultyRulesTest {
         CoreWorld once = new CoreWorld(3L);
         once.useDifficulty(new EasyDifficultyRules());
         assertThrows(IllegalStateException.class, () -> once.useDifficulty(new MediumDifficultyRules()));
-        assertThrows(IllegalArgumentException.class, () -> new FixedShootCycle(0));
-        assertThrows(IllegalArgumentException.class,
-                () -> new HardDifficultyRules(null, new FixedShootCycle(14)));
     }
 
     @Test

@@ -35,7 +35,7 @@ class DifficultyAtomicityTest {
     void invalidFirstDynamicHookDoesNotInstallStaticStateOrBindEitherObject() {
         CoreWorld world = new CoreWorld(1L);
         int[] cycle = {0};
-        HardDifficultyRules rules = new HardDifficultyRules(s -> cycle[0], new FixedShootCycle(14));
+        AbstractDifficultyRules rules = changingCycle(cycle);
         assertThrows(IllegalArgumentException.class, () -> world.useDifficulty(rules));
         assertEquals(1000, world.view().getHero().getHp());
         assertEquals(0, world.getEnemySpawnCycle());
@@ -117,7 +117,7 @@ class DifficultyAtomicityTest {
     void failedDirectApplyCanRetryTheSameBinding() {
         CoreWorld world = new CoreWorld(1L);
         int[] cycle = {0};
-        HardDifficultyRules rules = new HardDifficultyRules(s -> cycle[0], new FixedShootCycle(14));
+        AbstractDifficultyRules rules = changingCycle(cycle);
 
         assertThrows(IllegalArgumentException.class, () -> rules.apply(world));
         assertEquals(1000, world.view().getHero().getHp());
@@ -136,13 +136,24 @@ class DifficultyAtomicityTest {
     void aFailedDynamicStepDoesNotConsumeALogicalTick() {
         CoreWorld world = new CoreWorld(1L);
         int[] cycle = {14};
-        world.useDifficulty(new HardDifficultyRules(s -> cycle[0], new FixedShootCycle(14)));
+        world.useDifficulty(changingCycle(cycle));
         cycle[0] = 0;
         assertThrows(IllegalArgumentException.class, world::step);
         assertEquals(0, world.getElapsedTicks());
         assertEquals(12, world.getEnemySpawnCycle());
         cycle[0] = 14;
         assertEquals(1, world.step().getTick());
+    }
+
+    private AbstractDifficultyRules changingCycle(int[] cycle) {
+        return new AbstractDifficultyRules() {
+            public Difficulty difficulty() { return Difficulty.HARD; }
+            protected int heroMaxHp() { return 800; }
+            protected int enemySpawnCycle(int step) { return 12; }
+            protected int heroShootCycle(int step) { return cycle[0]; }
+            protected boolean hasBoss() { return true; }
+            protected int bossScoreInterval() { return 120; }
+        };
     }
 
     @Test

@@ -82,7 +82,7 @@ class DashProgressionTest {
         ram.addMobEnemy(256, 660, 0, 0, 30);
         ram.startDash();
         WorldView dashed = ram.step();
-        assertTrue(dashed.getMobEnemies().isEmpty());
+        assertTrue(dashed.getEnemies().isEmpty());
         assertEquals(10, dashed.getScore());
         assertTrue(dashed.getProps().isEmpty());
         assertEquals(1000, dashed.getHero().getHp());
@@ -107,13 +107,13 @@ class DashProgressionTest {
         }
         later.addMobEnemy(256, 535, 0, 0, 20);
         WorldView removed = later.step();
-        assertTrue(removed.getMobEnemies().isEmpty());
+        assertTrue(removed.getEnemies().isEmpty());
         assertEquals(10, removed.getScore());
         assertEquals(1000, removed.getHero().getHp());
         later.step();
         later.addMobEnemy(256, 685, 0, 0, 20);
         WorldView passed = later.step();
-        assertEquals(1, passed.getMobEnemies().size());
+        assertEquals(1, passed.getEnemies().size());
         assertEquals(1000, passed.getHero().getHp());
         assertEquals(10, passed.getScore());
     }

@@ -1,43 +1,37 @@
 package edu.hitsz.aircraftwar.server.score;
 
-import edu.hitsz.aircraftwar.server.auth.AuthErrors;
-import edu.hitsz.aircraftwar.server.auth.AuthFailure;
-import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
-import edu.hitsz.aircraftwar.server.auth.AuthRequestReader;
+import edu.hitsz.aircraftwar.server.guest.GuestService;
+import edu.hitsz.aircraftwar.server.http.ApiException;
+import edu.hitsz.aircraftwar.server.http.JsonBody;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
-import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.transaction.TransactionException;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/v1")
+@RequestMapping("/api/v2")
 public class ScoreController {
     private static final Set<String> SOLO_FIELDS = Set.of("clientMatchId", "difficulty", "score", "finishedAtMs");
     private static final Set<String> QUERY_FIELDS = Set.of("mode", "difficulty", "page", "size");
     private final ScoreService scores;
-    private final AuthRequestReader reader;
-    private final AuthErrors errors;
+    private final JsonBody reader;
+    private final GuestService guests;
 
-    ScoreController(ScoreService scores, AuthRequestReader reader, AuthErrors errors) {
+    ScoreController(ScoreService scores, JsonBody reader, GuestService guests) {
         this.scores = scores;
         this.reader = reader;
-        this.errors = errors;
+        this.guests = guests;
     }
 
     @PostMapping("/scores/solo")
-    public ResponseEntity<ScoreService.Receipt> upload(@AuthenticationPrincipal AuthenticatedPlayer player,
-            HttpServletRequest request) {
+    public ResponseEntity<ScoreService.Receipt> upload(HttpServletRequest request) {
         if (request.getQueryString() != null) throw invalid();
+        var player = guests.require(Collections.list(request.getHeaders("Authorization")));
         var body = reader.readObject(request, 2048, SOLO_FIELDS);
         var score = body.get("score");
         var time = body.get("finishedAtMs");
@@ -58,8 +52,9 @@ public class ScoreController {
     }
 
     @GetMapping("/me/matches")
-    public List<ScoreView> history(@AuthenticationPrincipal AuthenticatedPlayer player, HttpServletRequest request) {
+    public List<ScoreView> history(HttpServletRequest request) {
         Query q = query(request);
+        var player = guests.require(Collections.list(request.getHeaders("Authorization")));
         return scores.history(player.playerId(), q.mode, q.difficulty, q.offset, q.size);
     }
 
@@ -86,12 +81,7 @@ public class ScoreController {
         return value;
     }
 
-    private static AuthFailure invalid() {
-        return new AuthFailure(AuthFailure.Code.INVALID_REQUEST);
-    }
-
-    @ExceptionHandler({DataAccessException.class, TransactionException.class})
-    public void unavailable(HttpServletResponse response) throws IOException {
-        errors.write(response, new AuthFailure(AuthFailure.Code.SCORE_SERVICE_UNAVAILABLE));
+    private static ApiException invalid() {
+        return new ApiException(ApiException.Code.INVALID_REQUEST);
     }
 }

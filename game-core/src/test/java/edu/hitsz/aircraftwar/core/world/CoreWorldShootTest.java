@@ -147,7 +147,7 @@ class CoreWorldShootTest {
         WorldView bodyOnly = withoutShot.step();
         assertEquals(0, bodyOnly.getHero().getHp());
         assertTrue(withoutShot.isGameOver());
-        assertTrue(bodyOnly.getMobEnemies().isEmpty());
+        assertTrue(bodyOnly.getEnemies().isEmpty());
         assertTrue(bodyOnly.getHeroBullets().isEmpty());
 
         CoreWorld world = new CoreWorld();
@@ -163,7 +163,7 @@ class CoreWorldShootTest {
         assertFalse(world.isGameOver());
         assertEquals(200, shot.getHero().getLocationX());
         assertEquals(300, shot.getHero().getLocationY());
-        assertTrue(shot.getMobEnemies().isEmpty());
+        assertTrue(shot.getEnemies().isEmpty());
         assertTrue(shot.getHeroBullets().isEmpty());
     }
 

@@ -13,7 +13,7 @@ public class GameServerApplication {
     }
 
     @Bean
-    Clock accountClock() {
+    Clock gameClock() {
         return Clock.systemUTC();
     }
 }

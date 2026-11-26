@@ -15,7 +15,7 @@ import java.lang.reflect.Modifier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 公开入口推进真实循环。区分 M11 正式默认值与显式注入的边界探针。 */
+/** 公开入口推进真实循环。验证三档正式射击数值、暂停与失败边界。 */
 class DynamicShootCycleIntegrationTest {
     @ParameterizedTest
     @EnumSource(Difficulty.class)
@@ -52,17 +52,6 @@ class DynamicShootCycleIntegrationTest {
         assertCycles(world, 14, 14);
         assertEquals(750, world.step().getTick());
         assertCycles(world, 15, 13);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void explicitFixedRulesRetainTheMigrationCompatibilityScenario(boolean hard) {
-        int cycle = hard ? 14 : 20;
-        CoreWorld world = safeWorld(rules(hard, new FixedShootCycle(cycle), new FixedShootCycle(cycle)));
-        for (int tick : new int[] {0, 749, 750, 751, 1499, 1500}) {
-            advanceTo(world, tick);
-            assertCycles(world, cycle, cycle);
-        }
     }
 
     @Test
@@ -171,52 +160,6 @@ class DynamicShootCycleIntegrationTest {
         assertFalse(world.view().getEnemyBullets().isEmpty());
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void injectedRulesChangeExactlyAt750And1500ActiveTicks(boolean hard) {
-        CoreWorld world = safeWorld(rules(hard,
-                new IncreasingShootCycle(7, 3, 20), new DecreasingShootCycle(19, 3, 7)));
-        int[][] expected = {
-                {0, 0, 7, 19}, {1, 0, 7, 19}, {749, 29, 7, 19},
-                {750, 30, 10, 16}, {751, 30, 10, 16}, {1499, 59, 10, 16}, {1500, 60, 13, 13}
-        };
-        for (int[] row : expected) {
-            advanceTo(world, row[0]);
-            assertEquals(row[1], AbstractDifficultyRules.elapsedSeconds(world.getElapsedTicks()));
-            assertCycles(world, row[2], row[3]);
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void changedCyclesPreserveCountersAndApplyBeforeThisStepsShooting(boolean hard) throws Exception {
-        CoreWorld world = safeWorld(rules(hard,
-                new IncreasingShootCycle(1000, 1000, 2000), new DecreasingShootCycle(1000, 998, 2)));
-        advanceTo(world, 749);
-        assertCounters(world, 749, 749);
-        world.placeEliteEnemy(100, 100, 10000);
-        WorldView boundary = world.step();
-        assertCycles(world, 2000, 2);
-        assertCounters(world, 750, 0);
-        assertTrue(boundary.getHeroBullets().isEmpty());
-        // 累计750步远超新周期2，仍只发一轮；新敌弹在同一步移动15。
-        assertEquals(1, boundary.getEnemyBullets().size());
-        assertEquals(117, boundary.getEnemyBullets().get(0).getLocationY());
-        assertEquals(1, world.step().getEnemyBullets().size());
-        assertCounters(world, 751, 1);
-        assertEquals(2, world.step().getEnemyBullets().size());
-        assertCounters(world, 752, 0);
-        advanceTo(world, 1999);
-        assertEquals(1999, counter(world, "heroShootCounter"));
-        assertTrue(world.view().getHeroBullets().isEmpty());
-        WorldView firstHeroShot = world.step();
-        assertEquals(1, firstHeroShot.getHeroBullets().size());
-        assertEquals(678, firstHeroShot.getHeroBullets().get(0).getLocationY());
-        assertEquals(0, counter(world, "heroShootCounter"));
-        assertEquals(1, world.step().getHeroBullets().size());
-        assertEquals(1, counter(world, "heroShootCounter"));
-    }
-
     @Test
     void bothCountersAlsoHandleDirectShorteningAndLengtheningWithoutReset() throws Exception {
         CoreWorld world = new CoreWorld(1L);
@@ -246,43 +189,6 @@ class DynamicShootCycleIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void pauseAt749PreservesProgressionAndBothCounters(boolean hard) throws Exception {
-        CoreWorld world = safeWorld(rules(hard,
-                new IncreasingShootCycle(1000, 1000, 2000), new DecreasingShootCycle(1000, 998, 2)));
-        advanceTo(world, 749);
-        world.setPaused(true);
-        for (int i = 0; i < 1000; i++) {
-            assertEquals(749, world.step().getTick());
-        }
-        assertCycles(world, 1000, 1000);
-        assertCounters(world, 749, 749);
-        world.setPaused(false);
-        assertEquals(750, world.step().getTick());
-        assertCycles(world, 2000, 2);
-        assertCounters(world, 750, 0);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void gameOverBeforeBoundaryStopsProgressionAndShooting(boolean hard) throws Exception {
-        CoreWorld world = safeWorld(rules(hard,
-                new IncreasingShootCycle(1000, 1000, 2000), new DecreasingShootCycle(1000, 998, 2)));
-        advanceTo(world, 748);
-        world.addEnemyBullet(256, 685, 0, 0, Integer.MAX_VALUE);
-        assertTrue(world.step().isGameOver());
-        for (int i = 0; i < 1000; i++) {
-            WorldView ended = world.step();
-            assertEquals(749, ended.getTick());
-            assertTrue(ended.getHeroBullets().isEmpty());
-            assertTrue(ended.getEnemyBullets().isEmpty());
-            assertTrue(ended.getEvents().isEmpty());
-        }
-        assertCycles(world, 1000, 1000);
-        assertCounters(world, 749, 749);
-    }
-
-    @ParameterizedTest
     @EnumSource(Difficulty.class)
     void difficultyInstancesCannotBeSharedAndUseTheSameFinalFlow(Difficulty difficulty) throws Exception {
         AbstractDifficultyRules rules = defaults(difficulty);
@@ -298,64 +204,28 @@ class DynamicShootCycleIntegrationTest {
                 AbstractDifficultyRules.Frame.class).getModifiers()));
     }
 
-    @Test
-    void immutableCycleStrategiesCanBeSharedAcrossIndependentDifficultyInstances() {
-        ShootCycleRule hero = new IncreasingShootCycle(7, 3, 20);
-        ShootCycleRule enemy = new DecreasingShootCycle(19, 3, 7);
-        CoreWorld first = safeWorld(new HardDifficultyRules(hero, enemy));
-        CoreWorld second = safeWorld(new HardDifficultyRules(hero, enemy));
-        advanceTo(first, 1500);
-        assertCycles(first, 13, 13);
-        assertCycles(second, 7, 19);
-        advanceTo(second, 750);
-        assertCycles(second, 10, 16);
-        assertCycles(first, 13, 13);
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void rejectsNullRules(boolean hard) {
-        assertThrows(IllegalArgumentException.class, () -> rules(hard, null, new FixedShootCycle(10)));
-        assertThrows(IllegalArgumentException.class, () -> rules(hard, new FixedShootCycle(10), null));
-    }
-
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void invalidInitialRuleDoesNotInstallOrBindPartialConfiguration(boolean hard, boolean throwing) {
-        boolean[] reject = {true};
-        ShootCycleRule enemy = step -> {
-            if (reject[0] && throwing) { throw new IllegalArgumentException("test rule"); }
-            return reject[0] ? 0 : 19;
-        };
-        AbstractDifficultyRules rules = rules(hard, new IncreasingShootCycle(7, 3, 20), enemy);
-        CoreWorld failed = new CoreWorld(1L);
-        assertThrows(IllegalArgumentException.class, () -> failed.useDifficulty(rules));
-        assertCycles(failed, 0, 0);
-        assertEquals(0, failed.getEnemySpawnCycle());
-        assertEquals(1000, failed.view().getHero().getHp());
-        assertFalse(failed.isBossEnabled());
-        assertEquals(0.9, failed.getPropDropProbability());
-        reject[0] = false;
-        new CoreWorld(2L).useDifficulty(rules);
-        failed.useDifficulty(new EasyDifficultyRules());
-    }
-
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void failedBoundaryDoesNotConsumeTickCountersClockOrAnyNewConfiguration(boolean hard, boolean throwing)
+    void failedBoundaryDoesNotConsumeTickCountersClockOrAnyNewConfiguration(boolean throwing)
             throws Exception {
         boolean[] reject = {true};
         int[] reads = {0};
-        ShootCycleRule enemy = step -> {
-            if (step > 0 && reject[0]) {
-                if (throwing) { throw new IllegalArgumentException("test rule"); }
-                return -1;
-            }
-            return step == 0 ? 1000 : 2;
-        };
         CoreWorld world = new CoreWorld(1L);
         world.setTimeSource(() -> { reads[0]++; return 0L; });
-        AbstractDifficultyRules difficulty = rules(hard, new IncreasingShootCycle(1000, 1000, 2000), enemy);
+        AbstractDifficultyRules difficulty = new AbstractDifficultyRules() {
+            public Difficulty difficulty() { return Difficulty.MEDIUM; }
+            protected int difficultyStep(int seconds) { return seconds / 30; }
+            protected int enemySpawnCycle(int step) { return 20; }
+            protected int heroShootCycle(int step) { return step == 0 ? 1000 : 2000; }
+            protected int enemyShootCycle(int step) {
+                if (step == 0) return 1000;
+                if (!reject[0]) return 2;
+                if (throwing) throw new IllegalArgumentException("controlled rule failure");
+                return -1;
+            }
+            protected boolean hasBoss() { return true; }
+            protected int bossScoreInterval() { return 100; }
+        };
         world.useDifficulty(difficulty);
         fillSpawnCapacity(world, difficulty);
         world.placeProp(edu.hitsz.aircraftwar.core.factory.PropSimpleFactory.Type.SUPER_FIRE, 256, 685);
@@ -368,7 +238,7 @@ class DynamicShootCycleIntegrationTest {
         assertEquals(spawnCounter, counter(world, "enemySpawnCounter"));
         assertEquals(clockReads, reads[0]);
         assertCycles(world, 1000, 1000);
-        assertEquals(hard ? 12 : 20, world.getEnemySpawnCycle());
+        assertEquals(20, world.getEnemySpawnCycle());
         assertEquals(1.0, world.getEnemyHpMultiplier());
         assertEquals(1.0, world.getEnemySpeedMultiplier());
         assertEquals(1.0, world.getBossHpMultiplier());
@@ -386,10 +256,6 @@ class DynamicShootCycleIntegrationTest {
             case HARD: return new HardDifficultyRules();
             default: throw new AssertionError(difficulty);
         }
-    }
-
-    private static AbstractDifficultyRules rules(boolean hard, ShootCycleRule hero, ShootCycleRule enemy) {
-        return hard ? new HardDifficultyRules(hero, enemy) : new MediumDifficultyRules(hero, enemy);
     }
 
     private static CoreWorld safeWorld(AbstractDifficultyRules rules) {

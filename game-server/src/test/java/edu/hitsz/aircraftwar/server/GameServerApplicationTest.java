@@ -1,25 +1,16 @@
 package edu.hitsz.aircraftwar.server;
 
 import edu.hitsz.aircraftwar.server.support.MySqlIntegrationTest;
+import java.net.http.HttpRequest.BodyPublishers;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.test.web.servlet.MockMvc;
-
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.assertj.core.api.Assertions.assertThat;
 
 class GameServerApplicationTest extends MySqlIntegrationTest {
-
-    @Autowired
-    private MockMvc http;
-
-    @Test
-    void reportsHealthy() throws Exception {
-        http.perform(get("/actuator/health"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("UP"))
-                .andExpect(jsonPath("$.components").doesNotExist())
-                .andExpect(jsonPath("$.details").doesNotExist());
+    @Test void freshDatabaseMigratedAndHealthy() throws Exception {
+        var health = send("/actuator/health", "GET", BodyPublishers.noBody());
+        assertThat(health.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(health.body()).required("status").asText()).isEqualTo("UP");
+        assertThat(jdbc.queryForList("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank",
+                String.class)).containsExactly("1","2","3","4");
     }
 }

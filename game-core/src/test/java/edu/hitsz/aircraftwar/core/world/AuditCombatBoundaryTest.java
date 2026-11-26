@@ -1,5 +1,6 @@
 package edu.hitsz.aircraftwar.core.world;
 
+import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.entity.HeroAircraft;
 import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import org.junit.jupiter.api.Test;
@@ -88,7 +89,7 @@ class AuditCombatBoundaryTest {
         assertEquals(2, first.getEnemies().size());
         assertEquals(1, first.getEnemies().get(0).getHp());
         assertEquals(180, first.getBoss().getHp());
-        assertTrue(first.getMobEnemies().isEmpty());
+        assertTrue(first.getEnemies().stream().noneMatch(e -> e.getKind() == EntityKind.MOB_ENEMY));
         assertTrue(first.getProps().isEmpty());
         assertTrue(first.getEnemyBullets().isEmpty());
         assertEquals(1, first.getHeroBullets().size());

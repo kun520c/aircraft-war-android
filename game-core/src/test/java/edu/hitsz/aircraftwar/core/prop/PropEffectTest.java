@@ -106,7 +106,7 @@ class PropEffectTest {
         world.placeProp(PropSimpleFactory.Type.BOMB, 256, 685);
 
         WorldView boom = world.step();
-        assertTrue(boom.getMobEnemies().isEmpty());
+        assertTrue(boom.getEnemies().stream().noneMatch(e -> e.getKind() == EntityKind.MOB_ENEMY));
         assertEquals(3, boom.getEnemies().size());
         assertEquals(EntityKind.SUPER_ELITE_ENEMY, boom.getEnemies().get(0).getKind());
         assertEquals(20, boom.getEnemies().get(0).getHp());
@@ -159,7 +159,7 @@ class PropEffectTest {
         world.placeProp(PropSimpleFactory.Type.FROZEN, 256, 685);
 
         WorldView frozen = world.step();
-        EntityView mob = frozen.getMobEnemies().get(0);
+        EntityView mob = frozen.getEnemies().get(0);
         EntityView elite = enemy(frozen, EntityKind.ELITE_ENEMY);
         EntityView plus = enemy(frozen, EntityKind.ELITE_ENEMY_PLUS);
         EntityView ace = enemy(frozen, EntityKind.SUPER_ELITE_ENEMY);
@@ -182,8 +182,8 @@ class PropEffectTest {
             world.step();
         }
         WorldView paused = world.view();
-        assertEquals(86, paused.getMobEnemies().get(0).getLocationY());
-        assertTrue(paused.getMobEnemies().get(0).isFrozen());
+        assertEquals(86, paused.getEnemies().get(0).getLocationY());
+        assertTrue(paused.getEnemies().get(0).isFrozen());
         assertEquals(90, enemy(paused, EntityKind.ELITE_ENEMY).getLocationY());
         assertTrue(enemy(paused, EntityKind.ELITE_ENEMY).isFrozen());
         assertEquals(404, paused.getEnemyBullets().get(0).getLocationY());

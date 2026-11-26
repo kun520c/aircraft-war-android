@@ -7,13 +7,14 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface ScoreMapper {
+    String lockGuest(@Param("player") String player);
+
     void insertSolo(@Param("player") String player, @Param("upload") ScoreService.SoloUpload upload);
 
     ScoreView solo(@Param("player") String player, @Param("match") String match);
 
-    void insertCoop(@Param("result") MatchResult result, @Param("member") MatchResult.PlayerResult member,
-            @Param("player") String player, @Param("slot") int slot, @Param("time") long finishedAtMs,
-            @Param("killer") boolean killer);
+    void insertCoop(@Param("result") MatchResult result, @Param("player") String player,
+            @Param("score") int score, @Param("slot") int slot, @Param("outcome") String outcome);
 
     List<ScoreView> coop(@Param("match") String match);
 
