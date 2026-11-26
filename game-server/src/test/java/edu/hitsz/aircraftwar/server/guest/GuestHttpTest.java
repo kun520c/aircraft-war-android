@@ -28,6 +28,10 @@ class GuestHttpTest extends MySqlIntegrationTest {
                         failure -> assertThat(failure.getResponse().statusCode()).isEqualTo(401));
         error(post("/api/v2/guests", Map.of("nickname","🚀")), 400, "INVALID_REQUEST");
         error(post("/api/v2/guests", Map.of("nickname","甲","playerId",id)), 400, "INVALID_REQUEST");
+        // 未提供 Content-Length 时也按实际读取字节计上限。
+        byte[] oversized = (" ".repeat(512) + "{}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        error(send("/api/v2/guests", "POST", BodyPublishers.ofInputStream(() -> new java.io.ByteArrayInputStream(oversized)),
+                "Content-Type", "application/json"), 413, "REQUEST_TOO_LARGE");
         assertThat(send("/api/v1/auth/login","POST", BodyPublishers.noBody()).statusCode()).isEqualTo(404);
     }
 }

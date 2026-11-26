@@ -30,6 +30,9 @@ class DatabaseHealthTest extends MySqlIntegrationTest {
             for (int i = 0; i < 8; i++) host.phase("RUNNING");
             assertThat(host.phase("RUNNING").required("tick").asLong()).isGreaterThan(before + 7);
             error(unavailable.get(), 503, "SERVICE_UNAVAILABLE");
+            assertThatThrownBy(() -> new BattlePeer(http,json,port,a)).cause()
+                    .isInstanceOfSatisfying(java.net.http.WebSocketHandshakeException.class,
+                            failure -> assertThat(failure.getResponse().statusCode()).isEqualTo(503));
             assertThat(send("/actuator/health","GET",BodyPublishers.noBody()).statusCode()).isEqualTo(503);
         }
     }

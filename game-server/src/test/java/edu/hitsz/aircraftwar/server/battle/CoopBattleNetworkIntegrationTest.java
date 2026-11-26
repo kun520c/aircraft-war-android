@@ -31,6 +31,12 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
             assertThat(peer.phase("RUNNING")).isEqualTo(first);
             assertThat(first.required("tick").asLong()).isZero();
             assertThat(client.accept(generation, first)).isTrue();
+            var incompatible = (com.fasterxml.jackson.databind.node.ObjectNode)first.deepCopy();
+            ((com.fasterxml.jackson.databind.node.ObjectNode)incompatible.required("players").get(0)).put("bossDamage", 0);
+            assertThatIOException().isThrownBy(() -> client.accept(generation, incompatible));
+            var missing = (com.fasterxml.jackson.databind.node.ObjectNode)first.deepCopy();
+            missing.remove("field");
+            assertThatIOException().isThrownBy(() -> client.accept(generation, missing));
             String match = first.required("matchId").textValue();
             Map<Long, JsonNode> frames = new HashMap<>();
             Set<String> bullets = new HashSet<>();

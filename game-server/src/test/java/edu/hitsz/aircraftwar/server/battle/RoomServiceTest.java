@@ -210,6 +210,24 @@ class RoomServiceTest {
         assertThat(((BattleMessages.Running)new Peer(peer.c.guest).next()).matchId()).isEqualTo(room.latest.getMatchId());
     }
 
+    @Test void firstSnapshotCopyFailureDisconnectsOnlyThisAttempt() throws Exception {
+        Peer host = new Peer(), peer = new Peer();
+        GameRoom room = start(host,peer);
+        rooms.disconnect(peer.c,CloseStatus.NORMAL);
+        host.next();
+        long deadline = room.members.get(peer.c.id()).reconnectUntil;
+        room.latest = spy(room.latest);
+        doThrow(new IllegalStateException("controlled snapshot copy failure")).doCallRealMethod()
+                .when(room.latest).getPlayers();
+        Peer broken = new Peer(peer.c.guest);
+        assertThat(broken.c.take()).isNull();
+        assertThat(room.members.get(peer.c.id()).reconnectUntil).isEqualTo(deadline);
+        var restored = new Peer(peer.c.guest);
+        assertThat(((BattleMessages.Running)restored.next()).matchId()).isEqualTo(room.latest.getMatchId());
+        rooms.tick();
+        assertThat(room.latest.getTick()).isEqualTo(1);
+    }
+
     @Test void failedStepUsesPreviousCompleteFrameAndAnotherRoomKeepsGoing() throws Exception {
         Peer a = new Peer(), b = new Peer(), c = new Peer(), d = new Peer();
         GameRoom broken = start(a,b), healthy = start(c,d);
