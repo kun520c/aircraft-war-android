@@ -1,11 +1,11 @@
 # 游戏核心与桌面迁移
 
-想知道“一次按键怎样变成位移、命中与分数”，可先从世界的游戏步读起。当前 `game-core` 与平台无关，JDK 21 以 Java 11 为目标编译。下半页的 M 系列保留提取这些规则时的设计、取证和回归记录。[模块架构](../项目架构与模块边界.md) · [全部文档](../文档导航.md)
+想知道“一次按键怎样变成位移、命中与分数”，可先从世界的游戏步读起。当前 `game-core` 与平台无关，JDK 21 以 Java 11 为目标编译。下半页的 M 系列保留提取这些规则时的设计、取证和回归记录。[模块架构](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/项目架构与模块边界.md) · [全部文档](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/文档导航.md)
 
 ## 从当前源码读一局游戏
 
-1. **先看单机的一步。** 在 [CoreWorld](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java) 跟踪输入、生成、射击、移动、碰撞与清理，再用[主流程集成测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/GameFlowIntegrationTest.java)核对事件和结果。
-2. **比较单人和双人的状态归属。** [SharedWorld](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)让两名玩家共享敌机和 Boss，各自保留移动、冲刺、生命与贡献。对照[双人战斗测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedBattleTest.java)，看同一步的命中如何只结算一次。
+1. **先看单机的一步。** 在 [CoreWorld](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java) 跟踪输入、生成、射击、移动、碰撞与清理，再用[主流程集成测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/GameFlowIntegrationTest.java)核对事件和结果。
+2. **比较单人和双人的状态归属。** [SharedWorld](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)让两名玩家共享敌机和 Boss，各自保留移动、冲刺、生命与贡献。对照[双人战斗测试](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedBattleTest.java)，看同一步的命中如何只结算一次。
 3. **再追规则参数。** [难度规则](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty)、[弹道策略](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/strategy)、[敌机工厂](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/factory)和[道具](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/prop)保留原版设计线索。查原始行为时可打开[只读 Swing 代码](../../legacy-desktop/src/edu/hitsz)和[桌面特征测试](../../tools/migration-baseline/README.md)。
 
 ## 按问题查历史迁移证据

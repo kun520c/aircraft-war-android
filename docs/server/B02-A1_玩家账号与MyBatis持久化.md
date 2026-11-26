@@ -1,6 +1,8 @@
 # B02-A1：账号持久化实现与源码学习导航
 
-**阶段记录**　学习账号如何落库，可从 A1 的用户名约束、Flyway V1 和 Mapper XML 读起。阶段测试记录保留首次接入真实 MySQL 的证据。 [源码入口 · AccountRepository](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/B02-A1_玩家账号与MyBatis持久化.md) · [游客版源码入口](README.md)
+
+**阶段记录**　学习账号如何落库，可从 A1 的用户名约束、Flyway V1 和 Mapper XML 读起。阶段测试记录保留首次接入真实 MySQL 的证据。 [源码入口 · AccountRepository](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 **页内导读**　[1. 基线与待审设计](#1-基线与待审设计) · [2. A1 的数据与安全边界](#2-a1-的数据与安全边界) · [4. 实际验证结果](#4-实际验证结果) · [6. 修改文件索引](#6-修改文件索引) · [7. IntelliJ IDEA 独立学习目录安全同步](#7-intellij-idea-独立学习目录安全同步)
 
@@ -68,9 +70,9 @@ curl --fail http://127.0.0.1:8080/actuator/health
 (cd game-server && ./gradlew clean test build --no-daemon --console=plain)
 ```
 
-[MySqlTestConfiguration](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlTestConfiguration.java) 由 Spring 管理临时容器生命周期，`@ServiceConnection` 为 DataSource 和 Flyway 提供同一容器的连接信息。使用随机主机端口、随机测试密码、专用库 `account_a1_test`，关闭复用，不挂载已有数据卷。
+[MySqlTestConfiguration](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlTestConfiguration.java) 由 Spring 管理临时容器生命周期，`@ServiceConnection` 为 DataSource 和 Flyway 提供同一容器的连接信息。使用随机主机端口、随机测试密码、专用库 `account_a1_test`，关闭复用，不挂载已有数据卷。
 
-[MySqlIntegrationTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlIntegrationTest.java) 还用不可用的本机地址覆盖业务环境变量，防止连接配置回落到开发者环境。测试清理前核对实际 JDBC URL 和 catalog。健康故障测试使用独立 Spring 上下文和容器，只停止它自己的临时容器。没有 H2、Mock Repository、Docker 不可用时自动跳过测试或外部数据库备用地址。
+[MySqlIntegrationTest](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlIntegrationTest.java) 还用不可用的本机地址覆盖业务环境变量，防止连接配置回落到开发者环境。测试清理前核对实际 JDBC URL 和 catalog。健康故障测试使用独立 Spring 上下文和容器，只停止它自己的临时容器。没有 H2、Mock Repository、Docker 不可用时自动跳过测试或外部数据库备用地址。
 
 ## 4. 实际验证结果
 
@@ -95,7 +97,7 @@ Mapper 迁移后执行：`./gradlew clean test build --no-daemon --console=plain
 
 ### 第一步：Flyway 怎样执行迁移
 
-先读 [build.gradle](../../game-server/build.gradle) 中 MyBatis Starter、`flyway-core`、`flyway-mysql` 和驱动依赖，再读 [application.properties](../../game-server/src/main/resources/application.properties) 和 [V1__create_player_account.sql](../../game-server/src/main/resources/db/migration/V1__create_player_account.sql)。本次只迁移访问层，V1 SQL 与初始 A1 提交逐字一致。
+先读 [build.gradle](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/build.gradle) 中 MyBatis Starter、`flyway-core`、`flyway-mysql` 和驱动依赖，再读 [application.properties](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/resources/application.properties) 和 [V1__create_player_account.sql](../../game-server/src/main/resources/db/migration/V1__create_player_account.sql)。本次只迁移访问层，V1 SQL 与初始 A1 提交逐字一致。
 
 Spring Boot 启动时自动配置 Flyway，在 `classpath:db/migration` 查找版本化脚本。`V1__` 表示版本 1，双下划线后是说明。Flyway 根据数据库中的 `flyway_schema_history` 判断哪些版本未执行，执行后记录版本、脚本名、checksum 和成功状态。第二次启动会校验已有迁移并执行后续新版本，不会再次执行 V1。[Spring Boot 初始化文档](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html)
 
@@ -103,17 +105,17 @@ Spring Boot 启动时自动配置 Flyway，在 `classpath:db/migration` 查找�
 
 ### 第二步：沿 Repository → Mapper → XML → 数据库行对象阅读
 
-[PlayerAccount](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/PlayerAccount.java) 是不可变数据视图，表达身份、登录名、昵称、状态和时间。它不执行 SQL，也不证明调用者已经登录。它没有 passwordHash 字段，避免凭据随着通用账号对象传播。
+[PlayerAccount](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/PlayerAccount.java) 是不可变数据视图，表达身份、登录名、昵称、状态和时间。它不执行 SQL，也不证明调用者已经登录。它没有 passwordHash 字段，避免凭据随着通用账号对象传播。
 
-[AccountRepository](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java) 保留输入规范化、服务端 UUID、UTC 微秒时间和 Spring 事务边界，将插入与查询委托给 Mapper。按“校验 → 构造 ID/时间 → 调用 Mapper → 返回”阅读 `createWithoutCredentials`，再看查询后的 `mapAccount`：UUID 文本经 `UUID.fromString` 还原，LocalDateTime 显式按 UTC 转 Instant，空的 lastLoginAt 保持 null。生产 Java 中没有 JdbcTemplate 或直接 SQL。
+[AccountRepository](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java) 保留输入规范化、服务端 UUID、UTC 微秒时间和 Spring 事务边界，将插入与查询委托给 Mapper。按“校验 → 构造 ID/时间 → 调用 Mapper → 返回”阅读 `createWithoutCredentials`，再看查询后的 `mapAccount`：UUID 文本经 `UUID.fromString` 还原，LocalDateTime 显式按 UTC 转 Instant，空的 lastLoginAt 保持 null。生产 Java 中没有 JdbcTemplate 或直接 SQL。
 
-[AccountMapper](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountMapper.java) 是 `@Mapper` 接口，由 Starter 扫描并创建代理，没有手写实现类。方法 `insertWithoutCredentials`、`selectByUsername`、`selectByPlayerId` 对应 [AccountMapper.xml](../../game-server/src/main/resources/mapper/account/AccountMapper.xml) 的同名 statement；XML namespace 使用接口全限定名，参数通过 `@Param` 明确命名。`#{...}` 生成 PreparedStatement 参数，不能用 `${...}` 拼接外部输入。[官方 XML 说明](https://mybatis.org/mybatis-3/sqlmap-xml.html)
+[AccountMapper](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountMapper.java) 是 `@Mapper` 接口，由 Starter 扫描并创建代理，没有手写实现类。方法 `insertWithoutCredentials`、`selectByUsername`、`selectByPlayerId` 对应 [AccountMapper.xml](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/resources/mapper/account/AccountMapper.xml) 的同名 statement；XML namespace 使用接口全限定名，参数通过 `@Param` 明确命名。`#{...}` 生成 PreparedStatement 参数，不能用 `${...}` 拼接外部输入。[官方 XML 说明](https://mybatis.org/mybatis-3/sqlmap-xml.html)
 
-XML 的 `accountColumns` 明确列出全部 7 个字段并排除 password_hash；`resultMap` 的构造器映射对应 [AccountRow](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRow.java) 的 7 个 record 参数，`autoMapping=false`，应用配置也将自动映射设为 NONE。状态通过 EnumTypeHandler 按 ACTIVE/DISABLED 名称映射，authVersion 使用 `_long` 匹配原始 long 构造器参数，DATETIME(6) 使用 LocalDateTimeTypeHandler；XML 中 JDBC 类型 TIMESTAMP 用于对应 Java 时间类型，并不把数据库列改为 TIMESTAMP。CHAR(36) 先读作字符串，由 Repository 转 UUID。
+XML 的 `accountColumns` 明确列出全部 7 个字段并排除 password_hash；`resultMap` 的构造器映射对应 [AccountRow](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRow.java) 的 7 个 record 参数，`autoMapping=false`，应用配置也将自动映射设为 NONE。状态通过 EnumTypeHandler 按 ACTIVE/DISABLED 名称映射，authVersion 使用 `_long` 匹配原始 long 构造器参数，DATETIME(6) 使用 LocalDateTimeTypeHandler；XML 中 JDBC 类型 TIMESTAMP 用于对应 Java 时间类型，并不把数据库列改为 TIMESTAMP。CHAR(36) 先读作字符串，由 Repository 转 UUID。
 
 AccountRow 只表达数据库类型，PlayerAccount 表达领域类型，两者都不携带密码哈希。这个 DTO 用于显式跨越 UUID/时间语义边界，没有增加通用 DAO、Mapper 包装层或每条 SQL 一个 Service。XML INSERT 固定写入 NULL 哈希、DISABLED 状态和 0 版本，Mapper 参数也不提供修改这些值的入口。
 
-[Username](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Username.java) 和 [Nickname](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Nickname.java) 各自集中表达不同字段的规则，避免查询与写入的规范化方式发生分叉。
+[Username](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Username.java) 和 [Nickname](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Nickname.java) 各自集中表达不同字段的规则，避免查询与写入的规范化方式发生分叉。
 
 ### 第三步：主键、唯一约束与普通索引
 
@@ -139,12 +141,12 @@ AccountRow 只表达数据库类型，PlayerAccount 表达领域类型，两者�
 
 ### 第六步：最值得读的真实 MySQL 测试
 
-1. [AccountRepositoryTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountRepositoryTest.java) 的 `concurrentNormalizedUsernameInsertsHaveExactlyOneWinner`：从屏障位置、独立事务到每个 Future 的结果，解释为什么最终只能有一个成功者。
+1. [AccountRepositoryTest](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountRepositoryTest.java) 的 `concurrentNormalizedUsernameInsertsHaveExactlyOneWinner`：从屏障位置、独立事务到每个 Future 的结果，解释为什么最终只能有一个成功者。
 2. 同文件的 `failureAfterInsertRollsBackTheWholeCallerTransaction` 和 `duplicateFailureRollsBackEarlierInsertButKeepsCommittedAccount`：观察事务内可见的数据怎样在异常后消失，以及事务外数据为何保留。
 3. 同文件的 `recreatedRepositoryAndConnectionPoolKeepTheOriginalPlayerId`：新对象和新连接仍查回同一账号，证明身份来自数据库。
 4. 同文件的 `storesUtcWithMicrosecondsDespiteNonUtcJvmAndServerDefaults` 与 `truncatesRatherThanRoundsAcrossSecondAndDayBoundaries`：对照原始 SQL 字符串和 Instant，区分时区转换与精度截断。Connector/J 的时区选项可参考[官方时间配置说明](https://docs.oracle.com/cd/E17952_01/connector-j-en/connector-j-connp-props-datetime-types-processing.html)。
-5. [AccountMigrationTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountMigrationTest.java)：从干净数据库建表，到同库第二次应用启动，验证 Flyway 历史和 playerId 不变。
-6. [DatabaseHealthTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/DatabaseHealthTest.java)：实际停库后健康状态改变，理解“应用进程还在”与“数据库可服务”的区别。
+5. [AccountMigrationTest](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountMigrationTest.java)：从干净数据库建表，到同库第二次应用启动，验证 Flyway 历史和 playerId 不变。
+6. [DatabaseHealthTest](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/DatabaseHealthTest.java)：实际停库后健康状态改变，理解“应用进程还在”与“数据库可服务”的区别。
 7. `AccountRepositoryTest` 新增的 `mapperXmlIsLoadedAndBindsQueryValuesInsteadOfInterpolatingSql`：实际加载 XML，绕过 Java 校验直接向 Mapper 传入 SQL 注入形状的字符串，确认只作为查询值处理；`explicitResultMapPreservesEveryFieldIncludingLargeVersionAndNullableLoginTime` 验证 2³² 的版本值、微秒时间、枚举、UUID 和 NULL 均未丢失；`mapperInsertIsInvisibleOutsideTheSpringTransactionUntilCommit` 验证 Mapper 确实参与 Spring 事务。
 
 读完后应能解释：同名昵称为何合法；没有唯一键时哪些交错会重复创建；外层事务怎样使两次写入一起回滚；为什么 DATETIME(6) 需要显式 UTC 约定；为什么 A1 的数据库账号对象不能拿去直接认证。任务停在 A1，不自动进入 A2。
@@ -153,30 +155,30 @@ AccountRow 只表达数据库类型，PlayerAccount 表达领域类型，两者�
 
 生产代码与配置：
 
-- [game-server/build.gradle](../../game-server/build.gradle)
-- [GameServerApplication.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/GameServerApplication.java)
-- [application.properties](../../game-server/src/main/resources/application.properties)
+- [game-server/build.gradle](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/build.gradle)
+- [GameServerApplication.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/GameServerApplication.java)
+- [application.properties](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/resources/application.properties)
 - [V1__create_player_account.sql](../../game-server/src/main/resources/db/migration/V1__create_player_account.sql)
-- [PlayerAccount.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/PlayerAccount.java)
-- [AccountRepository.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java)
-- [AccountMapper.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountMapper.java)
-- [AccountMapper.xml](../../game-server/src/main/resources/mapper/account/AccountMapper.xml)
-- [AccountRow.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRow.java)
-- [Username.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Username.java)
-- [Nickname.java](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Nickname.java)
+- [PlayerAccount.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/PlayerAccount.java)
+- [AccountRepository.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java)
+- [AccountMapper.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountMapper.java)
+- [AccountMapper.xml](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/resources/mapper/account/AccountMapper.xml)
+- [AccountRow.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRow.java)
+- [Username.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Username.java)
+- [Nickname.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/Nickname.java)
 
 测试：
 
-- [GameServerApplicationTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/GameServerApplicationTest.java)
-- [DatabaseHealthTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/DatabaseHealthTest.java)
-- [AccountMigrationTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountMigrationTest.java)
-- [AccountRepositoryTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountRepositoryTest.java)
-- [UsernameTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/UsernameTest.java)
-- [NicknameTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/account/NicknameTest.java)
-- [MySqlIntegrationTest.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlIntegrationTest.java)
-- [MySqlTestConfiguration.java](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlTestConfiguration.java)
+- [GameServerApplicationTest.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/GameServerApplicationTest.java)
+- [DatabaseHealthTest.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/DatabaseHealthTest.java)
+- [AccountMigrationTest.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountMigrationTest.java)
+- [AccountRepositoryTest.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/account/AccountRepositoryTest.java)
+- [UsernameTest.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/account/UsernameTest.java)
+- [NicknameTest.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/account/NicknameTest.java)
+- [MySqlIntegrationTest.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlIntegrationTest.java)
+- [MySqlTestConfiguration.java](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/support/MySqlTestConfiguration.java)
 
-文档：本导航、[README](../../README.md)、[开发指南](../开发环境与运行指南.md)、[架构说明](../项目架构与模块边界.md)。后三份同步持久化路线、启动依赖和导航，没有移植 #11 的公共协议改稿。
+文档：本导航、[README](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/README.md)、[开发指南](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/开发环境与运行指南.md)、[架构说明](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/项目架构与模块边界.md)。后三份同步持久化路线、启动依赖和导航，没有移植 #11 的公共协议改稿。
 
 相对原 A1 提交，本次修改 build.gradle、AccountRepository、application.properties、AccountRepositoryTest 和上述 4 份 Markdown，新增 AccountMapper、AccountMapper.xml、AccountRow，共 11 个文件；V1 迁移、PlayerAccount、username/nickname 规则及其他测试未改动。#11 的设计文档在其原分支单独提交。
 

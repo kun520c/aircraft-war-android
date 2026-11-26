@@ -44,7 +44,7 @@ class TerminalWorldTest {
         assertThrows(IllegalStateException.class, () -> world.setHeroHitPoints(1000));
         assertThrows(IllegalStateException.class, () -> world.setHeroShootCycle(1));
         assertEquals(before.getHero(), world.view().getHero());
-        assertEquals(before.getMobEnemies(), world.view().getMobEnemies());
+        assertEquals(before.getEnemies(), world.view().getEnemies());
         assertEquals(before.getHeroBullets(), world.view().getHeroBullets());
         assertEquals(before.getEnemyBullets(), world.view().getEnemyBullets());
     }

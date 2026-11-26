@@ -21,7 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 一个对局的唯一战场。所有修改和快照复制由 RoomGameLoop 的同一个 CAS 执行权保护。
+ * 一个对局的唯一战场。所有修改和快照复制由 调用方的同一把房间业务锁保护。
  * 本类不持有连接、锁、调度器或网络引用；所有实体和 Random 都属于本局。
  */
 public final class SharedWorld {
@@ -54,11 +54,10 @@ public final class SharedWorld {
     private int spawnCounter;
     private int enemyShootCounter;
     private SharedWorldView.EndReason endReason;
-    private UUID bossKillerPlayerId;
 
     private SharedWorld(String matchId, List<UUID> ids, int initialHp, SharedBattleRules rules,
             long seed, int bossDeadline, int easyDuration) {
-        if (matchId == null || matchId.isBlank() || ids == null || initialHp <= 0
+        if (matchId == null || matchId.codePoints().allMatch(Character::isWhitespace) || ids == null || initialHp <= 0
                 || bossDeadline <= 0 || easyDuration <= 0) {
             throw new IllegalArgumentException("match, players, positive hp and durations required");
         }
@@ -78,8 +77,8 @@ public final class SharedWorld {
         players.put(ids.get(1), new PlayerAircraft(2, new HeroAircraft(LogicField.WIDTH * 2 / 3, y, initialHp)));
     }
 
-    /** 兼容既有可信核心调用；显式 HP，其他战斗规则使用普通档，随机源仍每局独立。 */
-    public static SharedWorld create(String matchId, List<UUID> playerIds, int initialHp) {
+    /** 包内领域测试使用指定初始生命，其他规则沿用普通档。 */
+    static SharedWorld create(String matchId, List<UUID> playerIds, int initialHp) {
         return new SharedWorld(matchId, playerIds, initialHp, new SharedBattleRules(Difficulty.MEDIUM),
                 new Random().nextLong(), BOSS_DEADLINE_TICKS, EASY_DURATION_TICKS);
     }
@@ -89,14 +88,12 @@ public final class SharedWorld {
     }
 
     /** 可信构造参数：测试可以缩短出场/时限；不修改伤害、HP、碰撞或伪造结算。网络不开放此入口。 */
-    public static SharedWorld create(String matchId, List<UUID> playerIds, Difficulty difficulty,
+    static SharedWorld create(String matchId, List<UUID> playerIds, Difficulty difficulty,
             long seed, int bossDeadline, int easyDuration) {
         SharedBattleRules rules = new SharedBattleRules(difficulty);
         return new SharedWorld(matchId, playerIds, rules.heroHp(), rules, seed, bossDeadline, easyDuration);
     }
 
-    public String getMatchId() { return matchId; }
-    public List<UUID> getPlayerIds() { return List.copyOf(players.keySet()); }
 
     /** 该玩家上一游戏步采纳的普通方向，供本步第一条操作就是 DASH 时使用。 */
     public JoystickDirection moveDirection(UUID playerId) {
@@ -108,7 +105,7 @@ public final class SharedWorld {
      * DASH 为动作 FIFO 位置的前序方向。
      * DASH 覆盖本步普通位移，6 步内方向固定；后续 MOVE 留待冲刺结束后生效。
      */
-    public void step(Map<UUID, JoystickDirection> moves, Map<UUID, JoystickDirection> dashes) {
+    void step(Map<UUID, JoystickDirection> moves, Map<UUID, JoystickDirection> dashes) {
         step(moves, dashes, players.keySet());
     }
 
@@ -145,13 +142,13 @@ public final class SharedWorld {
         enemies.removeIf(enemy -> enemy.entity.notValid());
         bullets.removeIf(bullet -> bullet.entity.notValid());
         // 同步击败 Boss 与阵亡时，已完成的击毁目标优先；结果只生成一次。
-        if (bossKillerPlayerId != null) endReason = SharedWorldView.EndReason.BOSS_DEFEATED;
+        if (boss != null && boss.entity.getHp() == 0) endReason = SharedWorldView.EndReason.BOSS_DEFEATED;
         else if (players.values().stream().allMatch(player -> player.hero.notValid())) {
             endReason = SharedWorldView.EndReason.ALL_PLAYERS_DOWN;
         } else if (!rules.hasBoss() && tick >= easyDuration) endReason = SharedWorldView.EndReason.TIME_LIMIT;
     }
 
-    public void movePlayer(UUID playerId, JoystickDirection direction) {
+    void movePlayer(UUID playerId, JoystickDirection direction) {
         PlayerAircraft player = requirePlayer(playerId);
         Objects.requireNonNull(direction, "direction");
         if (endReason != null || direction.isCentered() || player.hero.notValid()) return;
@@ -245,11 +242,9 @@ public final class SharedWorld {
     private boolean hit(TrackedEntity<Bullet> shot, TrackedEntity<AbstractAircraft> target) {
         AbstractAircraft enemy = target.entity;
         if (enemy.notValid() || !enemy.crash(shot.entity)) return false;
-        PlayerAircraft owner = requirePlayer(shot.owner);
         int effectiveDamage = Math.min(enemy.getHp(), shot.entity.getPower());
         enemy.decreaseHp(effectiveDamage);
         shot.entity.vanish();
-        if (target == boss) owner.bossDamage += effectiveDamage;
         if (enemy.notValid()) awardKill(shot.owner, target);
         return true;
     }
@@ -257,7 +252,6 @@ public final class SharedWorld {
     private void awardKill(UUID playerId, TrackedEntity<AbstractAircraft> target) {
         PlayerAircraft player = requirePlayer(playerId);
         player.score = (int) Math.min(Integer.MAX_VALUE, (long) player.score + (target == boss ? 100 : 10));
-        if (target == boss) bossKillerPlayerId = playerId;
     }
 
     private void resolveEnemyBullets() {
@@ -305,7 +299,7 @@ public final class SharedWorld {
         return clamp(Math.round(center), Math.ceil(halfSize), Math.floor(fieldSize - halfSize));
     }
 
-    public PlayerAircraftView playerView(UUID playerId) { return requirePlayer(playerId).view(playerId); }
+    PlayerAircraftView playerView(UUID playerId) { return requirePlayer(playerId).view(playerId); }
 
     /** 全部数据为不可变值拷贝。死亡 Boss 保留终局 HP=0 的视图，不会再次射击或结算。 */
     public SharedWorldView snapshot() {
@@ -316,11 +310,11 @@ public final class SharedWorld {
         List<SharedEntityView> bulletViews = new ArrayList<>();
         for (TrackedEntity<Bullet> bullet : bullets) bulletViews.add(bullet.view());
         return new SharedWorldView(matchId, views, enemyViews, bulletViews, boss == null ? null : boss.view(),
-                rules.difficulty(), tick, endReason, bossKillerPlayerId);
+                rules.difficulty(), tick, endReason);
     }
 
-    /** 仅可信领域调用者可用的既有扣血入口；网络层永不调用。结束后不再改变世界。 */
-    public void applyDamage(UUID playerId, int damage) {
+    /** 领域测试可单独布置一名玩家的生命；终局后的世界保持冻结。 */
+    void applyDamage(UUID playerId, int damage) {
         PlayerAircraft player = requirePlayer(playerId);
         if (damage < 0) throw new IllegalArgumentException("negative damage");
         if (endReason == null && !player.hero.notValid() && !player.invincible()) player.hero.decreaseHp(damage);
@@ -350,7 +344,6 @@ public final class SharedWorld {
         double y;
         int score;
         int shootCounter;
-        int bossDamage;
         int dashTicks;
         int invincibleTicks;
         int cooldownTicks;
@@ -362,7 +355,7 @@ public final class SharedWorld {
         boolean invincible() { return dashTicks > 0 || invincibleTicks > 0; }
         PlayerAircraftView view(UUID playerId) {
             return new PlayerAircraftView(playerId, entityId, EntityView.of(hero), x, y,
-                    score, bossDamage, dashTicks, invincibleTicks, cooldownTicks);
+                    score, dashTicks, invincibleTicks, cooldownTicks);
         }
     }
 }

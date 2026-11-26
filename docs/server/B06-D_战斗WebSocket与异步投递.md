@@ -1,6 +1,8 @@
 # B06-D｜战斗 WebSocket 与网络生命周期
 
-**阶段记录**　供后端同学追溯战斗首次接入真实 WebSocket 的过程。先了解开局与调度，再看出站队列、旧连接隔离和双客户端测试。 [源码入口 · ConnectionOutbox](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionOutbox.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/B06-D_战斗WebSocket与异步投递.md) · [游客版源码入口](README.md)
+
+**阶段记录**　供后端同学追溯战斗首次接入真实 WebSocket 的过程。先了解开局与调度，再看出站队列、旧连接隔离和双客户端测试。 [源码入口 · ConnectionOutbox](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/ConnectionOutbox.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 **页内导读**　[编码前设计核对](#编码前设计核对) · [实际请求调用链与锁边界](#实际请求调用链与锁边界) · [可执行 JSON](#可执行-json) · [Android 交接与后续阶段](#android-交接与后续阶段) · [四个源码学习入口](#四个源码学习入口)
 
@@ -120,7 +122,7 @@ B07 补完整 DASH、共享敌机/子弹/道具/Boss、碰撞/伤害归属及权
 
 个人状态仍为 `NEEDS_LEARNING`，生产代码与测试主要由 Codex 完成；以下入口不是个人独立验收通过记录。
 
-1. [BattleWebSocketHandler](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java)：沿 processMessage → processBusiness → Deferred → executeDeferred 解释为什么认领 seq 后必须退出授权/连接锁，又为什么必须最终重验 Binding。
-2. [RoomMatchService / RoomManager](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java)：沿 start/publishMatch/cancelParticipant/endMatch 解释双人最终授权、原子上下文保存与 FINISHED→CLOSED；结合 claimedLeave 与 concurrentClaimedStarts 复现旧代际拒绝。
+1. [BattleWebSocketHandler](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java)：沿 processMessage → processBusiness → Deferred → executeDeferred 解释为什么认领 seq 后必须退出授权/连接锁，又为什么必须最终重验 Binding。
+2. [RoomMatchService / RoomManager](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java)：沿 start/publishMatch/cancelParticipant/endMatch 解释双人最终授权、原子上下文保存与 FINISHED→CLOSED；结合 claimedLeave 与 concurrentClaimedStarts 复现旧代际拒绝。
 3. [MatchEventDispatcher / BattleNetworkDto](https://github.com/kun520c/aircraft-war-android/blob/a0c1a6fa370b8f28c173f3785cfa37e3bd7a2c4b/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchEventDispatcher.java)：解释单消费者、锁外映射、故障隔离、上下文回收及真实字段边界，演示主链中领域快照没有直接作为正式协议输出。
-4. [BattleNetworkConcurrencyTest](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkConcurrencyTest.java)：用门闩复现出队后结束、发送阻塞、积压与同 Session 新 Binding；回到 Handler drain 解释唯一发送者、全连接 seq 和同锁释放，重放退化红绿。
+4. [BattleNetworkConcurrencyTest](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkConcurrencyTest.java)：用门闩复现出队后结束、发送阻塞、积压与同 Session 新 Binding；回到 Handler drain 解释唯一发送者、全连接 seq 和同锁释放，重放退化红绿。

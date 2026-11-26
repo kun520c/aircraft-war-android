@@ -1,27 +1,27 @@
-# Java 后端源码阅读指南
+# 后端源码掌握指南
 
-从主线学习后端，可以选一条完整的调用链，先读入口，再打开对应测试查看输入、状态变化和结果。当前实现采用单 Token、WebSocket v2 和 MySQL 成绩事务。下表按今天的实现定位，后半页按提交阶段追溯。[现行通信协议](../通信协议与成绩接口.md) · [正式主线验收](最终main集成与后端交付报告.md)
+在 IntelliJ IDEA 中导入 `game-server/`，保留相邻的 `game-core/`。先沿下面五条路径跟一次业务，再根据测试断言解释“这份数据是谁写的、谁有权继续改”。调试实时用例时可只暂停当前线程，避免全 JVM 停顿触发心跳超时。
 
-## 沿主线走四条调用链
+## 1. 一个游客如何保留自己的成绩
 
-| 从哪里开始 | 顺着什么读 | 用什么核对 |
-| --- | --- | --- |
-| 一次登录 | [AuthController](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthController.java) → [AuthService](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/AuthService.java) → [SessionRegistry](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/auth/SessionRegistry.java)。账号保存在 MySQL，当前会话在 JVM 内存。 | [真实 HTTP 闭环](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/auth/AuthHttpIntegrationTest.java) |
-| 从准备到开局 | [WebSocket 入口](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java) → [RoomMatchService](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java) → [RoomManager](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java)。跟踪双方准备、房主授权和调度发布。 | [原子开局测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomMatchStartTest.java) |
-| 一次 MOVE 到两个屏幕 | [RoomGameLoop](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoop.java) → [SharedWorld](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) → [BattleNetworkDto](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java)。两名玩家接收同一权威世界的投影。 | [真实双客户端](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java) · [恢复测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RecoveryNetworkIntegrationTest.java) |
-| 一局结果到两条成绩 | [MatchResult](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) → [CoopScoreWriter](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/CoopScoreWriter.java) → [ScoreService](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreService.java) → [Mapper SQL](../../game-server/src/main/resources/mapper/score/ScoreMapper.xml)。读到事务提交后，再核对榜单与个人历史。 | [双行事务回滚](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java) · [成绩 HTTP](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/ScoreHttpIntegrationTest.java) |
+在 `GuestController.create` 看请求只交昵称。到 `GuestService.create` 观察 UUID、32 字节随机数和一次 INSERT。数据库只收摘要。下一次 `me` 和 `WebSocketConfig.beforeHandshake` 都走 `GuestService.require`，按摘要投影为 UUID 和昵称。两个请求可以创建不同的 Guest 对象，但同一个 UUID 仍对应同一位游客。此处使用请求线程，不取得房间锁。建议在 `GuestMapper.byHash` 的调用处断住，只观察公开 ID，避免在日志打印凭据。[游客入口](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/guest/GuestService.java) · [Mapper](../../game-server/src/main/resources/mapper/guest/GuestMapper.xml) · [真实 HTTP 身份测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/guest/GuestHttpTest.java)
+
+## 2. 房主按下 START 会创建几个世界
+
+`BattleWebSocketHandler.handleTextMessage` 在锁外解析 JSON，交给 `RoomService.command`。在 `dispatch` 看 CREATE/JOIN 如何建立两席，READY 修改哪一席。在 `RoomService.start` 断住，观察 current、room.members 和 room.world。房主、在线、准备、两席检查及创建首帧均受同一把锁保护。发布一次后第二个 START 看到的 room.world 已有值。用例同时发出两个 START，另一个请求被拒绝。[WebSocket 入口](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java) · [房间服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomService.java) · [开局竞态测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
+
+## 3. 一条 MOVE 如何出现在两块屏幕
+
+`GameTicker.advance → RoomService.tick → GameRoom.step → SharedWorld.step`。在 GameRoom 的输入出队处观察 connection 与 current 中的实例、接收时间、MOVE 到 DASH 的顺序。然后看 Core 的 tick++、碰撞和 snapshot。服务端在 `BattleMessages.running` 将浮点玩家中心、稳定实体 ID、HP 与分数复制一次，向双方入队。两个 `PlayerConnection.writeUntilClosed` 各自编码并发给各自的 socket。建议给某个 tick 打条件断点，比较两个玩家收到的同一 tick。[输入队列](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java) · [共享战场](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) · [双端实战与历史](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
+
+## 4. 新连接为何能续战，旧连接为何不能夺回控制
+
+在 `RoomService.open` 的 `c.offerFirst(first)` 和 `current.put(id, c)` 各打一个断点。先按单调时钟处理已过期的席位，再构造首帧。WAITING 首帧把接入者显示为在线、未准备，RUNNING 使用 room.latest。用已停止的连接接管时，只会走到第一个断点，原玩家还能以原来的准备状态开局。首帧入队成功才会走到第二个断点，随后停止旧连接，清输入、准备状态和宽限。让旧连接晚报关闭，在 `disconnect` 看 `current.remove(id, connection)` 的返回值。writer 在房间锁外发送和关闭固定 socket。[连接队列和发送线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerConnection.java) · [慢连接与晚失败测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/TransportIsolationTest.java) · [首帧和宽限测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
+
+## 5. 一次终局如何变成两行成绩
+
+在 `RoomService.finish` 检查用于 `MatchResult.freeze` 的最后完整快照。reason 决定 outcome 与保存资格。移出活动索引后，在房间锁外将自然结果交给 `CoopScoreWriter.submit`。在写线程的 `ScoreService.saveCoop` 断住，观察两名玩家按 UUID 排定席位并取得 MySQL 主键行锁，然后执行两次 INSERT。同键重放比较已存的两席。不一致返回冲突。让测试的第二次 INSERT 违反 CHECK，事务结束后在独立查询中应看到零行。SOLO 的入口则只取请求凭据的 UUID。[结果](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [写线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/CoopScoreWriter.java) · [事务服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreService.java) · [MySQL 回滚与重放测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java)
 
 ## 阶段源码与设计记录
 
-| 阶段 | 主题与入口 | 阅读时留意 |
-| --- | --- | --- |
-| B01 | [Spring Boot 初始化与健康检查](后端开发进度与后续规划.md#b01--spring-boot-初始化) | 初始骨架，当前启动还需要数据库 |
-| B02 | [账号设计](B02_玩家账号与认证重设计.md) · [账号与 MyBatis](B02-A1_玩家账号与MyBatis持久化.md) · [注册登录与双令牌](B02-A2-A3_注册登录与双令牌认证.md) · [早期 WebSocket 握手](B02.2-A_WebSocket握手与连接管理.md) | 账号延续使用，双令牌、旧信封按历史提交查 |
-| B03、B04 | [双人等待大厅](B03-A_双人房间与等待大厅.md) · [状态机与并发](B04_房间状态机与并发控制.md) | 房间索引、身份、状态和锁如何配合 |
-| B05、B06 | [房间游戏循环](B05_房间游戏循环与摇杆输入.md) · [共享战场](B06-A_双玩家共享战场与不可变快照.md) · [权威移动](B06-B_权威摇杆移动与安全停止规则.md) · [原子开局](B06-C_双玩家原子开局与对局调度.md) · [战斗网络](B06-D_战斗WebSocket与异步投递.md) | 从内部模型到真实双端，旧方向时限后来在 R1 调整 |
-| B07～B09 | [协作 Boss 与结算](B07_双人协作Boss战与权威结算.md) · [B08 暂缓范围](后端开发进度与后续规划.md#b08-deferred) · [B09 运行中恢复](B09_运行中断线恢复与安全续战.md) | B08 属于选做。B09 保留旧版显式恢复记录 |
-| R1～R3 | [R1 持续移动与回中](../通信协议与成绩接口.md#r1-movement) · [R2 单 Token](R2_单Token认证.md) · [R3 握手自动接管](R3_握手自动恢复.md) | 先确认身份与方向，R3 三帧恢复后来收敛为 v2 单帧 |
-| R4 | [投递基线](R4-A_消息投递安全基线.md) · [STATE 草案](R4-A_STATE_v2草案.md) · [直接投递](R4-B_直接投递源码指南.md) · [v2 报文](R4-C_WebSocket_v2_STATE与Android接入.md) · [实测收据](R4_完整重构交付与测试收据.md) | A 是设计时点，Android 可用 C 的实收报文编写解析器 |
-| R5、B10、B11 | [R5 代码审查与验收](R5_最终验收与Java简洁性审查.md) · [B10 成绩与排行榜](B10_成绩与排行榜源码指南.md) · [B11 后端验收](B11_Java后端最终验收.md) | R5 后补齐成绩持久化，最终 972 项按主线收据核对 |
-
-跨阶段查问题用[工程实践与问题复盘](后端工程实践与问题复盘.md#issue-index)。核查日期、分支和验收提交可从[进度表](后端开发进度与后续规划.md)、[GitHub 集成记录](GitHub分支集成与历史记录.md)、[D01 文档审计](D01_全仓文档审计与阶段状态核对.md)或[合并前独立复验](Java后端最终整理与GitHub集成审计.md)进入。
+B01～B11、R1～R5 和旧主线集成报告记录当时的正式账号、会话和房间实现。打开固定提交可同时查看当时的文档、相对源码链接和测试。[历史文档目录](https://github.com/kun520c/aircraft-war-android/tree/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server) · [当前交付报告](2026-11-26-游客后端重构交付报告.md)

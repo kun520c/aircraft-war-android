@@ -15,17 +15,18 @@
             <arg column="outcome" javaType="String"/>
             <arg column="reason" javaType="String"/>
             <arg column="final_tick" javaType="Long"/>
-            <arg column="boss_damage" javaType="Integer"/>
-            <arg column="boss_killer" javaType="Boolean"/>
         </constructor>
     </resultMap>
 
     <sql id="readView">
         SELECT s.id, s.player_id, a.nickname, s.match_id, s.mode, s.difficulty, s.score,
-               s.finished_at, s.leaderboard_eligible, s.outcome, s.reason, s.final_tick,
-               s.boss_damage, s.boss_killer
-        FROM match_score s JOIN player_account a ON a.player_id = s.player_id
+               s.finished_at, s.leaderboard_eligible, s.outcome, s.reason, s.final_tick
+        FROM match_score s JOIN guest_player a ON a.player_id = s.player_id
     </sql>
+
+    <select id="lockGuest" resultType="String" flushCache="true">
+        SELECT player_id FROM guest_player WHERE player_id = #{player} FOR UPDATE
+    </select>
 
     <insert id="insertSolo">
         INSERT INTO match_score (player_id, mode, match_id, difficulty, score, finished_at, leaderboard_eligible)
@@ -40,10 +41,10 @@
 
     <insert id="insertCoop">
         INSERT INTO match_score (player_id, mode, match_id, difficulty, score, finished_at, leaderboard_eligible,
-                                 coop_slot, outcome, reason, final_tick, boss_damage, boss_killer)
-        VALUES (#{player}, 'COOP', #{result.matchId}, #{result.difficulty}, #{member.score}, #{time},
-                #{result.leaderboardEligible}, #{slot}, #{result.outcome}, #{result.reason},
-                #{result.finalTick}, #{member.bossDamage}, #{killer})
+                                 coop_slot, outcome, reason, final_tick)
+        VALUES (#{player}, 'COOP', #{result.matchId}, #{result.difficulty}, #{score}, #{result.endedAtMs},
+                TRUE, #{slot}, #{outcome}, #{result.reason},
+                #{result.finalTick})
     </insert>
 
     <select id="coop" resultMap="view">

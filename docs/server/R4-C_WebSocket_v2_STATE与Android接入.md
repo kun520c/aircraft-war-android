@@ -1,12 +1,14 @@
 # R4-C · WebSocket v2 STATE 与 Android 接入
 
-Android 解析器可用本页核对主线仍采用的 WebSocket v2 报文。先取两个账号各自的 Bearer，再按连接分别计数 seq。RUNNING 和 ENDED 保留了同场实收数据。 [源码入口 · BattleNetworkDto](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/R4-C_WebSocket_v2_STATE与Android接入.md) · [游客版源码入口](README.md)
+
+Android 解析器可用本页核对主线仍采用的 WebSocket v2 报文。先取两个账号各自的 Bearer，再按连接分别计数 seq。RUNNING 和 ENDED 保留了同场实收数据。 [源码入口 · BattleNetworkDto](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java)
 
 **页内导读**　[两个账号建立连接](#两个账号建立连接) · [建房、双方准备、开局](#建房双方准备开局) · [移动、冲刺与心跳](#移动冲刺与心跳) · [一条 RUNNING 建立画面](#一条-running-建立画面) · [断线接管与单次结算](#断线接管与单次结算)
 
 本页保留该阶段的协议和验收证据。当前成绩接口与 Java 后端整体验收见 [B10 源码指南](B10_成绩与排行榜源码指南.md) 和 [B11 测试收据](B11_Java后端最终验收.md)。
 
-R4 建立的 v2 协议继续用于 R5 联调。账号使用 HTTP v1，战场只在 `/ws/v2/battle` 提供服务。每条物理连接有独立的输入序号。开局、普通游戏步和接回原机均收到同一种完整 RUNNING。下面的 RUNNING 与 ENDED 取自 R4 同一场普通模式的 Java 客户端实收报文，保留所有实体。登录与操作消息是便于复现流程的示例，凭据使用占位文本。[协议字段与限制](../通信协议与成绩接口.md#r4-state) · [R5 本轮实测](R5_最终验收与Java简洁性审查.md) · [完整双人测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
+R4 建立的 v2 协议继续用于 R5 联调。账号使用 HTTP v1，战场只在 `/ws/v2/battle` 提供服务。每条物理连接有独立的输入序号。开局、普通游戏步和接回原机均收到同一种完整 RUNNING。下面的 RUNNING 与 ENDED 取自 R4 同一场普通模式的 Java 客户端实收报文，保留所有实体。登录与操作消息是便于复现流程的示例，凭据使用占位文本。[协议字段与限制](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md#r4-state) · [R5 本轮实测](R5_最终验收与Java简洁性审查.md) · [完整双人测试](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
 
 ## 两个账号建立连接
 
@@ -214,4 +216,4 @@ PING 对应 PONG。重发已处理的序号得到 ERROR。PONG、ERROR 都不切
 
 胜利、全员阵亡、简单模式时间到分别对应 BOSS_DEFEATED / VICTORY、ALL_PLAYERS_DOWN / DEFEAT、TIME_LIMIT / COMPLETED。主动取消、重连超时、资格失效或停机等收口为 ABORTED。仅存在合法击杀者时提供 bossKillerPlayerId。leaderboardEligible 记录业务资格，B10 排行榜写库待开发。
 
-验证包括独立 Java 客户端从单帧构造类型化实体模型，并逐字段核对 Core、测试真实断开后重登同一局和首帧 ENDED。Android 双真机和真实网络仍待独立验收。[独立画面模型](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleStateClient.java) · [画面与代次测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RunningRecoveryTest.java) · [真实断线与胜利](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RecoveryNetworkIntegrationTest.java)
+验证包括独立 Java 客户端从单帧构造类型化实体模型，并逐字段核对 Core、测试真实断开后重登同一局和首帧 ENDED。Android 双真机和真实网络仍待独立验收。[独立画面模型](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/BattleStateClient.java) · [画面与代次测试](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RunningRecoveryTest.java) · [真实断线与胜利](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RecoveryNetworkIntegrationTest.java)

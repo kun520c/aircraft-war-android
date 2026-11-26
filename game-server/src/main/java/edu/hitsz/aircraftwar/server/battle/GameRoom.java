@@ -1,125 +1,61 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import edu.hitsz.aircraftwar.server.auth.AuthModels.AuthenticatedPlayer;
-import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.UUID;
-import org.springframework.web.socket.WebSocketSession;
+import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.world.JoystickDirection;
+import edu.hitsz.aircraftwar.core.world.SharedWorld;
+import edu.hitsz.aircraftwar.core.world.SharedWorldView;
+import edu.hitsz.aircraftwar.server.guest.Guest;
+import java.util.*;
 
-// 成员和生命周期统一由所属 RoomManager 的 Monitor 保护；不向 Handler 暴露可变对象。
+/** 只由持有 RoomService 锁的线程访问。world 为空时在大厅，终局后整间房移出索引。 */
 final class GameRoom {
-    private final RoomManager owner;
-    final String roomId;
-    final UUID hostPlayerId;
-    final String difficulty;
-    final LinkedHashMap<UUID, Member> members = new LinkedHashMap<>();
-    private RoomPhase phase = RoomPhase.WAITING;
-    private String matchId;
-    long lobbyRevision;
-    RoomMatch match;
+    final String id;
+    final UUID host;
+    final Difficulty difficulty;
+    final Map<UUID, Member> members = new LinkedHashMap<>();
+    final ArrayDeque<PlayerInput> inputs = new ArrayDeque<>();
+    SharedWorld world;
+    SharedWorldView latest;
 
-    GameRoom(RoomManager owner, String roomId, UUID hostPlayerId, String difficulty) {
-        this.owner = owner;
-        this.roomId = roomId;
-        this.hostPlayerId = hostPlayerId;
+    GameRoom(String id, Guest host, Difficulty difficulty) {
+        this.id = id;
+        this.host = host.playerId();
         this.difficulty = difficulty;
+        add(host);
     }
 
-    RoomPhase phase() {
-        return phase;
-    }
-
-    String matchId() {
-        return matchId;
-    }
-
-    // 只检查此刻的开局资格，不预占房间；真正提交转换时必须再检查。
-    void checkStartConditions(UUID requesterId, WebSocketSession session) {
-        requireOwnerLock();
-        requireTransition(RoomPhase.RUNNING);
-        Member requester = members.get(requesterId);
-        if (requester == null) {
-            throw RoomManager.error("NOT_IN_ROOM", "玩家不是该房间成员");
-        }
-        if (session == null || owner.transport(requester) != session) {
-            throw RoomManager.error("INVALID_STATE", "当前连接无权操作该成员");
-        }
-        if (!hostPlayerId.equals(requesterId)) {
-            throw RoomManager.error("INVALID_STATE", "只有房主可以开始对局");
-        }
-        if (members.size() != 2) {
-            throw RoomManager.error("INVALID_STATE", "开局需要恰好两名成员");
-        }
-        for (Member member : members.values()) {
-            if (owner.transport(member) == null) {
-                throw RoomManager.error("INVALID_STATE", "开局需要双方在线");
-            }
-            if (!member.ready) {
-                throw RoomManager.error("INVALID_STATE", "开局需要双方准备");
-            }
-        }
-    }
-
-    // Only RoomManager may publish after final lobby, authorization and scheduling checks.
-    void start(RoomMatch prepared) {
-        requireOwnerLock();
-        requireTransition(RoomPhase.RUNNING);
-        if (prepared == null || prepared.room != this || !roomId.equals(prepared.loop.roomId)
-                || prepared.task == null) {
-            throw RoomManager.error("INVALID_STATE", "开局缺少当前房间的已登记运行资源");
-        }
-        match = prepared;
-        matchId = prepared.loop.matchId;
-        phase = RoomPhase.RUNNING;
-        for (Member member : members.values()) {
-            member.ready = false;
-        }
-    }
-
-    // The manager closes the result inlet in the same critical section as this transition.
-    void finish(String expectedMatchId) {
-        requireOwnerLock();
-        requireTransition(RoomPhase.FINISHED);
-        if (!matchId.equals(expectedMatchId)) {
-            throw RoomManager.error("INVALID_STATE", "结束事件不属于当前对局");
-        }
-        phase = RoomPhase.FINISHED;
-    }
-
-    void close() {
-        requireOwnerLock();
-        requireTransition(RoomPhase.CLOSED);
-        phase = RoomPhase.CLOSED;
-        match = null;
-        members.clear();
-    }
-
-    private void requireTransition(RoomPhase next) {
-        if (!phase.canTransitionTo(next)) {
-            throw RoomManager.error("INVALID_STATE", "当前房间状态不允许此转换");
-        }
-    }
-
-    private void requireOwnerLock() {
-        // 只检查已持有的锁，不获取新锁；防止未来误以为锁住 GameRoom 就足够。
-        if (!Thread.holdsLock(owner)) {
-            throw new IllegalStateException("RoomManager monitor required");
-        }
+    void add(Guest guest) {
+        members.put(guest.playerId(), new Member(guest));
     }
 
     static final class Member {
-        final AuthenticatedPlayer player;
+        final Guest guest;
         boolean ready;
-        // First detected outage; only accepted application traffic clears it after a reconnect.
-        Instant reconnectDeadline;
+        long reconnectUntil;
 
-        Member(AuthenticatedPlayer player) {
-            this.player = player;
+        Member(Guest guest) {
+            this.guest = guest;
         }
     }
 
-    record MemberView(UUID playerId, String nickname, boolean ready, boolean connected) { }
+    SharedWorld createWorld(long seed) {
+        return SharedWorld.create(UUID.randomUUID().toString(), List.copyOf(members.keySet()), difficulty, seed);
+    }
 
-    record State(RoomPhase phase, String difficulty, UUID hostPlayerId, List<MemberView> members) { }
+    SharedWorldView step(Map<UUID, PlayerConnection> current, long now) {
+        Map<UUID, JoystickDirection> moves = new HashMap<>();
+        Map<UUID, JoystickDirection> dashes = new HashMap<>();
+        while (!inputs.isEmpty()) {
+            var input = inputs.removeFirst();
+            UUID id = input.connection().id();
+            if (current.get(id) != input.connection() || now - input.receivedAt() >= 1000) continue;
+            if (input.type() == PlayerInput.Type.MOVE) {
+                moves.put(id, input.direction());
+            } else {
+                dashes.putIfAbsent(id, moves.getOrDefault(id, world.moveDirection(id)));
+            }
+        }
+        world.step(moves, dashes, current.keySet());
+        return world.snapshot();
+    }
 }

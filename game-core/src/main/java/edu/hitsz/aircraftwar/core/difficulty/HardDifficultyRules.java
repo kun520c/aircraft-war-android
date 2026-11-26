@@ -11,24 +11,8 @@ import edu.hitsz.aircraftwar.core.Difficulty;
  * <p>英雄射击周期的方向是随递进延长。旧 {@code HardGame.getShootCycle()} 的
  * {@code max(8, 14 - step)} 是缩短，禁止当作新规则。
  * M11 正式默认：英雄 {@code min(24, 14 + step)}，敌机 {@code max(8, 14 - step)}。
- * 双策略构造继续允许调用方显式选择其他周期。
  */
 public final class HardDifficultyRules extends AbstractDifficultyRules {
-    private final ShootCycleRule heroShoot;
-    private final ShootCycleRule enemyShoot;
-
-    public HardDifficultyRules() {
-        this(new IncreasingShootCycle(14, 1, 24), new DecreasingShootCycle(14, 1, 8));
-    }
-
-    public HardDifficultyRules(ShootCycleRule heroShoot, ShootCycleRule enemyShoot) {
-        if (heroShoot == null || enemyShoot == null) {
-            throw new IllegalArgumentException("shoot cycle rule");
-        }
-        this.heroShoot = heroShoot;
-        this.enemyShoot = enemyShoot;
-    }
-
     @Override
     public Difficulty difficulty() {
         return Difficulty.HARD;
@@ -101,12 +85,12 @@ public final class HardDifficultyRules extends AbstractDifficultyRules {
 
     @Override
     protected int heroShootCycle(int difficultyStep) {
-        return heroShoot.cycle(difficultyStep);
+        return Math.min(24, 14 + difficultyStep);
     }
 
     @Override
     protected int enemyShootCycle(int difficultyStep) {
-        return enemyShoot.cycle(difficultyStep);
+        return Math.max(8, 14 - difficultyStep);
     }
 
     @Override

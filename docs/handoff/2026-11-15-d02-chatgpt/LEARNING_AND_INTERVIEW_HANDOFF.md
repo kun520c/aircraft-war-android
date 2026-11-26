@@ -1,6 +1,6 @@
 # 源码学习与实习面试交接
 
-**历史快照**　供回顾个人源码学习安排的同学阅读。这里区分当时可验证的工程成果和仍需独立讲解、修改的内容，案例与贡献记录均按交接日理解。 [源码入口 · AccountRepository](../../../game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java) · [现行接入](../../Android接入与双端联调指南.md)
+**历史快照**　供回顾个人源码学习安排的同学阅读。这里区分当时可验证的工程成果和仍需独立讲解、修改的内容，案例与贡献记录均按交接日理解。 [源码入口 · AccountRepository](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/account/AccountRepository.java) · [现行接入](../../Android接入与双端联调指南.md)
 
 维护入口：[交接总入口](HANDOFF_INDEX.md) · [工程档案 V-016 / R-006](../../server/后端工程实践与问题复盘.md#chapter-6) · [G03 P-019](../../server/后端工程实践与问题复盘.md#p019-g03-s1) · [B06-B 指南](../../server/B06-B_权威摇杆移动与安全停止规则.md)。本页记学习事实，不代替本人独立能力验收；学习状态以后以 V-016 和对应 H/R 原条目持续更新。
 

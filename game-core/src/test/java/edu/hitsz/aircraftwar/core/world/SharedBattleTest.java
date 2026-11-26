@@ -125,11 +125,7 @@ class SharedBattleTest {
         SharedWorldView ended = world.snapshot();
         assertEquals(SharedWorldView.EndReason.BOSS_DEFEATED, ended.getEndReason());
         assertEquals(0, ended.getBoss().getEntity().getHp());
-        assertTrue(world.playerView(A).getBossDamage() > 0);
-        assertTrue(world.playerView(B).getBossDamage() > 0);
-        assertEquals(180, world.playerView(A).getBossDamage() + world.playerView(B).getBossDamage());
-        assertNotNull(ended.getBossKillerPlayerId());
-        assertTrue(world.playerView(ended.getBossKillerPlayerId()).getScore() >= 100);
+        assertTrue(totalScore(world) >= 100);
         int score = totalScore(world);
         steps(world, 20);
         world.movePlayer(A, RIGHT);
@@ -145,9 +141,23 @@ class SharedBattleTest {
         for (int i = 0; i < 45; i++) { world.movePlayer(A, UP); world.movePlayer(B, UP); }
         place(world, new BossEnemyFactory(1, new Random(1)).createAircraft(256, 100), true);
         for (int i = 0; i < 100 && world.snapshot().getEndReason() == null; i++) step(world);
-        assertEquals(A, world.snapshot().getBossKillerPlayerId());
-        assertEquals(1, world.playerView(A).getBossDamage());
-        assertEquals(0, world.playerView(B).getBossDamage());
+        assertEquals(100, world.playerView(A).getScore());
+        assertEquals(0, world.playerView(B).getScore());
+        assertEquals(100, totalScore(world));
+    }
+
+    @Test void bossDeathWinsWhenBothPilotsDieInTheSameStep() throws Exception {
+        SharedWorld world = world(Difficulty.MEDIUM);
+        place(world, new BossEnemyFactory(1, new Random(1)).createAircraft(256, 100), true);
+        shots(world, List.of(new Bullet(EntityKind.HERO_BULLET, 256, 100, 0, 0, 30)), A);
+        for (UUID id : List.of(A, B)) {
+            world.applyDamage(id, world.playerView(id).getAircraft().getHp() - 1);
+            injectShotAtPlayer(world, id);
+        }
+        step(world);
+        assertEquals(0, world.playerView(A).getAircraft().getHp());
+        assertEquals(0, world.playerView(B).getAircraft().getHp());
+        assertEquals(SharedWorldView.EndReason.BOSS_DEFEATED, world.snapshot().getEndReason());
         assertEquals(100, totalScore(world));
     }
 
@@ -258,7 +268,7 @@ class SharedBattleTest {
         step(world);
         assertFalse(world.playerView(A).getAircraft().isValid());
         assertTrue(world.snapshot().getBoss().getEntity().isValid());
-        assertNull(world.snapshot().getBossKillerPlayerId());
+        assertTrue(world.snapshot().getBoss().getEntity().getHp() > 0);
     }
 
     @Test void dashClampsFullRectangleAndKeepsDiagonalSpeed() {
@@ -375,8 +385,11 @@ class SharedBattleTest {
         if (boss) field.set(world, tracked); else ((List<Object>) field.get(world)).add(tracked);
     }
     private void shots(SharedWorld world, List<Bullet> shots) throws Exception {
+        shots(world, shots, null);
+    }
+    private void shots(SharedWorld world, List<Bullet> shots, UUID owner) throws Exception {
         Method add = SharedWorld.class.getDeclaredMethod("addBullets", List.class, UUID.class); add.setAccessible(true);
-        add.invoke(world, shots, null);
+        add.invoke(world, shots, owner);
     }
     private void injectShotAtPlayer(SharedWorld world, UUID id) throws Exception {
         PlayerAircraftView player = world.playerView(id);

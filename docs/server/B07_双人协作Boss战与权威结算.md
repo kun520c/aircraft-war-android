@@ -1,6 +1,8 @@
 # B07｜双人共享战斗、协作 Boss 与权威结算
 
-**阶段记录**　供学习多人玩法的组员追溯 B07。先看共享世界如何处理两名玩家的攻击，再看一次 Boss 击毁怎样产生队伍结果与个人得分。成绩入库在 B10 接入。 [源码入口 · MatchResult](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/B07_双人协作Boss战与权威结算.md) · [游客版源码入口](README.md)
+
+**阶段记录**　供学习多人玩法的组员追溯 B07。先看共享世界如何处理两名玩家的攻击，再看一次 Boss 击毁怎样产生队伍结果与个人得分。成绩入库在 B10 接入。 [源码入口 · MatchResult](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 **页内导读**　[交付内容与明确边界](#交付内容与明确边界) · [编码前核对与复用](#编码前核对与复用) · [伤害、击毁归属和难度](#伤害击毁归属和难度) · [性能与后续条件](#性能与后续条件) · [IDEA 中优先读的四个方法](#idea-中优先读的四个方法)
 
@@ -25,7 +27,7 @@
 - 必须适配的部分：两个英雄共享一批目标；每发弹的 ownerPlayerId；稳定实体 ID；最后一击和个人 Boss 贡献；独立射击计数、DASH/冷却；整个合作目标的胜负。
 - 最少新增生产类共 3 个：Core 的 `SharedBattleRules`、`SharedEntityView`，Server 的 `MatchResult`。其余均扩展现有类；追踪实体和玩家状态为 SharedWorld 的私有小类，不建通用实体框架。
 
-主要源码：[SharedWorld](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)、[SharedBattleRules](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/SharedBattleRules.java)、[原单机 CoreWorld](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java)。
+主要源码：[SharedWorld](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)、[SharedBattleRules](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/SharedBattleRules.java)、[原单机 CoreWorld](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java)。
 
 ## 一个 SharedWorld 如何保存战场
 
@@ -120,9 +122,9 @@ B10 的前置是本页 MatchResult 及资格语义；先冻结成绩字段，再
 
 ## IDEA 中优先读的四个方法
 
-1. [SharedWorld.step](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)：沿 `advancePlayer → spawnEnemiesAndBoss → shoot → resolvePlayerBullets/hit/awardKill` 解释共同战场和最后一击。先运行同敌机、最后一滴 Boss 测试。
-2. [RoomGameLoop.tickOnce](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoop.java)：在纸上画 FIFO 的 MOVE/DASH，说明方向捕获、一次位移、CAS 和释放 Monitor 的位置；运行 FIFO 与冷却边界用例。
-3. [RoomManager.completeStep](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java)：继续读 `publishSnapshot → endMatch → MatchResult.from`，解释队满为什么仍能可靠结算，门闩处退出为什么不会接纳迟到胜利。
-4. [BattleNetworkDto.from](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java)：反向读 `SharedWorld.snapshot`，解释为何网络不持有实体；再顺着 Dispatcher/原 outbox 找到 GAME_ENDED 清理积压的位置。
+1. [SharedWorld.step](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)：沿 `advancePlayer → spawnEnemiesAndBoss → shoot → resolvePlayerBullets/hit/awardKill` 解释共同战场和最后一击。先运行同敌机、最后一滴 Boss 测试。
+2. [RoomGameLoop.tickOnce](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomGameLoop.java)：在纸上画 FIFO 的 MOVE/DASH，说明方向捕获、一次位移、CAS 和释放 Monitor 的位置；运行 FIFO 与冷却边界用例。
+3. [RoomManager.completeStep](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomManager.java)：继续读 `publishSnapshot → endMatch → MatchResult.from`，解释队满为什么仍能可靠结算，门闩处退出为什么不会接纳迟到胜利。
+4. [BattleNetworkDto.from](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleNetworkDto.java)：反向读 `SharedWorld.snapshot`，解释为何网络不持有实体；再顺着 Dispatcher/原 outbox 找到 GAME_ENDED 清理积压的位置。
 
 能独立修改一个规则、复现对应反例并解释这四段后，再更新个人学习记录；目前仍是 NEEDS_LEARNING。

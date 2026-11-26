@@ -1,11 +1,10 @@
 package edu.hitsz.aircraftwar.server.score;
 
-import edu.hitsz.aircraftwar.server.auth.AuthFailure;
+import edu.hitsz.aircraftwar.server.http.ApiException;
 import edu.hitsz.aircraftwar.server.battle.MatchResult;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.PlayerResult;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -36,9 +35,10 @@ public class ScoreService {
         if (!CLIENT_ID.matcher(upload.clientMatchId()).matches() || !DIFFICULTIES.contains(upload.difficulty())
                 || upload.score() < 0 || upload.finishedAtMs() <= 0
                 || upload.finishedAtMs() > clock.instant().plus(Duration.ofMinutes(5)).toEpochMilli()) {
-            throw new AuthFailure(AuthFailure.Code.INVALID_REQUEST);
+            throw new ApiException(ApiException.Code.INVALID_REQUEST);
         }
         String player = playerId.toString();
+        mapper.lockGuest(player);
         boolean created = true;
         try {
             mapper.insertSolo(player, upload);
@@ -49,7 +49,7 @@ public class ScoreService {
         if (saved == null) throw new IllegalStateException("Missing saved SOLO score");
         if (!saved.difficulty().equals(upload.difficulty()) || saved.score() != upload.score()
                 || saved.finishedAtMs() != upload.finishedAtMs()) {
-            throw new AuthFailure(AuthFailure.Code.SCORE_CONFLICT);
+            throw new ApiException(ApiException.Code.SCORE_CONFLICT);
         }
         return new Receipt(saved.id(), created);
     }
@@ -58,36 +58,39 @@ public class ScoreService {
     @Transactional(isolation = Isolation.READ_COMMITTED, timeout = 5)
     public void saveCoop(MatchResult result) {
         if (!result.leaderboardEligible()) return;
-        var members = result.players().stream().sorted(Comparator.comparing(PlayerResult::playerId)).toList();
-        if (members.size() != 2 || members.get(0).playerId().equals(members.get(1).playerId())
-                || (result.bossKillerPlayerId() != null
-                && members.stream().noneMatch(p -> p.playerId().equals(result.bossKillerPlayerId())))) {
-            throw new IllegalArgumentException("Invalid COOP participants");
+        PlayerResult first = result.players().getFirst();
+        PlayerResult second = result.players().getLast();
+        // 与旧库按 Java UUID 比较的固定席位保持一致。
+        if (first.playerId().compareTo(second.playerId()) > 0) {
+            PlayerResult swap = first;
+            first = second;
+            second = swap;
         }
+        // 并发重放在写唯一索引前排队。两局有重叠成员时也按同一顺序拿行锁。
+        mapper.lockGuest(first.playerId().toString());
+        mapper.lockGuest(second.playerId().toString());
         try {
-            insertMember(result, members.get(0), 1);
+            insertMember(result, first, 1);
         } catch (DuplicateKeyException replay) {
             var saved = mapper.coop(result.matchId());
-            if (saved.size() != 2 || !sameMember(result, members.get(0), saved.get(0))
-                    || !sameMember(result, members.get(1), saved.get(1))) {
-                throw new AuthFailure(AuthFailure.Code.SCORE_CONFLICT);
+            if (saved.size() != 2 || !sameMember(result, first, saved.get(0))
+                    || !sameMember(result, second, saved.get(1))) {
+                throw new ApiException(ApiException.Code.SCORE_CONFLICT);
             }
             return;
         }
-        insertMember(result, members.get(1), 2);
+        insertMember(result, second, 2);
     }
 
     private void insertMember(MatchResult result, PlayerResult member, int slot) {
-        mapper.insertCoop(result, member, member.playerId().toString(), slot,
-                result.endedAt().toEpochMilli(), member.playerId().equals(result.bossKillerPlayerId()));
+        mapper.insertCoop(result, member.playerId().toString(), member.score(), slot, result.outcome());
     }
 
     private boolean sameMember(MatchResult result, PlayerResult member, ScoreView row) {
         return row.playerId().equals(member.playerId().toString()) && row.score() == member.score()
-                && row.difficulty().equals(result.difficulty()) && row.finishedAtMs() == result.endedAt().toEpochMilli()
-                && row.leaderboardEligible() == result.leaderboardEligible() && row.outcome().equals(result.outcome().name())
-                && row.reason().equals(result.reason().name()) && row.finalTick() == result.finalTick()
-                && row.bossDamage() == member.bossDamage() && row.bossKiller() == member.playerId().equals(result.bossKillerPlayerId());
+                && row.difficulty().equals(result.difficulty()) && row.finishedAtMs() == result.endedAtMs()
+                && row.leaderboardEligible() == result.leaderboardEligible() && row.outcome().equals(result.outcome())
+                && row.reason().equals(result.reason().name()) && row.finalTick() == result.finalTick();
     }
 
     public List<ScoreView> leaderboard(String mode, String difficulty, int offset, int size) {

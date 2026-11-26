@@ -1,37 +1,41 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import java.time.Instant;
+import edu.hitsz.aircraftwar.core.world.SharedWorldView;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/** 权威终局的时间精度与 WebSocket 和成绩 REST 相同。 */
-public record MatchResult(String matchId, String difficulty, EndReason reason, Outcome outcome,
-        long finalTick, Instant endedAt, boolean leaderboardEligible, List<PlayerResult> players,
-        UUID bossKillerPlayerId) {
+/** 终局后可跨线程传递。结局和入榜资格都从结束原因得出。 */
+public record MatchResult(String matchId, String difficulty, EndReason reason, long finalTick,
+        long endedAtMs, List<PlayerResult> players) {
     public MatchResult {
         players = List.copyOf(players);
-        endedAt = Instant.ofEpochMilli(endedAt.toEpochMilli());
+        if (players.size() != 2 || players.getFirst().playerId().equals(players.getLast().playerId())) {
+            throw new IllegalArgumentException("Two distinct players required");
+        }
     }
-    public enum EndReason {
-        BOSS_DEFEATED, ALL_PLAYERS_DOWN, TIME_LIMIT,
-        COMPLETED, CANCELLED, PARTICIPANT_INELIGIBLE, RECONNECT_TIMEOUT,
-        STEP_FAILED, RESULT_FAILED, SCHEDULER_FAILED, SHUTDOWN
-    }
-    public enum Outcome { VICTORY, DEFEAT, COMPLETED, ABORTED }
-    public record PlayerResult(UUID playerId, int score, int bossDamage) { }
 
-    static MatchResult from(RoomMatch match, EndReason reason, Instant endedAt) {
-        var world = match.settledWorld;
-        List<PlayerResult> players = world.getPlayers().stream().map(player -> new PlayerResult(
-                player.getPlayerId(), player.getScore(), player.getBossDamage())).toList();
-        Outcome outcome = switch (reason) {
-            case BOSS_DEFEATED -> Outcome.VICTORY;
-            case ALL_PLAYERS_DOWN -> Outcome.DEFEAT;
-            case TIME_LIMIT -> Outcome.COMPLETED;
-            default -> Outcome.ABORTED;
+    public enum EndReason { BOSS_DEFEATED, ALL_PLAYERS_DOWN, TIME_LIMIT, LEFT, RECONNECT_TIMEOUT, STEP_FAILED, SHUTDOWN }
+    public record PlayerResult(UUID playerId, int score) { }
+
+    public String outcome() {
+        return switch (reason) {
+            case BOSS_DEFEATED -> "VICTORY";
+            case ALL_PLAYERS_DOWN -> "DEFEAT";
+            case TIME_LIMIT -> "COMPLETED";
+            case LEFT, RECONNECT_TIMEOUT, STEP_FAILED, SHUTDOWN -> "ABORTED";
         };
-        return new MatchResult(match.loop.matchId, match.room.difficulty, reason, outcome,
-                world.getTick(), endedAt, outcome != Outcome.ABORTED, players,
-                world.getBossKillerPlayerId());
+    }
+
+    public boolean leaderboardEligible() {
+        return !outcome().equals("ABORTED");
+    }
+
+    static MatchResult freeze(SharedWorldView view, EndReason reason, long endedAtMs) {
+        var players = new ArrayList<PlayerResult>(2);
+        for (var player : view.getPlayers()) {
+            players.add(new PlayerResult(player.getPlayerId(), player.getScore()));
+        }
+        return new MatchResult(view.getMatchId(), view.getDifficulty().name(), reason, view.getTick(), endedAtMs, players);
     }
 }

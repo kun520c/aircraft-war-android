@@ -1,7 +1,7 @@
 package edu.hitsz.aircraftwar.server.score;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import edu.hitsz.aircraftwar.server.auth.AuthHttpTestSupport;
+import edu.hitsz.aircraftwar.server.support.MySqlIntegrationTest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
@@ -16,15 +16,14 @@ import org.springframework.dao.DuplicateKeyException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-class ScoreHttpIntegrationTest extends AuthHttpTestSupport {
-    private static final String SOLO = "/api/v1/scores/solo";
-    private static final String BOARD = "/api/v1/leaderboards";
-    private static final String HISTORY = "/api/v1/me/matches";
+class ScoreHttpIntegrationTest extends MySqlIntegrationTest {
+    private static final String SOLO = "/api/v2/scores/solo";
+    private static final String BOARD = "/api/v2/leaderboards";
+    private static final String HISTORY = "/api/v2/me/matches";
     private static final long TIME = 1794224000123L;
 
-    private String signIn(String username) throws Exception {
-        register(username);
-        return value(login(username), "accessToken");
+    private String token() throws Exception {
+        return value(createGuest("同名玩家"), "guestToken");
     }
 
     private String body(String match, String difficulty, int score, long time) {
@@ -48,30 +47,28 @@ class ScoreHttpIntegrationTest extends AuthHttpTestSupport {
     }
 
     @Test
-    void retryAfterReloginPreservesStableIdAndRejectsAnyChangedContent() throws Exception {
-        String token = signIn("retry_score");
+    void retryWithSavedTokenPreservesStableIdAndRejectsAnyChangedContent() throws Exception {
+        String token = token();
         String original = body("local.42", "MEDIUM", 240, TIME);
         var first = upload(token, original);
         assertThat(first.statusCode()).isEqualTo(201);
         long id = json.readTree(first.body()).required("recordId").longValue();
         assertThat(json.readTree(first.body()).required("created").booleanValue()).isTrue();
-        String fresh = value(login("retry_score"), "accessToken");
-        error(upload(token, original), 401, "UNAUTHENTICATED");
-        var retry = upload(fresh, original);
+        var retry = upload(token, original);
         assertThat(retry.statusCode()).isEqualTo(200);
         JsonNode receipt = json.readTree(retry.body());
         assertThat(receipt.required("recordId").longValue()).isEqualTo(id);
         assertThat(receipt.required("created").booleanValue()).isFalse();
         for (String changed : List.of(body("local.42", "EASY", 240, TIME), body("local.42", "MEDIUM", 241, TIME),
                 body("local.42", "MEDIUM", 240, TIME + 1))) {
-            error(upload(fresh, changed), 409, "SCORE_CONFLICT");
+            error(upload(token, changed), 409, "SCORE_CONFLICT");
         }
-        JsonNode saved = rows(fresh, HISTORY).required(0);
+        JsonNode saved = rows(token, HISTORY).required(0);
         assertThat(saved.required("id").longValue()).isEqualTo(id);
         assertThat(saved.required("score").intValue()).isEqualTo(240);
         assertThat(saved.required("finishedAtMs").longValue()).isEqualTo(TIME);
         assertThat(saved.required("source").textValue()).isEqualTo("CLIENT_SOLO");
-        assertThat(saved.required("bossDamage").isNull()).isTrue();
+        assertThat(saved.has("bossDamage")).isFalse();
         assertThat(saved.required("nickname").textValue()).isEqualTo("同名玩家");
         assertThat(saved.fieldNames()).toIterable().doesNotContain("accessToken", "passwordHash", "username", "coopSlot");
         assertThatThrownBy(() -> jdbc.update("""
@@ -82,8 +79,8 @@ class ScoreHttpIntegrationTest extends AuthHttpTestSupport {
     }
 
     @Test
-    void concurrentUploadsAgreeOnOneRecordAndOtherAccountMayReuseTheKey() throws Exception {
-        String a = signIn("score_race_a"), b = signIn("score_race_b");
+    void concurrentUploadsAgreeOnOneRecordAndOtherGuestMayReuseTheKey() throws Exception {
+        String a = token(), b = token();
         String input = body("same-id", "HARD", 330, TIME);
         var start = new CountDownLatch(1);
         var futures = new ArrayList<Future<HttpResponse<String>>>();
@@ -112,7 +109,7 @@ class ScoreHttpIntegrationTest extends AuthHttpTestSupport {
 
     @Test
     void recordsSortByScoreTimeThenIdWithBoundedPagesAndIndependentBoards() throws Exception {
-        String token = signIn("board_pilot");
+        String token = token();
         for (String difficulty : List.of("EASY", "MEDIUM", "HARD")) {
             assertThat(upload(token, body(difficulty, difficulty, 9, TIME)).statusCode()).isEqualTo(201);
         }
@@ -144,11 +141,11 @@ class ScoreHttpIntegrationTest extends AuthHttpTestSupport {
 
     @Test
     void rejectsInvalidIdentityTypesBoundsDuplicateFieldsAndForeignSelectors() throws Exception {
-        String token = signIn("strict_score");
+        String token = token();
         String valid = body("x", "MEDIUM", 0, TIME);
         error(send(SOLO, "POST", BodyPublishers.ofString(valid)), 401, "UNAUTHENTICATED");
         error(get("invalid", HISTORY), 401, "UNAUTHENTICATED");
-        error(get("invalid", BOARD), 401, "UNAUTHENTICATED");
+        assertThat(send(BOARD + "?mode=SOLO&difficulty=MEDIUM", "GET", BodyPublishers.noBody()).statusCode()).isEqualTo(200);
         for (String invalid : List.of(body("", "EASY", 0, TIME), body("x".repeat(65), "EASY", 0, TIME),
                 body(" x", "EASY", 0, TIME), body("x", "easy", 0, TIME), body("x", "EASY", -1, TIME),
                 body("x", "EASY", 1, 0), body("x", "EASY", 1, clock.millis() + 300_001),

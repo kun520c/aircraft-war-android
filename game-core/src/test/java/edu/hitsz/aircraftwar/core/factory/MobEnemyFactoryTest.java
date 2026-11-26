@@ -67,21 +67,21 @@ class MobEnemyFactoryTest {
         world.addMobEnemyFromFactory(120, 30, 45);
 
         WorldView before = world.view();
-        assertEquals(2, before.getMobEnemies().size());
-        assertEquals(70, before.getMobEnemies().get(0).getLocationX());
-        assertEquals(80, before.getMobEnemies().get(0).getLocationY());
-        assertEquals(20, before.getMobEnemies().get(0).getHp());
-        assertEquals(120, before.getMobEnemies().get(1).getLocationX());
-        assertEquals(30, before.getMobEnemies().get(1).getLocationY());
-        assertEquals(45, before.getMobEnemies().get(1).getHp());
-        assertEquals(45, before.getMobEnemies().get(1).getMaxHp());
+        assertEquals(2, before.getEnemies().size());
+        assertEquals(70, before.getEnemies().get(0).getLocationX());
+        assertEquals(80, before.getEnemies().get(0).getLocationY());
+        assertEquals(20, before.getEnemies().get(0).getHp());
+        assertEquals(120, before.getEnemies().get(1).getLocationX());
+        assertEquals(30, before.getEnemies().get(1).getLocationY());
+        assertEquals(45, before.getEnemies().get(1).getHp());
+        assertEquals(45, before.getEnemies().get(1).getMaxHp());
 
         WorldView after = world.step();
-        assertEquals(73, after.getMobEnemies().get(0).getLocationX());
-        assertEquals(84, after.getMobEnemies().get(0).getLocationY());
-        assertEquals(120, after.getMobEnemies().get(1).getLocationX());
-        assertEquals(40, after.getMobEnemies().get(1).getLocationY());
-        assertEquals(45, after.getMobEnemies().get(1).getHp());
+        assertEquals(73, after.getEnemies().get(0).getLocationX());
+        assertEquals(84, after.getEnemies().get(0).getLocationY());
+        assertEquals(120, after.getEnemies().get(1).getLocationX());
+        assertEquals(40, after.getEnemies().get(1).getLocationY());
+        assertEquals(45, after.getEnemies().get(1).getHp());
     }
 
     @Test
@@ -93,10 +93,10 @@ class MobEnemyFactoryTest {
         assertThrows(IllegalArgumentException.class, () -> world.addMobEnemyFromFactory(1, 2, -8));
 
         WorldView view = world.view();
-        assertEquals(1, view.getMobEnemies().size());
-        assertEquals(12, view.getMobEnemies().get(0).getLocationX());
-        assertEquals(18, view.getMobEnemies().get(0).getLocationY());
-        assertEquals(30, view.getMobEnemies().get(0).getHp());
+        assertEquals(1, view.getEnemies().size());
+        assertEquals(12, view.getEnemies().get(0).getLocationX());
+        assertEquals(18, view.getEnemies().get(0).getLocationY());
+        assertEquals(30, view.getEnemies().get(0).getHp());
     }
 
     @Test
@@ -109,10 +109,10 @@ class MobEnemyFactoryTest {
         WorldView moved = first.step();
         WorldView untouched = second.view();
 
-        assertEquals(30, moved.getMobEnemies().get(0).getLocationY());
-        assertEquals(30, moved.getMobEnemies().get(0).getHp());
-        assertEquals(15, untouched.getMobEnemies().get(0).getLocationX());
-        assertEquals(25, untouched.getMobEnemies().get(0).getLocationY());
-        assertEquals(50, untouched.getMobEnemies().get(0).getHp());
+        assertEquals(30, moved.getEnemies().get(0).getLocationY());
+        assertEquals(30, moved.getEnemies().get(0).getHp());
+        assertEquals(15, untouched.getEnemies().get(0).getLocationX());
+        assertEquals(25, untouched.getEnemies().get(0).getLocationY());
+        assertEquals(50, untouched.getEnemies().get(0).getHp());
     }
 }

@@ -22,7 +22,7 @@ class EnemyWorldRandomTest {
         assertEquals(EntityKind.ELITE_ENEMY, paused.getEnemies().get(0).getKind());
         assertEquals(40, paused.getEnemies().get(0).getLocationX());
         assertEquals(50, paused.getEnemies().get(0).getLocationY());
-        assertTrue(paused.getMobEnemies().isEmpty());
+        assertTrue(paused.getEnemies().stream().noneMatch(e -> e.getKind() == EntityKind.MOB_ENEMY));
 
         world.setPaused(false);
         WorldView moved = world.step();
@@ -41,7 +41,7 @@ class EnemyWorldRandomTest {
         clean.placeElitePlusEnemy(40, 50, 30);
 
         assertEquals(trace(dirty, 12), trace(clean, 12));
-        assertTrue(dirty.view().getMobEnemies().isEmpty());
+        assertTrue(dirty.view().getEnemies().stream().noneMatch(e -> e.getKind() == EntityKind.MOB_ENEMY));
     }
 
     @Test

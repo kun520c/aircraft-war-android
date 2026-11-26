@@ -1,6 +1,8 @@
 # 飞机大战 R5 最终验收与 Java 简洁性审查
 
-**阶段记录**　这是 R5 的后端收口记录。学习者可读六条调用链，评审者可查当时的代码与测试范围。后续 B10 加入成绩持久化，最终数量见主线收据。 [源码入口 · RoomMatchService](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java) · [现行协议](../通信协议与成绩接口.md)
+> 历史归档。本文的实现、接口和测试数字保留原阶段口径。[在固定旧版中阅读本文与源码](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/server/R5_最终验收与Java简洁性审查.md) · [游客版源码入口](README.md)
+
+**阶段记录**　这是 R5 的后端收口记录。学习者可读六条调用链，评审者可查当时的代码与测试范围。后续 B10 加入成绩持久化，最终数量见主线收据。 [源码入口 · RoomMatchService](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomMatchService.java) · [现行协议](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/通信协议与成绩接口.md)
 
 **页内导读**　[A. 总体结论](#a-总体结论) · [B. Python 文件与非 Java 工具](#b-python-文件与非-java-工具) · [E. 问题与处理](#e-问题与处理) · [I. 尚未完成的课程事项](#i-尚未完成的课程事项) · [J. 个人源码学习验收](#j-个人源码学习验收)
 
@@ -37,7 +39,7 @@ R4 的 GitHub 递归树包含 357 个文件，查询结果未截断，`.py`、`.
 | 一次性 Python 与旧生成物 | 属于仓库外验证、文档编辑或证据。正式构建、运行和复测无需这些脚本，也未新增 Python 文件或依赖。 |
 | 历史证据和其他 worktree | 保留旧 XML、报文、日志、脚本和用户资料，以便复核历史阶段。R5 原始证据另存。 |
 
-在 Gradle、Wrapper、Shell、应用配置中搜索 Python 和本机绝对路径引用未命中。开发指南原有的可选 Python 登录演示已改为可直接重跑的 Java HTTP 用例。[账号联调入口](../开发环境与运行指南.md#正式账号-http-联调)
+在 Gradle、Wrapper、Shell、应用配置中搜索 Python 和本机绝对路径引用未命中。开发指南原有的可选 Python 登录演示已改为可直接重跑的 Java HTTP 用例。[账号联调入口](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/开发环境与运行指南.md#正式账号-http-联调)
 
 ## C. Java 语法简洁性
 
@@ -62,7 +64,7 @@ Java 生产改动集中于四个文件，增 111 行、删 87 行。拆出阶段
 5. **接回原飞机**。`afterConnectionEstablished` 复核原登录、原成员与恢复期限。先处理过期的旧席，再替换 Binding。首条 STATE 来自当前 WAITING、已接纳 RUNNING、原登录可领取的 ENDED 或空闲 IDLE。旧 Binding 的迟到输入、异常与关闭回调不能修改新端。真实掉线期间清除未采纳的输入，已采纳方向及在途弹仍由原世界推进。
 6. **结算**。`SharedWorld` 决定击中、伤害、得分、Boss 击杀者和自然结束原因。`RoomManager.completeStep` 以递增 tick 接纳快照并在同一提交竞争中调用 `endMatch`，`MatchResult.from` 读取最后已接纳视图形成不可变结果。随后入队、关房、释放两个玩家索引、取消任务。短时留存的自然结果按原登录领取。
 
-连接监视器 → 房间监视器 → 单连接 outbox 是提交顺序。慢写、数据库账号操作、共享世界计算和任务取消有各自的锁外区段。房间索引与连接登记解决不同查找需求。`RoomMatch.settledWorld` 代表提交后的视图，`SharedWorld` 代表仍可能有一步正在计算的权威模型。结算只取前者，旧输入和写入按 Binding 隔离。现有结构能覆盖这些边界，无需新增协调层。[架构与锁边界](../项目架构与模块边界.md) · [R4-B 的历史投递源码](R4-B_直接投递源码指南.md)
+连接监视器 → 房间监视器 → 单连接 outbox 是提交顺序。慢写、数据库账号操作、共享世界计算和任务取消有各自的锁外区段。房间索引与连接登记解决不同查找需求。`RoomMatch.settledWorld` 代表提交后的视图，`SharedWorld` 代表仍可能有一步正在计算的权威模型。结算只取前者，旧输入和写入按 Binding 隔离。现有结构能覆盖这些边界，无需新增协调层。[架构与锁边界](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/项目架构与模块边界.md) · [R4-B 的历史投递源码](R4-B_直接投递源码指南.md)
 
 ## E. 问题与处理
 

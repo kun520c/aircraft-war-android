@@ -95,13 +95,13 @@ class CoreWorldMovementTest {
 
         assertEquals(40, once.getHero().getLocationX());
         assertEquals(50, once.getHero().getLocationY());
-        assertPosition(once.getMobEnemies().get(0), 104, 102);
+        assertPosition(once.getEnemies().get(0), 104, 102);
         assertPosition(once.getHeroBullets().get(0), 197, 195);
         assertPosition(once.getEnemyBullets().get(0), 152, 166);
 
         WorldView twice = world.step();
-        assertPosition(once.getMobEnemies().get(0), 104, 102);
-        assertPosition(twice.getMobEnemies().get(0), 108, 104);
+        assertPosition(once.getEnemies().get(0), 104, 102);
+        assertPosition(twice.getEnemies().get(0), 108, 104);
         assertPosition(twice.getHeroBullets().get(0), 194, 190);
         assertPosition(twice.getEnemyBullets().get(0), 154, 172);
     }
@@ -138,7 +138,7 @@ class CoreWorldMovementTest {
         assertTrue(world.isPaused());
         assertEquals(40, paused.getHero().getLocationX());
         assertEquals(70, paused.getHero().getLocationY());
-        assertPosition(paused.getMobEnemies().get(0), 200, 766);
+        assertPosition(paused.getEnemies().get(0), 200, 766);
         assertPosition(paused.getHeroBullets().get(0), 200, 1);
         assertEquals(8, paused.getEnemyBullets().get(0).getLocationX());
 
@@ -149,11 +149,11 @@ class CoreWorldMovementTest {
         assertFalse(world.isPaused());
         assertEquals(15, resumed.getHero().getLocationX());
         assertEquals(16, resumed.getHero().getLocationY());
-        assertPosition(resumed.getMobEnemies().get(0), 200, 767);
+        assertPosition(resumed.getEnemies().get(0), 200, 767);
         assertTrue(resumed.getHeroBullets().isEmpty());
         assertEquals(7, resumed.getEnemyBullets().get(0).getLocationX());
         assertTrue(resumed.getEnemyBullets().get(0).isValid());
-        assertPosition(paused.getMobEnemies().get(0), 200, 766);
+        assertPosition(paused.getEnemies().get(0), 200, 766);
         assertPosition(paused.getHeroBullets().get(0), 200, 1);
     }
 
@@ -169,7 +169,7 @@ class CoreWorldMovementTest {
 
         WorldView inside = world.step();
 
-        assertPosition(inside.getMobEnemies().get(0), 200, 767);
+        assertPosition(inside.getEnemies().get(0), 200, 767);
         assertPosition(bulletNear(inside.getHeroBullets(), 100), 1, 100);
         assertPosition(bulletNear(inside.getHeroBullets(), 2), 200, 1);
         assertPosition(bulletNear(inside.getEnemyBullets(), 100), 511, 100);
@@ -178,11 +178,11 @@ class CoreWorldMovementTest {
 
         WorldView outside = world.step();
 
-        assertTrue(outside.getMobEnemies().isEmpty());
+        assertTrue(outside.getEnemies().isEmpty());
         assertTrue(outside.getHeroBullets().isEmpty());
         assertEquals(1, outside.getEnemyBullets().size());
         assertPosition(outside.getEnemyBullets().get(0), 200, 767);
-        assertEquals(1, inside.getMobEnemies().size());
+        assertEquals(1, inside.getEnemies().size());
         assertEquals(2, inside.getHeroBullets().size());
         assertEquals(3, inside.getEnemyBullets().size());
     }
@@ -197,8 +197,8 @@ class CoreWorldMovementTest {
 
         WorldView after = world.step();
 
-        assertEquals(1, after.getMobEnemies().size());
-        assertPosition(after.getMobEnemies().get(0), 13, 100);
+        assertEquals(1, after.getEnemies().size());
+        assertPosition(after.getEnemies().get(0), 13, 100);
         assertEquals(1, after.getHeroBullets().size());
         assertPosition(after.getHeroBullets().get(0), 30, 398);
     }
@@ -219,11 +219,11 @@ class CoreWorldMovementTest {
 
         assertEquals(11, moved.getHero().getLocationX());
         assertEquals(22, moved.getHero().getLocationY());
-        assertPosition(moved.getMobEnemies().get(0), 105, 101);
+        assertPosition(moved.getEnemies().get(0), 105, 101);
         assertPosition(moved.getHeroBullets().get(0), 401, 199);
         assertEquals(256, other.getHero().getLocationX());
         assertEquals(685, other.getHero().getLocationY());
-        assertPosition(other.getMobEnemies().get(0), 100, 100);
+        assertPosition(other.getEnemies().get(0), 100, 100);
         assertPosition(other.getEnemyBullets().get(0), 80, 90);
         assertTrue(other.getHeroBullets().isEmpty());
     }

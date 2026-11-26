@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="edu.hitsz.aircraftwar.server.guest.GuestMapper">
+    <resultMap id="guest" type="edu.hitsz.aircraftwar.server.guest.Guest">
+        <constructor>
+            <idArg column="player_id" javaType="String"/>
+            <arg column="nickname" javaType="String"/>
+        </constructor>
+    </resultMap>
+    <insert id="insert">
+        INSERT INTO guest_player (player_id, nickname, credential_hash, created_at)
+        VALUES (#{id}, #{nickname}, #{hash}, UTC_TIMESTAMP(6))
+    </insert>
+    <select id="byHash" resultMap="guest">
+        SELECT player_id, nickname FROM guest_player WHERE credential_hash = #{hash}
+    </select>
+</mapper>

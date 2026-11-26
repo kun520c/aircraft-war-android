@@ -62,14 +62,14 @@ class DeterministicReplayTest {
 
         assertEquals(0, before.getTick());
         assertEquals(0, before.getScore());
-        assertEquals(1, before.getMobEnemies().size());
-        assertEquals(40, before.getMobEnemies().get(0).getLocationY());
+        assertEquals(1, before.getEnemies().size());
+        assertEquals(40, before.getEnemies().get(0).getLocationY());
         assertTrue(before.getEvents().isEmpty());
         assertEquals(1, before.getProps().size());
         assertEquals(300, before.getProps().get(0).getLocationY());
         assertEquals(1, after.getTick());
         assertEquals(10, after.getScore());
-        assertTrue(after.getMobEnemies().isEmpty());
+        assertTrue(after.getEnemies().isEmpty());
         assertEquals(1, after.getProps().size());
         assertEquals(303, after.getProps().get(0).getLocationY());
         assertEquals(List.of(new WorldEvent(1, 1, WorldEventType.BULLET_HIT)), after.getEvents());

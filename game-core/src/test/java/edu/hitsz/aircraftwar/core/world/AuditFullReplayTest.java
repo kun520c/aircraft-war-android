@@ -42,9 +42,7 @@ class AuditFullReplayTest {
             assertEquals(fingerprint(left), fingerprint(right), "internal state at input " + i);
             sawDash |= a.getHeroStatus().isDashing();
             a.getEvents().forEach(e -> seen.add(e.getType()));
-            assertEquals(a.getEnemies().stream().filter(e -> e.getKind()
-                    == edu.hitsz.aircraftwar.core.entity.EntityKind.MOB_ENEMY).collect(java.util.stream.Collectors.toList()),
-                    a.getMobEnemies());
+            assertEquals(a.getEnemies(), b.getEnemies());
             if (a.getBoss() != null) assertTrue(a.getEnemies().contains(a.getBoss()));
         }
         assertEquals(1552, left.getElapsedTicks()); // 1600次输入扣除48次暂停步，跨越两次递进。
