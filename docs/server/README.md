@@ -16,7 +16,7 @@
 
 ## 4. 新连接为何能续战，旧连接为何不能夺回控制
 
-在 `RoomService.open` 观察 expire、current.put、旧连接 stop、清输入、首条 STATE 入队、清 reconnectUntil 的顺序。WAITING 清准备。RUNNING 从 room.latest 恢复同一局。模拟旧连接晚报关闭，在 `disconnect` 看 current.remove(id, connection) 的返回值。旧 writer 对固定 socket 的发送失败会结束自己。当前实例才会使玩家离线。截止时间使用单调时钟。自然结果与 ABORTED 均从终局另计保留时间。[连接队列和发送线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerConnection.java) · [慢连接与晚失败测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/TransportIsolationTest.java) · [首帧和宽限测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
+在 `RoomService.open` 的 `c.offerFirst(first)` 和 `current.put(id, c)` 各打一个断点。先按单调时钟处理已过期的席位，再构造首帧。WAITING 首帧把接入者显示为在线、未准备，RUNNING 使用 room.latest。用已停止的连接接管时，只会走到第一个断点，原玩家还能以原来的准备状态开局。首帧入队成功才会走到第二个断点，随后停止旧连接，清输入、准备状态和宽限。让旧连接晚报关闭，在 `disconnect` 看 `current.remove(id, connection)` 的返回值。writer 在房间锁外发送和关闭固定 socket。[连接队列和发送线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerConnection.java) · [慢连接与晚失败测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/TransportIsolationTest.java) · [首帧和宽限测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
 
 ## 5. 一次终局如何变成两行成绩
 

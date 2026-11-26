@@ -4,6 +4,8 @@
 
 ## 初始化与重连
 
+在 `android-app/` 构建时传入服务的 HTTP 或 HTTPS 地址，例如模拟器使用 `./gradlew :app:assembleDebug -PaircraftServerBaseUrl=http://10.0.2.2:8080`。未设置时 `BuildConfig.SERVER_BASE_URL` 为空。两台真机应使用各自可达的同一服务地址，正式环境使用 HTTPS，OkHttp 在该地址建立 WSS。[启动与地址配置](开发环境与运行指南.md)
+
 在工作线程调用 `GuestAccess.open(context, BuildConfig.SERVER_BASE_URL, nickname)`。应用进程内串行创建游客，先将 ID、Token 及所属服务地址写入 noBackupFilesDir 的临时文件、同步并原子改名，再返回可用对象。已有文件按原游客载入。文件损坏、保存失败或服务地址不同会报错。请求提交后丢失响应可能留下无成绩的孤立游客。网络超时或 503 时保留原身份，稍后重试同一操作。401 应提示用户检查原凭据及服务地址。
 
 ```java
@@ -14,22 +16,30 @@ BattleLink battle = new BattleLink(guest, listener);
 battle.reconnect();
 ```
 
-listener.state(message, first) 的 first=true 表示新连接基线。IDLE 展示入口，WAITING 替换成员名单，RUNNING 按完整数据画两架飞机和世界，ENDED 按 matchId 展示一次结果。listener.disconnected() 更新连接提示，网络恢复时对同一个 battle 调用 reconnect()。旧 socket 的回调按实例丢弃。活动期间由页面约每 10 秒发送 PING，离开页面时撤销心跳任务并关闭连接。
+`listener.state(message, first)` 的 first=true 表示已收到该连接的首条完整 STATE。IDLE 展示入口，WAITING 替换成员名单，RUNNING 按完整数据画两架飞机和世界，ENDED 按 matchId 展示一次结果。`listener.disconnected()` 更新连接提示。掉线恢复时对同一个 battle 调用 reconnect()。该方法会先取消本对象先前持有的 socket，旧回调按实例丢弃。活动期间由页面约每 10 秒发送 PING，离开页面时撤销心跳任务并关闭连接。
+
+下例的 `host` 和 `peer` 分别位于房主、队友两台设备，各自持有自己的 BattleLink。每段由对应设备收到状态后触发。
 
 ```java
-// 在相应按钮或摇杆事件中调用。roomId 来自 WAITING。
-battle.send("CREATE", new JSONObject().put("difficulty", "MEDIUM"));
-// 第二台设备用自己的 BattleLink 调用 JOIN。
-battle.send("JOIN", new JSONObject().put("roomId", roomId));
-battle.send("READY", new JSONObject().put("roomId", roomId).put("ready", true));
-battle.send("START", new JSONObject().put("roomId", roomId)); // 房主
-battle.move(0.6, -0.2);
-battle.dash();
-battle.move(0, 0); // 松开摇杆
-battle.send("PING", new JSONObject());
+// 房主收到 IDLE 后建房。把 WAITING 中的 roomId 告诉队友。
+host.send("CREATE", new JSONObject().put("difficulty", "MEDIUM"));
+// 队友收到自己的 IDLE、拿到房间码后加入。
+peer.send("JOIN", new JSONObject().put("roomId", roomId));
+// 双方各自在 WAITING 中点准备，房主看到两人均在线且 ready 后点开始。
+host.send("READY", new JSONObject().put("roomId", roomId).put("ready", true));
+peer.send("READY", new JSONObject().put("roomId", roomId).put("ready", true));
+host.send("START", new JSONObject().put("roomId", roomId));
+// 收到 RUNNING 后，两台设备各自发送本机输入。
+peer.move(0.6, -0.2);
+peer.dash();
+peer.move(0, 0); // 松开摇杆
 ```
 
-send/move/dash 返回 false 表示还未取得首帧、当前场景无法操控或 socket 未接受发送。每条新连接从 seq=1 开始。前后台切换后若恢复 WAITING，要重新准备。恢复 RUNNING 时换上首帧世界，清空旧插值缓存。[协议和错误](通信协议与成绩接口.md)
+`send` 返回 true 表示本地 socket 已接受发送，服务端仍可返回 ERROR。`move` 和 `dash` 还要求本机已有活动 matchId。每条新连接从 seq=1 开始。前后台切换后若恢复 WAITING，要重新准备。恢复 RUNNING 时换上首帧世界，清空旧插值缓存。[协议和错误](通信协议与成绩接口.md)
+
+## 共享 Core 与 API 26
+
+Android 和共享 Core 的编译目标都是 Java 11，设备端可调用的方法取决于 Android API。共享世界校验 matchId 使用 `String.codePoints()`，Android 从 API 24 起提供此方法。快照用防御性复制和只读列表。游客样例保存凭据用到 `File.toPath()` 和 `Files.move()`，两者从 API 26 起提供。本工程的 minSdk 为 26。Server 测试使用的 JDK 21 和 `java.net.http` 只在 JVM 上运行。[String API](https://developer.android.com/reference/java/lang/String#codePoints()) · [File API](https://developer.android.com/reference/java/io/File#toPath()) · [Files API](https://developer.android.com/reference/java/nio/file/Files#move(java.nio.file.Path,%20java.nio.file.Path,%20java.nio.file.CopyOption...))
 
 ## 单机成绩和本地归属
 
