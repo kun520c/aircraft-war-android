@@ -16,11 +16,11 @@
 
 ## 4. 新连接为何能续战，旧连接为何不能夺回控制
 
-在 `RoomService.open` 观察 expire、current.put、旧连接 stop、清输入、首条 STATE 入队、清 reconnectUntil 的顺序。WAITING 清准备；RUNNING 从 room.latest 恢复同一局。模拟旧连接晚报关闭，在 `disconnect` 看 current.remove(id, connection) 的返回值。旧 writer 对固定 socket 的发送失败会结束自己；当前实例才会使玩家离线。截止时间使用单调时钟。自然结果与 ABORTED 均从终局另计保留时间。[连接队列和发送线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerConnection.java) · [慢连接与晚失败测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/TransportIsolationTest.java) · [首帧和宽限测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
+在 `RoomService.open` 观察 expire、current.put、旧连接 stop、清输入、首条 STATE 入队、清 reconnectUntil 的顺序。WAITING 清准备。RUNNING 从 room.latest 恢复同一局。模拟旧连接晚报关闭，在 `disconnect` 看 current.remove(id, connection) 的返回值。旧 writer 对固定 socket 的发送失败会结束自己。当前实例才会使玩家离线。截止时间使用单调时钟。自然结果与 ABORTED 均从终局另计保留时间。[连接队列和发送线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/PlayerConnection.java) · [慢连接与晚失败测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/TransportIsolationTest.java) · [首帧和宽限测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
 
 ## 5. 一次终局如何变成两行成绩
 
-在 `RoomService.finish` 检查用于 `MatchResult.freeze` 的最后完整快照。reason 决定 outcome 与保存资格。移出活动索引后，在房间锁外将自然结果交给 `CoopScoreWriter.submit`。在写线程的 `ScoreService.saveCoop` 断住，观察两名玩家按 UUID 排定席位并取得 MySQL 主键行锁，然后执行两次 INSERT。同键重放比较已存的两席；不一致返回冲突。让测试的第二次 INSERT 违反 CHECK，事务结束后在独立查询中应看到零行。SOLO 的入口则只取请求凭据的 UUID。[结果](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [写线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/CoopScoreWriter.java) · [事务服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreService.java) · [MySQL 回滚与重放测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java)
+在 `RoomService.finish` 检查用于 `MatchResult.freeze` 的最后完整快照。reason 决定 outcome 与保存资格。移出活动索引后，在房间锁外将自然结果交给 `CoopScoreWriter.submit`。在写线程的 `ScoreService.saveCoop` 断住，观察两名玩家按 UUID 排定席位并取得 MySQL 主键行锁，然后执行两次 INSERT。同键重放比较已存的两席。不一致返回冲突。让测试的第二次 INSERT 违反 CHECK，事务结束后在独立查询中应看到零行。SOLO 的入口则只取请求凭据的 UUID。[结果](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [写线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/CoopScoreWriter.java) · [事务服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreService.java) · [MySQL 回滚与重放测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java)
 
 ## 阶段源码与设计记录
 
