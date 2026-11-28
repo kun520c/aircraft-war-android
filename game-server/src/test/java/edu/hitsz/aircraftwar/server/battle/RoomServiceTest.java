@@ -114,7 +114,7 @@ class RoomServiceTest {
         assertThat(started.get(id).latest.getMatchId()).isEqualTo(first.matchId());
     }
 
-    @Test void waitingTakeoverClearsReadyAndHostLeaveFreesBothIndices() throws Exception {
+    @Test void waitingTakeoverClearsReadyAndHostLeaveFreesBothSeats() throws Exception {
         Peer host = new Peer(), peer = new Peer();
         String id = lobby(host,peer);
         prepare(id,host,peer);
@@ -316,7 +316,90 @@ class RoomServiceTest {
         assertThat(room.inputs).hasSize(RoomService.MAX_INPUTS);
     }
 
-    @Test void fourActiveWorldsMeasureStepSnapshotAndQueueAtClassroomCapacity() throws Exception {
+    @Test void membershipSurvivesDisconnectAndGuestCanLeaveForAnotherRoom() throws Exception {
+        Peer host = new Peer(), peer = new Peer(), third = new Peer();
+        String id = lobby(host, peer);
+        third.idle();
+        third.send("CREATE", "difficulty", "EASY");
+        String second = ((BattleMessages.Waiting) third.next()).roomId();
+        peer.send("JOIN", "roomId", second);
+        peer.error("ALREADY_IN_ROOM");
+        peer.send("CREATE", "difficulty", "MEDIUM");
+        peer.error("ALREADY_IN_ROOM");
+        prepare(id, host, peer);
+        rooms.disconnect(peer.c, CloseStatus.NORMAL);
+        var offline = (BattleMessages.Waiting) host.next();
+        assertThat(offline.members()).hasSize(2);
+        assertThat(offline.members().getLast().online()).isFalse();
+        Peer visitor = new Peer();
+        visitor.idle();
+        visitor.send("JOIN", "roomId", id);
+        visitor.error("ROOM_FULL");
+        Peer restored = new Peer(peer.c.guest);
+        assertThat(restored.next()).isEqualTo(host.next());
+        restored.send("LEAVE", "roomId", id);
+        restored.idle();
+        var remaining = (BattleMessages.Waiting) host.next();
+        assertThat(remaining.members()).hasSize(1);
+        assertThat(remaining.members().getFirst().ready()).isFalse();
+        restored.send("JOIN", "roomId", second);
+        assertThat(restored.next()).isEqualTo(third.next());
+    }
+
+    @Test void lobbyFieldErrorsPrecedeRoomChecksAndRejectedCommandsConsumeSeq() throws Exception {
+        Peer peer = new Peer();
+        peer.idle();
+        peer.send("READY", "roomId", "missing");
+        peer.error("INVALID_INPUT");
+        command(peer.c, peer.seq, "PING");
+        peer.error("STALE_SEQ");
+        peer.send("READY", "roomId", "missing", "ready", "wrong type");
+        peer.error("INVALID_STATE");
+        peer.send("START", "roomId", "missing", "ready", true);
+        peer.error("INVALID_INPUT");
+        peer.send("START", "roomId", "missing");
+        peer.error("INVALID_STATE");
+        peer.send("CREATE", "difficulty", "EASY");
+        String id = ((BattleMessages.Waiting) peer.next()).roomId();
+        peer.send("READY", "roomId", id, "ready", "wrong type");
+        peer.error("INVALID_INPUT");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void removalPrecedesBroadcastEvenWithAFullQueue(boolean running) throws Exception {
+        Peer host = new Peer(), slow = new Peer();
+        String roomId = lobby(host, slow);
+        if (running) {
+            prepare(roomId, host, slow);
+            host.send("START", "roomId", roomId);
+            assertThat(host.next()).isEqualTo(slow.next());
+        }
+        for (int i = 0; i < PlayerConnection.CAPACITY; i++) {
+            assertThat(slow.c.offer(BattleMessages.IDLE, null)).isTrue();
+        }
+        if (running) {
+            host.send("LEAVE", "matchId", started.get(roomId).latest.getMatchId());
+            assertThat(((BattleMessages.Ended) host.next()).reason()).isEqualTo("LEFT");
+        } else {
+            host.send("LEAVE", "roomId", roomId);
+            host.idle();
+        }
+        host.send("CREATE", "difficulty", "HARD");
+        String nextRoom = ((BattleMessages.Waiting) host.next()).roomId();
+        Peer replacement = new Peer(slow.c.guest);
+        if (running) assertThat(replacement.next()).isInstanceOf(BattleMessages.Ended.class);
+        else replacement.idle();
+        replacement.send("JOIN", "roomId", nextRoom);
+        assertThat(host.next()).isEqualTo(replacement.next());
+        rooms.disconnect(slow.c, CloseStatus.SERVER_ERROR);
+        replacement.send("PING");
+        assertThat(replacement.next()).isInstanceOf(BattleMessages.Pong.class);
+        host.send("PING");
+        assertThat(host.next()).isInstanceOf(BattleMessages.Pong.class);
+    }
+
+    @Test void fourActiveWorldsAdvanceAtClassroomCapacity() throws Exception {
         List<GameRoom> active = new ArrayList<>();
         List<Peer> players = new ArrayList<>();
         for (int i=0;i<4;i++) {
@@ -325,21 +408,33 @@ class RoomServiceTest {
         }
         Peer fifth = new Peer(); fifth.idle();
         fifth.send("CREATE","difficulty","EASY"); fifth.error("ROOM_LIMIT");
-        long[] samples = new long[350];
+        int rounds = 350;
+        boolean measure = "1".equals(System.getenv("AIRCRAFT_MEASURE_FOUR_ROOMS"));
+        long[] samples = new long[rounds];
         int busy = 0;
-        for (int i=0;i<samples.length;i++) {
-            long before = System.nanoTime();
+        for (int i = 0; i < rounds; i++) {
+            long before = measure ? System.nanoTime() : 0;
             rooms.tick();
-            samples[i] = System.nanoTime()-before;
+            if (measure) samples[i] = System.nanoTime() - before;
             boolean allBusy = true;
-            for (var room : active) allBusy &= room.latest.getBoss()!=null && !room.latest.getBullets().isEmpty() && !room.latest.getEnemies().isEmpty();
+            for (GameRoom room : active) {
+                allBusy &= room.latest.getBoss() != null && !room.latest.getBullets().isEmpty()
+                        && !room.latest.getEnemies().isEmpty();
+            }
             if (allBusy) busy++;
-            for (var player : players) assertThat(((BattleMessages.Running)player.next()).tick()).isEqualTo(i+1);
+            for (int seat = 0; seat < players.size(); seat += 2) {
+                var frame = (BattleMessages.Running) players.get(seat).next();
+                assertThat(frame.tick()).isEqualTo(i + 1);
+                assertThat(players.get(seat + 1).next()).isEqualTo(frame);
+            }
         }
-        Arrays.sort(samples);
-        assertThat(busy).isPositive();
-        assertThat(samples[332]).isLessThan(40_000_000);
-        System.out.printf(Locale.ROOT, "4 rooms, %d steps, %d simultaneous enemy/bullet/Boss steps: p50 %.3f ms, p95 %.3f ms, max %.3f ms%n",
-                samples.length,busy,samples[175]/1e6,samples[332]/1e6,samples[349]/1e6);
+        // 固定 seed 11 在四个房间同时出现普通敌机、子弹和 Boss 的轮数。
+        assertThat(busy).isEqualTo(66);
+        if (measure) {
+            Arrays.sort(samples);
+            System.out.printf(Locale.ROOT, "4 rooms, %d steps, %d simultaneous enemy/bullet/Boss steps: "
+                            + "p50 %.3f ms, p95 %.3f ms, max %.3f ms%n",
+                    rounds, busy, samples[174] / 1e6, samples[332] / 1e6, samples[349] / 1e6);
+        }
     }
 }

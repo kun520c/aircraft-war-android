@@ -82,8 +82,6 @@ public final class CoreWorld {
     private int bossScoreInterval = 100;
     private int bossHp = 180;
     private double bossHpMultiplier = 1.0;
-    /** 旧 {@code Game.getEnemyMaxNumber} 的默认值。手动放入不受它限制。 */
-    private int maxAircraft = 5;
     private int lastBossScore;
     private int bossSpawnCount;
     /** 唯一的活动 Boss 引用；非 null 即表示 Boss 已在本局敌机列表中。 */
@@ -202,7 +200,7 @@ public final class CoreWorld {
         if (activeBoss != null) {
             throw new IllegalStateException("a boss is already active");
         }
-        BossEnemy boss = (BossEnemy) new BossEnemyFactory(hp, random).createAircraft(locationX, locationY);
+        BossEnemy boss = new BossEnemyFactory(hp, random).createAircraft(locationX, locationY);
         enemyAircrafts.add(boss);
         activeBoss = boss;
     }
@@ -246,7 +244,7 @@ public final class CoreWorld {
         if (elapsedTicks != 0 || gameOver) {
             throw new IllegalStateException("difficulty must be bound before the first step");
         }
-        rules.apply(this);
+        rules.install(new WorldFrame());
         this.difficulty = rules;
     }
 
@@ -417,7 +415,6 @@ public final class CoreWorld {
         }
         profile.validateHpMultiplier(enemyHpMultiplier);
         this.spawnProfile = profile;
-        this.maxAircraft = profile.getMaxAlive();
         this.mobFactory = new MobEnemyFactory(profile.getMobHp());
         this.eliteFactory = new EliteEnemyFactory(profile.getEliteHp());
         this.elitePlusFactory = new EliteEnemyPLUSFactory(profile.getElitePlusHp(), random);
@@ -530,9 +527,13 @@ public final class CoreWorld {
 
     /**
      * 不向调用方暴露的单步执行能力。只保存当步事件，所有游戏状态仍读写外层世界。
-     * 阶段为 protected，且没有任何方法返回此上下文；三档难度钩子也拿不到它。
+     * 私有构造器保证只有本局能创建它。安装方法取所属世界，逐帧模板只使用 protected 阶段。
      */
-    private final class WorldFrame extends AbstractDifficultyRules.Frame {
+    public final class WorldFrame extends AbstractDifficultyRules.Frame {
+        private WorldFrame() { }
+
+        public CoreWorld world() { return CoreWorld.this; }
+
         private final List<WorldEvent> events = new ArrayList<>();
 
         @Override
@@ -545,9 +546,9 @@ public final class CoreWorld {
         protected void rollbackTick() { elapsedTicks--; }
 
         @Override
-        protected void updateDifficulty(AbstractDifficultyRules rules) {
+        protected void refreshDifficulty() {
             if (difficulty != null) {
-                rules.apply(CoreWorld.this);
+                difficulty.refresh(CoreWorld.this);
             }
         }
 
@@ -567,31 +568,17 @@ public final class CoreWorld {
         protected void shootEnemies() { CoreWorld.this.shootEnemies(); }
 
         @Override
-        protected void moveHeroBullets() {
+        protected void moveObjects() {
             for (Bullet bullet : heroBullets) {
                 bullet.forward();
             }
-        }
-
-        @Override
-        protected void moveEnemyBullets() {
             for (Bullet bullet : enemyBullets) {
                 bullet.forward();
             }
-        }
-
-        @Override
-        protected void moveHero() { hero.forward(); }
-
-        @Override
-        protected void moveEnemies() {
+            hero.forward();
             for (AbstractAircraft enemy : enemyAircrafts) {
                 enemy.forward();
             }
-        }
-
-        @Override
-        protected void moveProps() {
             for (AbstractProp prop : props) {
                 prop.forward();
             }
@@ -633,7 +620,7 @@ public final class CoreWorld {
     }
 
     /**
-     * 仅复用流程，不是第四档玩法。未配置时 WorldFrame 不调用 apply，以下参数钩子不可达。
+     * 仅复用流程，不是第四档玩法。未配置时 WorldFrame 跳过动态刷新，以下参数钩子不可达。
      * 保留手工实体测试世界原有的零周期和初始生命，不偷偷套用简单模式。
      */
     private static final class UnconfiguredFlow extends AbstractDifficultyRules {
@@ -654,11 +641,12 @@ public final class CoreWorld {
     }
 
     private void spawnBoss(List<WorldEvent> events) {
+        int capacity = spawnProfile == null ? 5 : spawnProfile.getMaxAlive();
         if (!bossEnabled || activeBoss != null || score - lastBossScore < bossScoreInterval
-                || enemyAircrafts.size() >= maxAircraft) {
+                || enemyAircrafts.size() >= capacity) {
             return;
         }
-        BossEnemy boss = (BossEnemy) new BossEnemyFactory(bossHp, random).createAircraft(
+        BossEnemy boss = new BossEnemyFactory(bossHp, random).createAircraft(
                 LogicField.WIDTH / 2, 100);
         boss.scaleHp(bossHpMultiplier);
         enemyAircrafts.add(boss);

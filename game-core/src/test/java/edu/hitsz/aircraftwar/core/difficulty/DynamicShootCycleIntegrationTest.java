@@ -19,18 +19,20 @@ import static org.junit.jupiter.api.Assertions.*;
 class DynamicShootCycleIntegrationTest {
     @ParameterizedTest
     @EnumSource(Difficulty.class)
-    void defaultsFollowApprovedRulesThroughProgressionsAndSaturation(Difficulty difficulty) {
+    void soloAndSharedCyclesFollowTheSameProgressionsAndCaps(Difficulty difficulty) {
         AbstractDifficultyRules rules = defaults(difficulty);
         CoreWorld world = safeWorld(rules);
-        // 替换 M10 临时兼容断言，保留原边界并扩展到 s=6、10、20 及边界前后。
-        // tick、逻辑秒、普通英雄/敌机、困难英雄/敌机；简单始终 24/24。
+        SharedBattleRules shared = new SharedBattleRules(difficulty);
+        // 依次为 tick、逻辑秒、普通英雄/敌机、困难英雄/敌机。简单始终为 24/24。
         int[][] expected = {
                 {0, 0, 20, 20, 14, 14}, {1, 0, 20, 20, 14, 14}, {749, 29, 20, 20, 14, 14},
-                {750, 30, 20, 19, 15, 13}, {751, 30, 20, 19, 15, 13}, {1499, 59, 20, 19, 15, 13},
-                {1500, 60, 20, 18, 16, 12}, {4499, 179, 20, 15, 19, 9},
-                {4500, 180, 20, 14, 20, 8}, {4501, 180, 20, 14, 20, 8},
-                {7499, 299, 20, 14, 23, 8}, {7500, 300, 20, 14, 24, 8},
-                {7501, 300, 20, 14, 24, 8}, {15000, 600, 20, 14, 24, 8}
+                {750, 30, 21, 19, 15, 13}, {751, 30, 21, 19, 15, 13}, {1499, 59, 21, 19, 15, 13},
+                {1500, 60, 22, 18, 16, 12}, {2249, 89, 22, 18, 16, 12},
+                {2250, 90, 23, 17, 17, 11}, {2999, 119, 23, 17, 17, 11},
+                {3000, 120, 24, 16, 18, 10}, {3001, 120, 24, 16, 18, 10}, {4499, 179, 24, 15, 19, 9},
+                {4500, 180, 24, 14, 20, 8}, {4501, 180, 24, 14, 20, 8},
+                {7499, 299, 24, 14, 23, 8}, {7500, 300, 24, 14, 24, 8},
+                {7501, 300, 24, 14, 24, 8}, {15000, 600, 24, 14, 24, 8}
         };
         for (int[] row : expected) {
             advanceTo(world, row[0]);
@@ -38,6 +40,17 @@ class DynamicShootCycleIntegrationTest {
             int column = difficulty == Difficulty.MEDIUM ? 2 : 4;
             assertCycles(world, difficulty == Difficulty.EASY ? 24 : row[column],
                     difficulty == Difficulty.EASY ? 24 : row[column + 1]);
+            assertEquals(world.getHeroShootCycle(), shared.heroShootCycle(row[0]));
+            assertEquals(world.getEnemyShootCycle(), shared.enemyShootCycle(row[0]));
+        }
+    }
+
+    @Test
+    void mediumSharedCyclesStayCappedBeyondIntegerSeconds() {
+        SharedBattleRules rules = new SharedBattleRules(Difficulty.MEDIUM);
+        for (long tick : new long[]{(Integer.MAX_VALUE + 1L) * 25, Long.MAX_VALUE}) {
+            assertEquals(24, rules.heroShootCycle(tick));
+            assertEquals(14, rules.enemyShootCycle(tick));
         }
     }
 
@@ -54,23 +67,39 @@ class DynamicShootCycleIntegrationTest {
         assertCycles(world, 15, 13);
     }
 
-    @Test
-    void defaultHardHeroKeepsAccumulatedCountWhenCycleLengthens() throws Exception {
-        CoreWorld world = safeWorld(new HardDifficultyRules());
-        advanceTo(world, 749); // 上一次射击是 tick742，已经累计7步。
-        assertEquals(7, counter(world, "heroShootCounter"));
-        assertEquals(750, world.step().getTick());
-        assertCycles(world, 15, 13);
-        assertEquals(8, counter(world, "heroShootCounter"));
-        advanceTo(world, 756); // 旧周期14已到，但新周期15尚未到。
-        assertEquals(14, counter(world, "heroShootCounter"));
-        assertTrue(world.view().getHeroBullets().stream().noneMatch(b -> b.getLocationY() == 678));
+    @ParameterizedTest
+    @CsvSource({"MEDIUM,740,761", "HARD,742,757"})
+    void heroKeepsDamageAndAccumulatedShotsWhenCycleLengthens(Difficulty difficulty, int lastShot, int nextShot)
+            throws Exception {
+        CoreWorld world = safeWorld(defaults(difficulty));
+        advanceTo(world, lastShot - 1);
+        int woundedHp = world.view().getHero().getHp() - 17;
+        world.addEnemyBullet(256, 685, 0, 0, 17);
+        assertEquals(1, freshHeroShots(world.step()));
+        assertEquals(0, counter(world, "heroShootCounter"));
+        advanceTo(world, 749);
+        assertEquals(749 - lastShot, counter(world, "heroShootCounter"));
+
+        WorldView boundary = world.step();
+        assertEquals(750, boundary.getTick());
+        assertEquals(woundedHp, boundary.getHero().getHp());
+        assertEquals(0, freshHeroShots(boundary));
+        assertEquals(750 - lastShot, counter(world, "heroShootCounter"));
+        while (world.getElapsedTicks() < nextShot - 1) {
+            assertEquals(0, freshHeroShots(world.step()));
+        }
+        assertEquals(nextShot - 1 - lastShot, counter(world, "heroShootCounter"));
         WorldView shot = world.step();
-        assertEquals(757, shot.getTick());
-        assertEquals(1, shot.getHeroBullets().stream().filter(b -> b.getLocationY() == 678).count());
+        assertEquals(nextShot, shot.getTick());
+        assertEquals(1, freshHeroShots(shot));
         assertEquals(0, counter(world, "heroShootCounter"));
         world.step();
         assertEquals(1, counter(world, "heroShootCounter"));
+    }
+
+    private static long freshHeroShots(WorldView view) {
+        // 静止英雄在 y=685，直射从 683 出发，本步移动后到 678。
+        return view.getHeroBullets().stream().filter(b -> b.getLocationY() == 678).count();
     }
 
     @ParameterizedTest
@@ -116,7 +145,7 @@ class DynamicShootCycleIntegrationTest {
         assertCounters(world, hero, enemy);
         world.setPaused(false);
         assertEquals(750, world.step().getTick());
-        assertCycles(world, difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 20 : 15,
+        assertCycles(world, difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 21 : 15,
                 difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 19 : 13);
         assertCounters(world, hero + 1, enemy + 1);
     }

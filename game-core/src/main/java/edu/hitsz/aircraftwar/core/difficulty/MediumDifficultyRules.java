@@ -3,10 +3,9 @@ package edu.hitsz.aircraftwar.core.difficulty;
 import edu.hitsz.aircraftwar.core.Difficulty;
 
 /**
- * 普通难度。数值来自 {@code MediumGame} 和 {@code Game} 的默认钩子。
+ * 普通难度。单机与共享战场共用下列周期，单位为逻辑步。
  * 每 30 个逻辑秒，生成周期变为 {@code max(10, 20 - step)}，生命倍率 {@code 1 + step * 0.1}，
- * 速度倍率 {@code 1 + step * 0.05}。M11 正式默认：英雄固定 20，敌机 {@code max(14, 20 - step)}。
- * 英雄固定 20 是批准的工程配置，与 Lab1 部分表述有差异，课程验收仍须人工确认。
+ * 速度倍率 {@code 1 + step * 0.05}。英雄周期延长至最多 24 步，敌机周期缩短至最少 14 步。
  */
 public final class MediumDifficultyRules extends AbstractDifficultyRules {
     @Override
@@ -26,17 +25,12 @@ public final class MediumDifficultyRules extends AbstractDifficultyRules {
 
     @Override
     protected int heroShootCycle(int difficultyStep) {
-        return 20;
+        return Math.min(24, 20 + difficultyStep);
     }
 
     @Override
     protected int enemyShootCycle(int difficultyStep) {
         return Math.max(14, 20 - difficultyStep);
-    }
-
-    @Override
-    protected boolean hasBoss() {
-        return true;
     }
 
     @Override

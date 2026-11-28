@@ -94,6 +94,36 @@ class SharedBattleTest {
         assertEquals(y - 5, playerShots(world).get(0).getEntity().getLocationY());
     }
 
+    @Test void mediumHeroesKeepIndependentShotCountsAcrossTick750() throws Exception {
+        SharedWorld world = world(Difficulty.MEDIUM);
+        // 用场外静止敌机占满普通生成名额。两席暂不射击，让默认的 Boss 在第 500 步出场。
+        int capacity = new SharedBattleRules(Difficulty.MEDIUM).enemies().getMaxAlive();
+        for (int i = 0; i < capacity; i++) {
+            place(world, new MobEnemy(50, -1000, 0, 0, 30), false);
+        }
+        for (int tick = 1; tick <= 500; tick++) world.step(Map.of(), Map.of(), Set.of());
+        assertNotNull(world.snapshot().getBoss());
+        for (int tick = 501; tick <= 720; tick++) world.step(Map.of(), Map.of(), Set.of());
+
+        // A 从 721 起计数，B 从 731 起计数。两席都用真实 step、直射和在途子弹。
+        List<Long> roundsA = new ArrayList<>();
+        List<Long> roundsB = new ArrayList<>();
+        for (int tick = 721; tick <= 761; tick++) {
+            world.step(Map.of(), Map.of(), tick <= 730 ? Set.of(A) : Set.of(A, B));
+            SharedWorldView frame = world.snapshot();
+            assertEquals(tick, frame.getTick());
+            for (SharedEntityView bullet : frame.getBullets()) {
+                // 685 - 2 - 5 是本步生成并移动后的纵坐标。旧玩家弹已越过此位置。
+                if (bullet.getEntity().getLocationY() != 678) continue;
+                if (A.equals(bullet.getOwnerPlayerId())) roundsA.add(frame.getTick());
+                if (B.equals(bullet.getOwnerPlayerId())) roundsB.add(frame.getTick());
+            }
+        }
+        assertNull(world.snapshot().getEndReason());
+        assertEquals(List.of(740L, 761L), roundsA);
+        assertEquals(List.of(751L), roundsB);
+    }
+
     @Test void bothPlayersHitSameEnemyAndLastEffectiveHitGetsOnlyReward() throws Exception {
         SharedWorld world = world(Difficulty.MEDIUM);
         alignPlayers(world);

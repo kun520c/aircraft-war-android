@@ -1,6 +1,5 @@
 package edu.hitsz.aircraftwar.core.factory;
 
-import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.entity.BossEnemy;
 
 import java.util.Random;
@@ -29,7 +28,7 @@ public final class BossEnemyFactory implements AircraftFactory {
     }
 
     @Override
-    public AbstractAircraft createAircraft(int locationX, int locationY) {
+    public BossEnemy createAircraft(int locationX, int locationY) {
         return new BossEnemy(locationX, locationY, 2, 0, hp, random);
     }
 }

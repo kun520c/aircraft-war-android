@@ -8,7 +8,7 @@
 
 ## 2. 房主按下 START 会创建几个世界
 
-`BattleWebSocketHandler.handleTextMessage` 在锁外解析 JSON，交给 `RoomService.command`。在 `dispatch` 看 CREATE/JOIN 如何建立两席，READY 修改哪一席。在 `RoomService.start` 断住，观察 current、room.members 和 room.world。房主、在线、准备、两席检查及创建首帧均受同一把锁保护。发布一次后第二个 START 看到的 room.world 已有值。用例同时发出两个 START，另一个请求被拒绝。[WebSocket 入口](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java) · [房间服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomService.java) · [开局竞态测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
+`BattleWebSocketHandler.handleTextMessage` 在锁外解析 JSON，交给 `RoomService.command`。在 `dispatch` 看 CREATE/JOIN 如何在同一把锁内调用 `roomOf`、检查重复入房并登记席位，READY 只修改本席。在 `RoomService.start` 断住，观察 current、room.members 和 room.world。房主、在线、准备、两席检查及创建首帧均受同一把锁保护。发布一次后第二个 START 看到的 room.world 已有值。用例同时发出两个 START，另一个请求被拒绝。[WebSocket 入口](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/BattleWebSocketHandler.java) · [房间服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/RoomService.java) · [开局竞态测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/RoomServiceTest.java)
 
 ## 3. 一条 MOVE 如何出现在两块屏幕
 
@@ -20,7 +20,19 @@
 
 ## 5. 一次终局如何变成两行成绩
 
-在 `RoomService.finish` 检查用于 `MatchResult.freeze` 的最后完整快照。reason 决定 outcome 与保存资格。移出活动索引后，在房间锁外将自然结果交给 `CoopScoreWriter.submit`。在写线程的 `ScoreService.saveCoop` 断住，观察两名玩家按 UUID 排定席位并取得 MySQL 主键行锁，然后执行两次 INSERT。同键重放比较已存的两席。不一致返回冲突。让测试的第二次 INSERT 违反 CHECK，事务结束后在独立查询中应看到零行。SOLO 的入口则只取请求凭据的 UUID。[结果](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [写线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/CoopScoreWriter.java) · [事务服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreService.java) · [MySQL 回滚与重放测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java)
+在 `RoomService.finish` 检查用于 `MatchResult.freeze` 的最后完整快照。reason 决定 outcome 与保存资格。从 rooms 移除活动房后写入短期 results，并沿原 members 发送 ENDED。RoomService.tick 释放房间锁后将自然结果交给 `CoopScoreWriter.submit`。在写线程的 `ScoreService.saveCoop` 断住，观察两名玩家按 UUID 排定席位并取得 MySQL 主键行锁，然后执行两次 INSERT。同键重放比较已存的两席。不一致返回冲突。让测试的第二次 INSERT 违反 CHECK，事务结束后在独立查询中应看到零行。SOLO 的入口则只取请求凭据的 UUID。[结果](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [写线程](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/CoopScoreWriter.java) · [事务服务](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreService.java) · [MySQL 回滚与重放测试](../../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java)
+
+## 沿输入、恢复和落库设置断点
+
+1. **游客到终局。** 从 `GuestService.require → RoomService.open → command/dispatch → start` 看同一 UUID 如何进入 members，以及哪个连接在 current 中。跟一次 `GameRoom.step → SharedWorld.step`，在 inputs 出队处比较 MOVE 和 DASH 的顺序。接管时观察 `offerFirst` 成功后 current 才换实例。房客退出先删本席，向本人发 IDLE，再向余席发 WAITING。房主解散或整局结束先移出 rooms，向原成员发终态，每轮广播遍历完再处理队满掉线。此时 `roomOf` 已找不到旧房，避免向队友追加旧帧。results 独立保留可恢复的终局。已经删除的 byPlayer 不再需要在这些分支逐一同步。
+2. **终局到同步。** 在 `RoomService.finish → RoomService.tick → CoopScoreWriter.submit → ScoreService.saveCoop` 跟踪 matchId，观察锁外写线程和两席事务。在 `ScoreController.history` 用各自的游客查这局，比较两条记录的 playerId 和同一个 matchId。单机结束沿 `PendingSolo.bind → GuestAccess.upload → ScoreController.upload → ScoreService.saveSolo` 跟同一个 clientMatchId，重试应取回相同 recordId。客户端读到本人历史里的同局记录后再标记联机成绩已同步。[Android 样例](../../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network) · [成绩端点](../../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreController.java)
+
+在 `game-server/` 运行以下场景。网络与成绩测试会创建专用 MySQL 测试容器。自然对局用例让真实行锁延迟成绩提交，观察下一房已经推进、释放行锁后两份历史才出现。
+
+```sh
+./gradlew test --tests '*RoomServiceTest' --tests '*TransportIsolationTest'
+./gradlew test --tests '*CoopBattleNetworkIntegrationTest' --tests '*CoopScoreTransactionTest' --tests '*ScoreHttpIntegrationTest'
+```
 
 ## 阶段源码与设计记录
 

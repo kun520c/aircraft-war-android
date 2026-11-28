@@ -144,8 +144,7 @@ class DifficultyRulesTest {
         assertEquals(19, medium.getEnemySpawnCycle());
         assertEquals(1.1, medium.getEnemyHpMultiplier(), 1.0e-9);
         assertEquals(1.05, medium.getEnemySpeedMultiplier(), 1.0e-9);
-        assertEquals(20, medium.getHeroShootCycle());
-        // M11 替换迁移期固定默认值；生成、生命、速度及暂停断言保留。
+        assertEquals(21, medium.getHeroShootCycle());
         assertEquals(19, medium.getEnemyShootCycle());
         assertEquals(33, scaled.getEnemies().get(0).getHp());
 

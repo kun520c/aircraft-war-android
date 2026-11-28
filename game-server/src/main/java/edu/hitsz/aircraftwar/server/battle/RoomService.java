@@ -27,7 +27,6 @@ public class RoomService {
     private static final CloseStatus OVERLOAD = new CloseStatus(1013, "Send queue full");
 
     private final Map<String, GameRoom> rooms = new LinkedHashMap<>();
-    private final Map<UUID, GameRoom> byPlayer = new HashMap<>();
     private final Map<UUID, PlayerConnection> current = new HashMap<>();
     private final LinkedHashMap<UUID, Retained> results = new LinkedHashMap<>();
     private final CoopScoreWriter scores;
@@ -56,7 +55,7 @@ public class RoomService {
         long now = elapsed.getAsLong();
         expire(now);
         UUID id = c.id();
-        GameRoom room = byPlayer.get(id);
+        GameRoom room = roomOf(id);
         Object first;
         try {
             if (room != null) {
@@ -92,14 +91,14 @@ public class RoomService {
     synchronized void disconnect(PlayerConnection c, CloseStatus status) {
         c.stop(status);
         if (!current.remove(c.id(), c)) return;
-        GameRoom room = byPlayer.get(c.id());
+        GameRoom room = roomOf(c.id());
         if (room == null) return;
         room.inputs.removeIf(input -> input.connection() == c);
         var member = room.members.get(c.id());
         member.ready = false;
         if (member.reconnectUntil == 0) member.reconnectUntil = elapsed.getAsLong() + TIMEOUT_MS;
         try {
-            broadcast(room, state(room), null, null);
+            broadcast(room, state(room));
         } catch (RuntimeException failure) {
             log.warn("Presence snapshot failed room={}", room.id, failure);
         }
@@ -124,7 +123,7 @@ public class RoomService {
 
     private void dispatch(PlayerConnection c, BattleCommand cmd, long now) {
         String type = cmd.text("type");
-        GameRoom room = byPlayer.get(c.id());
+        GameRoom room = roomOf(c.id());
         switch (type) {
             case "PING" -> {
                 cmd.fields();
@@ -157,18 +156,18 @@ public class RoomService {
                 room.add(c.guest);
                 enter(c, room);
             }
-            case "READY", "START" -> {
-                boolean ready = type.equals("READY");
-                if (ready) cmd.fields("roomId", "ready");
-                else cmd.fields("roomId");
+            case "READY" -> {
+                cmd.fields("roomId", "ready");
                 requireLobby(room, cmd);
-                if (ready) {
-                    check(cmd.json().get("ready").isBoolean(), "INVALID_INPUT");
-                    room.members.get(c.id()).ready = cmd.json().get("ready").booleanValue();
-                    broadcast(room, state(room), null, null);
-                } else {
-                    start(room, c);
-                }
+                var ready = cmd.json().get("ready");
+                check(ready.isBoolean(), "INVALID_INPUT");
+                room.members.get(c.id()).ready = ready.booleanValue();
+                broadcast(room, state(room));
+            }
+            case "START" -> {
+                cmd.fields("roomId");
+                requireLobby(room, cmd);
+                start(room, c);
             }
             case "MOVE", "DASH" -> {
                 boolean move = type.equals("MOVE");
@@ -194,6 +193,14 @@ public class RoomService {
         }
     }
 
+    /** 由持有房间锁的调用方查询。离线成员仍然占席。 */
+    private GameRoom roomOf(UUID player) {
+        for (GameRoom room : rooms.values()) {
+            if (room.members.containsKey(player)) return room;
+        }
+        return null;
+    }
+
     private static void requireLobby(GameRoom room, BattleCommand cmd) {
         check(room != null && room.id.equals(cmd.text("roomId")) && room.world == null, "INVALID_STATE");
     }
@@ -203,9 +210,8 @@ public class RoomService {
     }
 
     private void enter(PlayerConnection c, GameRoom room) {
-        byPlayer.put(c.id(), room);
         results.remove(c.id());
-        broadcast(room, state(room), null, null);
+        broadcast(room, state(room));
     }
 
     private void start(GameRoom room, PlayerConnection c) {
@@ -226,7 +232,7 @@ public class RoomService {
         }
         room.world = world;
         room.latest = initial;
-        broadcast(room, first, null, null);
+        broadcast(room, first);
     }
 
     SharedWorld newWorld(GameRoom room) {
@@ -295,13 +301,12 @@ public class RoomService {
     private void leaveLobby(GameRoom room, UUID id) {
         if (room.host.equals(id)) {
             remove(room);
-            broadcast(room, BattleMessages.IDLE, null, null);
+            broadcast(room, BattleMessages.IDLE);
         } else {
-            byPlayer.remove(id);
             room.members.remove(id);
             room.members.get(room.host).ready = false;
             send(current.get(id), BattleMessages.IDLE);
-            broadcast(room, state(room), null, null);
+            broadcast(room, state(room));
         }
     }
 
@@ -311,13 +316,12 @@ public class RoomService {
         remove(room);
         for (UUID id : room.members.keySet()) results.put(id, new Retained(ended, now + TIMEOUT_MS));
         while (results.size() > MAX_RESULTS) results.pollFirstEntry();
-        broadcast(room, ended, null, null);
+        broadcast(room, ended);
         return result;
     }
 
     private void remove(GameRoom room) {
         rooms.remove(room.id, room);
-        for (var id : room.members.keySet()) byPlayer.remove(id, room);
         room.inputs.clear();
     }
 
@@ -328,6 +332,10 @@ public class RoomService {
     private Object state(GameRoom room, Set<UUID> online, UUID connecting) {
         if (room.world == null) return BattleMessages.waiting(room, online, connecting);
         return BattleMessages.running(room.id, room.latest, online);
+    }
+
+    private void broadcast(GameRoom room, Object message) {
+        broadcast(room, message, null, null);
     }
 
     private void broadcast(GameRoom room, Object message, String ordinaryMatch, PlayerConnection except) {

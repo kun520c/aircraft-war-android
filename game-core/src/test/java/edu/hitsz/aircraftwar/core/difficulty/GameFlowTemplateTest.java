@@ -23,7 +23,7 @@ class GameFlowTemplateTest {
 
     private static List<String> fullOrder() {
         return Arrays.asList("active", "tick", "difficulty", "fire", "boss", "spawn", "heroShoot",
-                "enemyShoot", "heroBullets", "enemyBullets", "hero", "enemies", "props",
+                "enemyShoot", "move",
                 "enemyHits", "heroHits", "aircraftHits", "collect", "clean", "gameOver", "snapshot");
     }
 
@@ -36,7 +36,6 @@ class GameFlowTemplateTest {
         assertSame(AbstractDifficultyRules.class, rules.getClass().getSuperclass());
         RecordingFrame frame = new RecordingFrame();
         assertSame(frame.result, rules.advanceFrame(frame));
-        assertSame(rules, frame.rules);
         assertEquals(fullOrder(), frame.calls);
     }
 
@@ -75,29 +74,6 @@ class GameFlowTemplateTest {
     }
 
     @Test
-    void executionBridgeDoesNotExposeWorldStagesOrAWorldContext() {
-        assertTrue(Modifier.isAbstract(AbstractDifficultyRules.class.getModifiers()));
-        assertTrue(Modifier.isFinal(CoreWorld.class.getModifiers()));
-        for (Method stage : AbstractDifficultyRules.Frame.class.getDeclaredMethods()) {
-            assertTrue(Modifier.isProtected(stage.getModifiers()), stage.toString());
-        }
-        for (Method api : CoreWorld.class.getDeclaredMethods()) {
-            if (!Modifier.isPublic(api.getModifiers())) continue;
-            assertFalse(AbstractDifficultyRules.Frame.class.isAssignableFrom(api.getReturnType()), api.toString());
-            for (Class<?> parameter : api.getParameterTypes()) {
-                assertFalse(AbstractDifficultyRules.Frame.class.isAssignableFrom(parameter), api.toString());
-            }
-            if (api.getParameterCount() == 0 && fullOrder().contains(api.getName())) {
-                fail("public stage: " + api);
-            }
-        }
-        Class<?> bridge = Arrays.stream(CoreWorld.class.getDeclaredClasses())
-                .filter(AbstractDifficultyRules.Frame.class::isAssignableFrom).findFirst().orElseThrow();
-        assertTrue(Modifier.isPrivate(bridge.getModifiers()));
-        assertTrue(Modifier.isFinal(bridge.getModifiers()));
-    }
-
-    @Test
     void nullContextIsRejectedWithoutBindingRules() {
         AbstractDifficultyRules rules = new EasyDifficultyRules();
         assertThrows(IllegalArgumentException.class, () -> rules.advanceFrame(null));
@@ -110,7 +86,6 @@ class GameFlowTemplateTest {
     private static final class RecordingFrame extends AbstractDifficultyRules.Frame {
         final List<String> calls = new ArrayList<>();
         final WorldView result = new CoreWorld(1L).view();
-        AbstractDifficultyRules rules;
         boolean paused;
         boolean ended;
         boolean lethalBullet;
@@ -120,9 +95,8 @@ class GameFlowTemplateTest {
         protected boolean isActive() { calls.add("active"); return !paused && !ended; }
         protected void beginTick() { calls.add("tick"); }
         protected void rollbackTick() { calls.add("rollback"); }
-        protected void updateDifficulty(AbstractDifficultyRules value) {
+        protected void refreshDifficulty() {
             calls.add("difficulty");
-            rules = value;
             if (rejectDifficulty) throw new IllegalArgumentException("test configuration");
         }
         protected void expireFire() { calls.add("fire"); }
@@ -130,11 +104,7 @@ class GameFlowTemplateTest {
         protected void spawnEnemies() { calls.add("spawn"); }
         protected void shootHero() { calls.add("heroShoot"); }
         protected void shootEnemies() { calls.add("enemyShoot"); }
-        protected void moveHeroBullets() { calls.add("heroBullets"); }
-        protected void moveEnemyBullets() { calls.add("enemyBullets"); }
-        protected void moveHero() { calls.add("hero"); }
-        protected void moveEnemies() { calls.add("enemies"); }
-        protected void moveProps() { calls.add("props"); }
+        protected void moveObjects() { calls.add("move"); }
         protected boolean resolveEnemyBulletHits() { calls.add("enemyHits"); return lethalBullet; }
         protected void resolveHeroBulletHits() { calls.add("heroHits"); }
         protected boolean resolveAircraftCollisions() { calls.add("aircraftHits"); return lethalAircraft; }

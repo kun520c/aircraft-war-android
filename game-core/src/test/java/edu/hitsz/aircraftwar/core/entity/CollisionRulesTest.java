@@ -9,7 +9,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CollisionRulesTest {
@@ -22,10 +22,13 @@ class CollisionRulesTest {
             int deltaX,
             int deltaY,
             boolean hit) {
-        FlyingObject left = collisionObject(leftKind);
-        FlyingObject right = collisionObject(rightKind);
-        left.setLocation(200, 200);
-        right.setLocation(200 + deltaX, 200 + deltaY);
+        if ("OddAircraft5x5".equals(leftKind)) {
+            assertEquals("OddAircraft7x7", rightKind);
+            assertGeometry(hit, 200, 200, 5, 5, 200 + deltaX, 200 + deltaY, 7, 7);
+            return;
+        }
+        FlyingObject left = new FlyingObject(DesktopKinds.fromShortName(leftKind), 200, 200);
+        FlyingObject right = new FlyingObject(DesktopKinds.fromShortName(rightKind), 200 + deltaX, 200 + deltaY);
         assertAll(
                 caseName,
                 () -> assertEquals(hit, left.crash(right), "left vs right"),
@@ -35,36 +38,22 @@ class CollisionRulesTest {
     @ParameterizedTest
     @CsvSource({"2147483647, -1", "-2147483648, 1"})
     void extremeCentersKeepCollisionSymmetricAndExcludeEdgeContact(int edge, int inward) {
-        FlyingObject left = FlyingObject.sizedAircraft(5, 5);
-        FlyingObject right = FlyingObject.sizedAircraft(7, 7);
-        left.setLocation(edge, edge);
-
-        right.setLocation(edge + 5 * inward, edge + inward);
-        assertTrue(left.crash(right), "left vs right overlap");
-        assertTrue(right.crash(left), "right vs left overlap");
-
-        right.setLocation(edge + 6 * inward, edge + inward);
-        assertFalse(left.crash(right), "left vs right horizontal contact");
-        assertFalse(right.crash(left), "right vs left horizontal contact");
-
-        right.setLocation(edge + 5 * inward, edge + 2 * inward);
-        assertFalse(left.crash(right), "left vs right vertical contact");
-        assertFalse(right.crash(left), "right vs left vertical contact");
+        assertGeometry(true, edge, edge, 5, 5, edge + 5 * inward, edge + inward, 7, 7);
+        assertGeometry(false, edge, edge, 5, 5, edge + 6 * inward, edge + inward, 7, 7);
+        assertGeometry(false, edge, edge, 5, 5, edge + 5 * inward, edge + 2 * inward, 7, 7);
     }
 
     @Test
     void largeWidthsAreAddedBeforeHalvingWithoutOverflow() {
-        FlyingObject left = FlyingObject.sizedAircraft(Integer.MAX_VALUE, 5);
-        FlyingObject right = FlyingObject.sizedAircraft(Integer.MAX_VALUE, 7);
-        left.setLocation(0, 200);
+        int width = Integer.MAX_VALUE;
+        assertGeometry(true, 0, 200, width, 5, width - 1, 200, width, 7);
+        assertGeometry(false, 0, 200, width, 5, width, 200, width, 7);
+    }
 
-        right.setLocation(Integer.MAX_VALUE - 1, 200);
-        assertTrue(left.crash(right));
-        assertTrue(right.crash(left));
-
-        right.setLocation(Integer.MAX_VALUE, 200);
-        assertFalse(left.crash(right));
-        assertFalse(right.crash(left));
+    private static void assertGeometry(boolean hit, int x, int y, int w, int h,
+            int otherX, int otherY, int otherW, int otherH) {
+        assertEquals(hit, Geometry.overlaps(x, y, w, h, true, otherX, otherY, otherW, otherH, true));
+        assertEquals(hit, Geometry.overlaps(otherX, otherY, otherW, otherH, true, x, y, w, h, true));
     }
 
     @ParameterizedTest
@@ -79,27 +68,10 @@ class CollisionRulesTest {
     }
 
     @Test
-    void sizedAircraftCarryNoImageKind() {
-        FlyingObject aircraft = FlyingObject.sizedAircraft(5, 5);
-        assertNull(aircraft.getKind());
-        assertTrue(aircraft.isAircraft());
-        assertEquals(5, aircraft.getWidth());
-        assertEquals(5, aircraft.getHeight());
+    void entitiesRequireAKind() {
+        assertThrows(IllegalArgumentException.class, () -> new FlyingObject(null, 0, 0));
+        assertTrue(new FlyingObject(EntityKind.HERO_AIRCRAFT, 0, 0).isAircraft());
         assertFalse(new FlyingObject(EntityKind.HERO_BULLET, 0, 0).isAircraft());
         assertFalse(new FlyingObject(EntityKind.FIRE_SUPPLY, 0, 0).isAircraft());
-    }
-
-    private static FlyingObject collisionObject(String kind) {
-        if ("OddAircraft5x5".equals(kind)) {
-            return FlyingObject.sizedAircraft(5, 5);
-        }
-        if ("OddAircraft7x7".equals(kind)) {
-            return FlyingObject.sizedAircraft(7, 7);
-        }
-        EntityKind entityKind = EntityKind.fromSimpleName(kind);
-        if (entityKind == null) {
-            throw new IllegalArgumentException("Unknown collision object " + kind);
-        }
-        return new FlyingObject(entityKind, 0, 0);
     }
 }

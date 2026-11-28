@@ -23,11 +23,7 @@ public final class GuestAccess {
 
     public static synchronized GuestAccess open(Context context, String baseUrl, String nickname)
             throws IOException, JSONException {
-        HttpUrl base = HttpUrl.get(baseUrl);
-        if (!base.username().isEmpty() || !base.password().isEmpty() || base.query() != null || base.fragment() != null) {
-            throw new IllegalArgumentException("需要不含凭据和查询参数的服务地址");
-        }
-        base = base.newBuilder().encodedPath("/").build();
+        HttpUrl base = serverUrl(baseUrl);
         File directory = context.getNoBackupFilesDir();
         File target = new File(directory, "aircraft-guest");
         if (target.exists()) {
@@ -39,7 +35,7 @@ public final class GuestAccess {
         JSONObject body = new JSONObject().put("nickname", nickname);
         Request request = new Request.Builder().url(base.newBuilder().encodedPath("/api/v2/guests").build())
                 .post(RequestBody.create(body.toString(), JSON)).build();
-        JSONObject guest = execute(request);
+        JSONObject guest = new JSONObject(execute(request));
         String id = guest.getString("playerId");
         String token = guest.getString("guestToken");
         File pending = new File(directory, "aircraft-guest.tmp");
@@ -56,15 +52,44 @@ public final class GuestAccess {
     }
 
     public JSONObject me() throws IOException, JSONException {
-        return execute(authorized("/api/v2/me").build());
+        return new JSONObject(execute(authorized("/api/v2/me").build()));
     }
 
     public long upload(PendingSolo row) throws IOException, JSONException {
         if (!playerId.equals(row.owner)) throw new IllegalStateException("成绩尚未绑定或属于另一游客");
         JSONObject body = new JSONObject().put("clientMatchId", row.matchId).put("difficulty", row.difficulty)
                 .put("score", row.score).put("finishedAtMs", row.finishedAtMs);
-        return execute(authorized("/api/v2/scores/solo").post(RequestBody.create(body.toString(), JSON)).build())
-                .getLong("recordId");
+        Request request = authorized("/api/v2/scores/solo").post(RequestBody.create(body.toString(), JSON)).build();
+        return new JSONObject(execute(request)).getLong("recordId");
+    }
+
+    /** 游客创建前也可以在后台查询公开榜。 */
+    public static JSONArray leaderboard(String baseUrl, String mode, String difficulty, int page, int size)
+            throws IOException, JSONException {
+        if (mode == null || difficulty == null) throw new IllegalArgumentException("榜单需要模式和难度");
+        HttpUrl url = scoresUrl(serverUrl(baseUrl), "/api/v2/leaderboards", mode, difficulty, page, size);
+        return new JSONArray(execute(new Request.Builder().url(url).build()));
+    }
+
+    /** mode 和 difficulty 可传 null，按保存的游客身份查询。 */
+    public JSONArray history(String mode, String difficulty, int page, int size) throws IOException, JSONException {
+        HttpUrl url = scoresUrl(base, "/api/v2/me/matches", mode, difficulty, page, size);
+        return new JSONArray(execute(authorized(url).build()));
+    }
+
+    private static HttpUrl serverUrl(String baseUrl) {
+        HttpUrl base = HttpUrl.get(baseUrl);
+        if (!base.username().isEmpty() || !base.password().isEmpty() || base.query() != null || base.fragment() != null) {
+            throw new IllegalArgumentException("需要不含凭据和查询参数的服务地址");
+        }
+        return base.newBuilder().encodedPath("/").build();
+    }
+
+    private static HttpUrl scoresUrl(HttpUrl base, String path, String mode, String difficulty, int page, int size) {
+        HttpUrl.Builder url = base.newBuilder().encodedPath(path);
+        if (mode != null) url.addQueryParameter("mode", mode);
+        if (difficulty != null) url.addQueryParameter("difficulty", difficulty);
+        return url.addQueryParameter("page", String.valueOf(page)).addQueryParameter("size", String.valueOf(size)).build();
     }
 
     WebSocket connect(WebSocketListener listener) {
@@ -72,13 +97,17 @@ public final class GuestAccess {
     }
 
     private Request.Builder authorized(String path) {
-        return new Request.Builder().url(base.newBuilder().encodedPath(path).build()).header("Authorization", "Bearer " + token);
+        return authorized(base.newBuilder().encodedPath(path).build());
     }
 
-    private static JSONObject execute(Request request) throws IOException, JSONException {
+    private Request.Builder authorized(HttpUrl url) {
+        return new Request.Builder().url(url).header("Authorization", "Bearer " + token);
+    }
+
+    private static String execute(Request request) throws IOException {
         try (Response response = CLIENT.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) throw new HttpFailure(response.code());
-            return new JSONObject(response.body().string());
+            return response.body().string();
         }
     }
 

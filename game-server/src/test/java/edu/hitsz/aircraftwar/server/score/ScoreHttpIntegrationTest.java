@@ -94,12 +94,16 @@ class ScoreHttpIntegrationTest extends MySqlIntegrationTest {
             for (var future : futures) {
                 var response = future.get(12, TimeUnit.SECONDS);
                 statuses.add(response.statusCode());
-                ids.add(json.readTree(response.body()).required("recordId").longValue());
+                var receipt = json.readTree(response.body());
+                assertThat(receipt.required("created").booleanValue()).isEqualTo(response.statusCode() == 201);
+                ids.add(receipt.required("recordId").longValue());
             }
             assertThat(statuses).containsExactlyInAnyOrder(201, 200, 200, 200, 200, 200, 200, 200);
             assertThat(ids).containsOnly(ids.getFirst());
             System.out.println("B10 SOLO concurrent statuses=" + statuses + " recordId=" + ids.getFirst());
         }
+        assertThat(count("match_score")).isOne();
+        assertThat(upload(a, body("same-id", "HARD", 331, TIME)).statusCode()).isEqualTo(409);
         assertThat(upload(b, input).statusCode()).isEqualTo(201);
         assertThat(count("match_score")).isEqualTo(2);
         assertThat(rows(a, HISTORY)).hasSize(1);

@@ -1,0 +1,25 @@
+// 从 game-server 按需运行。只给这项集成测试添加 Android 样例和 SDK。
+allprojects { project ->
+    if (project.name != 'game-server') return
+    project.afterEvaluate {
+        def sdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+        if (!sdk) throw new GradleException('请设置 ANDROID_HOME')
+        def platform = files(new File(sdk, 'platforms/android-36/android.jar'))
+        def query = sourceSets.create('androidQuery') {
+            java.srcDirs '../tools/android-query-test', '../android-app/app/src/main/java'
+            java.include '**/GuestAccess.java', '**/PendingSolo.java', '**/GuestQueryIntegrationTest.java'
+            compileClasspath += sourceSets.test.output + sourceSets.test.compileClasspath
+            runtimeClasspath += sourceSets.test.runtimeClasspath
+        }
+        dependencies {
+            androidQueryImplementation 'com.squareup.okhttp3:okhttp:4.12.0'
+            androidQueryCompileOnly platform
+        }
+        tasks.register('testAndroidQueries', Test) {
+            testClassesDirs = query.output.classesDirs
+            // 使用 Spring 测试依赖中的 Android JSON 实现。SDK 桩只提供 Context 类型。
+            classpath = query.runtimeClasspath + platform
+            useJUnitPlatform()
+        }
+    }
+}

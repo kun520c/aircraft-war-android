@@ -2,6 +2,7 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import edu.hitsz.aircraftwar.server.support.*;
+import edu.hitsz.aircraftwar.server.score.ScoreService;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.time.Duration;
 import java.util.*;
@@ -10,19 +11,29 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import static org.assertj.core.api.Assertions.*;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.*;
 
 @Timeout(70)
 class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
     @MockitoSpyBean RoomService rooms;
+    @MockitoSpyBean ScoreService scores;
 
     @Test void naturalBossVictoryMatchesBothScreensAndBothCommittedHistories() throws Exception {
         // 只固定随机种子。实际 40 ms 调度、普通档 HP、出场、伤害、碰撞和自动射击全部走生产入口。
         doAnswer(call -> call.<GameRoom>getArgument(0).createWorld(11)).when(rooms).newWorld(any());
         var a = createGuest("指挥");
-        var b = createGuest("僚机");
+        var b = createGuest("指挥");
+        assertThat(value(a, "playerId")).isNotEqualTo(value(b, "playerId"));
         String tokenA = value(a,"guestToken"), tokenB = value(b,"guestToken");
-        try (var host = new BattlePeer(http,json,port,tokenA); var peer = new BattlePeer(http,json,port,tokenB)) {
+        try (var lock = jdbc.getDataSource().getConnection();
+             var host = new BattlePeer(http,json,port,tokenA); var peer = new BattlePeer(http,json,port,tokenB)) {
+            lock.setAutoCommit(false);
+            try (var statement = lock.prepareStatement("SELECT player_id FROM guest_player WHERE player_id=? FOR UPDATE")) {
+                statement.setString(1, value(a, "playerId"));
+                try (var rows = statement.executeQuery()) {
+                    assertThat(rows.next()).isTrue();
+                }
+            }
             host.phase("IDLE"); peer.phase("IDLE");
             host.startWith(peer, "MEDIUM");
             var client = new BattleStateClient();
@@ -72,7 +83,15 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
             assertThat(end.required("leaderboardEligible").asBoolean()).isTrue();
             try (var recovered = new BattlePeer(http,json,port,tokenA)) {
                 assertThat(recovered.phase("ENDED")).isEqualTo(end);
+                verify(scores, timeout(3000)).saveCoop(argThat(result -> result.matchId().equals(match)));
+                // 写线程正在等待真实 MySQL 行锁。两席此时都能进入下一房并推进。
+                recovered.startWith(peer, "EASY");
+                var nextRoom = recovered.phase("RUNNING");
+                assertThat(nextRoom.required("matchId").asText()).isNotEqualTo(match);
+                assertThat(recovered.phase("RUNNING").required("tick").asLong()).isPositive();
+                assertThat(count("match_score")).isZero();
             }
+            lock.rollback();
             await().atMost(Duration.ofSeconds(6)).untilAsserted(() -> {
                 for (var pilot : List.of(a,b)) {
                     var response = send("/api/v2/me/matches","GET",BodyPublishers.noBody(),

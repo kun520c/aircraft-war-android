@@ -7,7 +7,7 @@ import edu.hitsz.aircraftwar.core.geometry.Geometry;
  * 一个可移动的实体。位置是中心点，速度、余量、冻结和减速都保存在实例上。
  *
  * <p>对应 {@code AbstractFlyingObject} 的 {@code setLocation}、{@code crash}、{@code move} 和 {@code forward}。
- * 宽高在构造时从 {@link EntityKind} 复制，或由人工命中盒直接给出。
+ * 宽高和碰撞类别均取自 {@link EntityKind}。
  * 不再懒加载图片，因此核心不依赖 AWT 和 {@code ImageManager}。
  * 这里只实现普通横向反向。精锐、王牌的钳制和 Boss、冲刺的专有位移不走这个方法。
  */
@@ -19,9 +19,6 @@ public class FlyingObject {
     private int locationY;
     private int speedX;
     private int speedY;
-    private final int width;
-    private final int height;
-    private final boolean aircraft;
     private final EntityKind kind;
 
     private boolean valid = true;
@@ -45,31 +42,8 @@ public class FlyingObject {
         this.locationY = locationY;
         this.speedX = speedX;
         this.speedY = speedY;
-        this.width = kind.width();
-        this.height = kind.height();
-        this.aircraft = kind.isAircraft();
     }
 
-    private FlyingObject(int width, int height) {
-        this.kind = null;
-        this.locationX = 0;
-        this.locationY = 0;
-        this.width = width;
-        this.height = height;
-        this.aircraft = true;
-    }
-
-    /**
-     * 人工飞机构造。M00A 用 5×5 和 7×7 锁住整数除法顺序，这两类没有图片。
-     */
-    public static FlyingObject sizedAircraft(int width, int height) {
-        if (width <= 0 || height <= 0) {
-            throw new IllegalArgumentException("width and height must be positive");
-        }
-        return new FlyingObject(width, height);
-    }
-
-    /** 合成命中盒没有种类；13 类真实实体返回自己的种类。 */
     public EntityKind getKind() {
         return kind;
     }
@@ -96,15 +70,15 @@ public class FlyingObject {
     }
 
     public int getWidth() {
-        return width;
+        return kind.width();
     }
 
     public int getHeight() {
-        return height;
+        return kind.height();
     }
 
     public boolean isAircraft() {
-        return aircraft;
+        return kind.isAircraft();
     }
 
     /** 对应 {@code setLocation(double, double)}，两个轴都向零截断。 */
@@ -118,14 +92,14 @@ public class FlyingObject {
         return Geometry.overlaps(
                 locationX,
                 locationY,
-                width,
-                height,
-                aircraft,
+                kind.width(),
+                kind.height(),
+                kind.isAircraft(),
                 other.locationX,
                 other.locationY,
-                other.width,
-                other.height,
-                other.aircraft);
+                other.kind.width(),
+                other.kind.height(),
+                other.kind.isAircraft());
     }
 
     /**
