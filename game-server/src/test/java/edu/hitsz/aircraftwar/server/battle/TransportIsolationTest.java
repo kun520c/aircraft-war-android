@@ -121,6 +121,26 @@ class TransportIsolationTest {
         assertThat(healthy.phase("RUNNING")).isEqualTo(next);
     }
 
+    @Test void replacementWhoseAcceptedFirstFrameFailsToSendBecomesOffline() throws Exception {
+        Guest id = guest();
+        Socket host = new Socket(guest(), false), original = new Socket(id, false);
+        original.phase("IDLE");
+        start(host, original);
+        Socket replacement = new Socket(id, true);
+        assertThat(replacement.entered.await(2, TimeUnit.SECONDS)).isTrue();
+        JsonNode online = host.phase("RUNNING");
+        assertThat(online.required("players").get(1).required("online").asBoolean()).isTrue();
+        release.countDown();
+        JsonNode offline = host.phase("RUNNING");
+        assertThat(offline.required("players").get(1).required("online").asBoolean()).isFalse();
+        original.send("PING");
+        handler.afterConnectionClosed(original.session, CloseStatus.NORMAL);
+        var fresh = new Socket(id, false);
+        assertThat(fresh.phase("RUNNING").required("matchId")).isEqualTo(online.required("matchId"));
+        fresh.send("PING");
+        assertThat(fresh.sent.poll(2, TimeUnit.SECONDS).required("type").asText()).isEqualTo("PONG");
+    }
+
     @Test void oldBlockedWritersOccupyPhysicalSlotsUntilTheyExit() throws Exception {
         Guest id = guest();
         List<Socket> blocked = new ArrayList<>();
