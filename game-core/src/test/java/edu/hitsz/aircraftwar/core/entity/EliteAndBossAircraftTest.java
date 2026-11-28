@@ -61,7 +61,7 @@ class EliteAndBossAircraftTest {
         assertEquals(-1, ace.getMoveDirection());
         assertEquals(70, new SuperEliteEnemyFactory(70, new ScriptedRandom(0.9)).createAircraft(1, 2).getHp());
 
-        BossEnemy boss = (BossEnemy) new BossEnemyFactory(new ScriptedRandom(0.9)).createAircraft(200, 100);
+        BossEnemy boss = new BossEnemyFactory(new ScriptedRandom(0.9)).createAircraft(200, 100);
         assertEquals(EntityKind.BOSS_ENEMY, boss.getKind());
         assertEquals(300, boss.getWidth());
         assertEquals(200, boss.getHeight());
@@ -141,7 +141,7 @@ class EliteAndBossAircraftTest {
         assertEquals(100, fan.get(1).getLocationX());
         assertEquals(110, fan.get(2).getLocationX());
 
-        BossEnemy boss = (BossEnemy) new BossEnemyFactory(new ScriptedRandom(0.9)).createAircraft(100, 200);
+        BossEnemy boss = new BossEnemyFactory(new ScriptedRandom(0.9)).createAircraft(100, 200);
         List<Bullet> ring = boss.shoot();
         assertEquals(20, ring.size());
         assertEquals(4, ring.get(0).getPower());

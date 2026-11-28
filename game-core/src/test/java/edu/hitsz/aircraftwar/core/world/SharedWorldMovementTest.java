@@ -85,6 +85,21 @@ class SharedWorldMovementTest {
     }
 
     @Test
+    void centeredPlayerFinishesInvincibilityAndStartsCooldownWithoutRestoringPosition() {
+        JoystickDirection center = JoystickDirection.fromAxes(0, 0);
+        world.step(Map.of(A, center), Map.of(A, center));
+        for (int i = 1; i < SharedWorld.DASH_DURATION; i++) world.step(Map.of(), Map.of());
+        double y = world.playerView(A).getY();
+        assertTrue(y < 685);
+        assertEquals(SharedWorld.DASH_INVINCIBLE_TICKS, world.playerView(A).getInvincibleTicks());
+        for (int i = 0; i < SharedWorld.DASH_INVINCIBLE_TICKS; i++) world.step(Map.of(), Map.of());
+        assertEquals(y, world.playerView(A).getY(), EPSILON);
+        assertEquals(SharedWorld.DASH_COOLDOWN, world.playerView(A).getCooldownTicks());
+        world.step(Map.of(), Map.of());
+        assertEquals(SharedWorld.DASH_COOLDOWN - 1, world.playerView(A).getCooldownTicks());
+    }
+
+    @Test
     void deadAndUnknownPlayersCannotMove() {
         world.step(Map.of(A, JoystickDirection.fromAxes(1, 0)), Map.of());
         world.applyDamage(A, 1000);

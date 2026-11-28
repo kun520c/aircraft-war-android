@@ -10,13 +10,10 @@ import java.util.List;
  * 三发散射，用于王牌敌机和拾取普通火力后的英雄。
  *
  * <p>对应桌面 {@code ScatterShootStrategy}。固定 3 发，横向速度依次是 -2、0、2。
- * 纵坐标和纵向速度与直射相同。英雄弹的横向出生偏移用
- * {@code (i * 2 - shootNum + 1) * 10}，得到 -20、0、20。
- * 敌弹用 {@code (i - 1) * 10}，得到 -10、0、10。
+ * 纵坐标和纵向速度与直射相同。英雄弹的横向间距为 20，敌弹为 10，均按左、中、右顺序生成。
  */
 public final class ScatterShootStrategy implements ShootStrategy {
     private final boolean hero;
-    private final int shootNum = 3;
 
     public ScatterShootStrategy(boolean hero) {
         this.hero = hero;
@@ -25,30 +22,12 @@ public final class ScatterShootStrategy implements ShootStrategy {
     @Override
     public List<Bullet> shoot(int locationX, int locationY, int speedY, int direction, int power) {
         List<Bullet> bullets = new ArrayList<>();
-        int x = locationX;
+        EntityKind kind = hero ? EntityKind.HERO_BULLET : EntityKind.ENEMY_BULLET;
+        int spacing = hero ? 20 : 10;
         int y = locationY + direction * 2;
-        int baseSpeedY = speedY + direction * 5;
-        for (int i = 0; i < shootNum; i++) {
-            int speedX = (i - 1) * 2;
-            Bullet bullet;
-            if (hero) {
-                bullet = new Bullet(
-                        EntityKind.HERO_BULLET,
-                        x + (i * 2 - shootNum + 1) * 10,
-                        y,
-                        speedX,
-                        baseSpeedY,
-                        power);
-            } else {
-                bullet = new Bullet(
-                        EntityKind.ENEMY_BULLET,
-                        x + (i - 1) * 10,
-                        y,
-                        speedX,
-                        baseSpeedY,
-                        power);
-            }
-            bullets.add(bullet);
+        int verticalSpeed = speedY + direction * 5;
+        for (int side = -1; side <= 1; side++) {
+            bullets.add(new Bullet(kind, locationX + side * spacing, y, side * 2, verticalSpeed, power));
         }
         return bullets;
     }

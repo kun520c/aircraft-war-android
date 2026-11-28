@@ -112,21 +112,20 @@ public final class HeroAircraft extends AbstractAircraft {
         }
         preDashX = getLocationX();
         preDashY = getLocationY();
-        isDashing = true;
         dashTicks = dashDuration;
     }
 
     public boolean isDashing() {
-        return isDashing;
+        return dashTicks > 0;
     }
 
     public boolean isInvincible() {
-        return isDashing || invincibleTicks > 0;
+        return isDashing() || invincibleTicks > 0;
     }
 
     /** 冲刺已经结束，并且无敌计数还大于 4。这个窗口里可以撞掉普通敌机。 */
     public boolean isPreRestoreInvincible() {
-        return !isDashing && invincibleTicks > invincibleTicksAtRestore;
+        return !isDashing() && invincibleTicks > invincibleTicksAtRestore;
     }
 
     public int getCooldownTicks() {
@@ -161,7 +160,6 @@ public final class HeroAircraft extends AbstractAircraft {
             }
             setLocation(getLocationX(), nextY);
             if (dashTicks == 0) {
-                isDashing = false;
                 invincibleTicks = invincibleDuration;
             }
             return;
@@ -186,7 +184,6 @@ public final class HeroAircraft extends AbstractAircraft {
     private int bloodCap;
     private int level;
     private int experience;
-    private boolean isDashing;
     private int dashTicks;
     private int invincibleTicks;
     private int preDashX;

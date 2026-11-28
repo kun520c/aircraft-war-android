@@ -109,11 +109,6 @@ public final class HardDifficultyRules extends AbstractDifficultyRules {
     }
 
     @Override
-    protected boolean hasBoss() {
-        return true;
-    }
-
-    @Override
     protected int bossScoreInterval() {
         return 120;
     }

@@ -125,7 +125,7 @@ public final class SharedWorld {
                 player.moveDirection = moves.getOrDefault(id, player.moveDirection);
                 if (dashes.containsKey(id)) startDash(player, dashes.get(id));
             }
-            advancePlayer(id, player);
+            advancePlayer(player);
         }
         spawnEnemiesAndBoss();
         for (TrackedEntity<AbstractAircraft> enemy : enemies) enemy.entity.forward();
@@ -162,13 +162,15 @@ public final class SharedWorld {
         player.dashTicks = DASH_DURATION;
     }
 
-    private void advancePlayer(UUID id, PlayerAircraft player) {
+    private void advancePlayer(PlayerAircraft player) {
         if (player.dashTicks > 0) {
             displace(player, player.dashDirection, DASH_DISTANCE);
             if (--player.dashTicks == 0) player.invincibleTicks = DASH_INVINCIBLE_TICKS;
             return;
         }
-        movePlayer(id, player.moveDirection);
+        if (!player.moveDirection.isCentered()) {
+            displace(player, player.moveDirection, DISTANCE_PER_STEP);
+        }
         if (player.invincibleTicks > 0) {
             if (--player.invincibleTicks == 0) player.cooldownTicks = DASH_COOLDOWN;
         } else if (player.cooldownTicks > 0) player.cooldownTicks--;

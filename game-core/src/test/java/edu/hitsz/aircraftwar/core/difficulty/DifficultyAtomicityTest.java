@@ -145,6 +145,22 @@ class DifficultyAtomicityTest {
         assertEquals(1, world.step().getTick());
     }
 
+    @Test
+    void compatibleApplyAndFrameRefreshPreserveDamageAndRejectEndedWorld() {
+        CoreWorld world = new CoreWorld(7L);
+        AbstractDifficultyRules rules = new MediumDifficultyRules();
+        rules.apply(world);
+        var hero = world.view().getHero();
+        world.addEnemyBullet(hero.getLocationX(), hero.getLocationY(), 0, 0, 17);
+        assertEquals(983, world.step().getHero().getHp());
+        rules.apply(world);
+        assertEquals(983, world.step().getHero().getHp());
+        world.addEnemyBullet(hero.getLocationX(), hero.getLocationY(), 0, 0, 1000);
+        assertTrue(world.step().isGameOver());
+        assertThrows(IllegalStateException.class, () -> rules.apply(world));
+        assertThrows(IllegalStateException.class, () -> rules.apply(new CoreWorld(8L)));
+    }
+
     private AbstractDifficultyRules changingCycle(int[] cycle) {
         return new AbstractDifficultyRules() {
             public Difficulty difficulty() { return Difficulty.HARD; }

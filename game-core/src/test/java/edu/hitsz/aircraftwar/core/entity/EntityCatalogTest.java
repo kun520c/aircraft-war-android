@@ -31,8 +31,7 @@ class EntityCatalogTest {
     void spriteDimensionsAndCategoriesMatchTheBaseline(
             String legacyClass, String imagePath, int width, int height) {
         assertTrue(imagePath.startsWith("src/images/") && imagePath.endsWith(".png"), imagePath);
-        EntityKind kind = EntityKind.fromLegacyClass(legacyClass);
-        assertEquals(legacyClass, kind.legacyClassName());
+        EntityKind kind = DesktopKinds.fromClass(legacyClass);
         assertEquals(width, kind.width(), "width");
         assertEquals(height, kind.height(), "height");
         assertEquals(categoryFromLegacyPackage(legacyClass), kind.category());
@@ -52,16 +51,16 @@ class EntityCatalogTest {
 
         assertEquals(13, rows.size());
         assertEquals(13, EntityKind.values().length);
-        Set<String> seen = new HashSet<String>();
+        Set<EntityKind> seen = new HashSet<>();
         for (String[] row : rows) {
             assertEquals(4, row.length);
-            EntityKind kind = EntityKind.fromLegacyClass(row[0]);
-            assertTrue(seen.add(row[0]), row[0]);
+            EntityKind kind = DesktopKinds.fromClass(row[0]);
+            assertTrue(seen.add(kind), row[0]);
             assertEquals(Integer.parseInt(row[2]), kind.width());
             assertEquals(Integer.parseInt(row[3]), kind.height());
         }
         for (EntityKind kind : EntityKind.values()) {
-            assertTrue(seen.contains(kind.legacyClassName()), kind.name());
+            assertTrue(seen.contains(kind), kind.name());
         }
     }
 

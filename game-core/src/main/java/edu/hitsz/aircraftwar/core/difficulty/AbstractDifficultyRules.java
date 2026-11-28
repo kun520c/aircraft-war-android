@@ -10,7 +10,7 @@ import edu.hitsz.aircraftwar.core.world.WorldView;
  * 三档难度共享的完整游戏流程模板与参数钩子。
  *
  * <p>{@link #advanceFrame(Frame)} 固定真实游戏阶段及致命碰撞的短路顺序；
- * {@link #apply(CoreWorld)} 固定参数安装与更新，子类只覆盖数值钩子。
+ * {@link CoreWorld#useDifficulty} 安装本局参数，活动帧只刷新周期和倍率。子类提供数值钩子。
  * 它不持有敌机、子弹或英雄，唯一的战场仍是 {@link CoreWorld}。
  *
  * <p>骨架顺序：首次安装静态参数，然后按当前递进刷新周期和倍率。
@@ -26,7 +26,6 @@ import edu.hitsz.aircraftwar.core.world.WorldView;
  */
 public abstract class AbstractDifficultyRules {
     private CoreWorld bound;
-    private boolean installed;
 
     public abstract Difficulty difficulty();
 
@@ -41,7 +40,7 @@ public abstract class AbstractDifficultyRules {
         if (frame.isActive()) {
             frame.beginTick();
             try {
-                frame.updateDifficulty(this);
+                frame.refreshDifficulty();
             } catch (RuntimeException failure) {
                 frame.rollbackTick();
                 throw failure;
@@ -52,11 +51,7 @@ public abstract class AbstractDifficultyRules {
             frame.spawnEnemies();
             frame.shootHero();
             frame.shootEnemies();
-            frame.moveHeroBullets();
-            frame.moveEnemyBullets();
-            frame.moveHero();
-            frame.moveEnemies();
-            frame.moveProps();
+            frame.moveObjects();
             if (!frame.resolveEnemyBulletHits()) {
                 frame.resolveHeroBulletHits();
                 if (!frame.resolveAircraftCollisions()) {
@@ -71,7 +66,7 @@ public abstract class AbstractDifficultyRules {
 
     /**
      * 跨包执行桥，不是外部世界操作 API。所有阶段仅 protected，无实体/世界读取方法。
-     * CoreWorld 的实现为私有内部类，实例只在 step 内交给 final 模板，不交给难度钩子。
+     * CoreWorld 独占上下文，只交给 final 的安装或帧方法。
      * 外部即使实现自己的上下文，也不能取得或推进任何 CoreWorld 的内部阶段。
      */
     public abstract static class Frame {
@@ -80,17 +75,13 @@ public abstract class AbstractDifficultyRules {
         protected abstract boolean isActive();
         protected abstract void beginTick();
         protected abstract void rollbackTick();
-        protected abstract void updateDifficulty(AbstractDifficultyRules rules);
+        protected abstract void refreshDifficulty();
         protected abstract void expireFire();
         protected abstract void spawnBoss();
         protected abstract void spawnEnemies();
         protected abstract void shootHero();
         protected abstract void shootEnemies();
-        protected abstract void moveHeroBullets();
-        protected abstract void moveEnemyBullets();
-        protected abstract void moveHero();
-        protected abstract void moveEnemies();
-        protected abstract void moveProps();
+        protected abstract void moveObjects();
         protected abstract boolean resolveEnemyBulletHits();
         protected abstract void resolveHeroBulletHits();
         protected abstract boolean resolveAircraftCollisions();
@@ -106,85 +97,82 @@ public abstract class AbstractDifficultyRules {
             throw new IllegalArgumentException("world");
         }
         if (bound == null) {
-            bindThroughWorld(world);
-            return;
-        }
-        if (bound != world) {
-            throw new IllegalStateException("difficulty rules belong to one world");
-        }
-        if (world.isGameOver()) {
-            throw new IllegalStateException("difficulty cannot be applied after game over");
-        }
-        applyParameters(world);
-    }
-
-    private void bindThroughWorld(CoreWorld world) {
-        // 先登记候选世界。useDifficulty 通过唯一绑定检查后回调 apply，此时只安装参数。
-        bound = world;
-        try {
             world.useDifficulty(this);
-        } finally {
-            if (!installed) {
-                bound = null;
-            }
+        } else {
+            refresh(world);
         }
     }
 
-    private void applyParameters(CoreWorld world) {
-        // 所有钩子和校验先完成；失败不能安装半套参数或占用规则实例。
-        int initialHeroHp = 0;
-        EnemySpawnProfile profile = null;
-        boolean boss = false;
-        int interval = 0;
-        int initialBossHp = 0;
-        double probability = 0;
-        if (!installed) {
-            initialHeroHp = heroMaxHp();
-            profile = spawnProfile();
-            boss = hasBoss();
-            interval = bossScoreInterval();
-            initialBossHp = bossHp();
-            probability = propProbability();
-            requirePositive(initialHeroHp, "hero hp");
-            requirePositive(interval, "boss interval");
-            requirePositive(initialBossHp, "boss hp");
-            if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
-                throw new IllegalArgumentException("prop probability must be between 0 and 1");
-            }
+    /** 只有 CoreWorld 可以构造 WorldFrame。成功后才发布规则归属。 */
+    public final void install(CoreWorld.WorldFrame frame) {
+        CoreWorld world = frame.world();
+        if (bound != null) {
+            throw new IllegalStateException("difficulty rules already bound");
         }
-        int step = difficultyStep(elapsedSeconds(world.getElapsedTicks()));
-        int spawnCycle = enemySpawnCycle(step);
-        int heroCycle = heroShootCycle(step);
-        int enemyCycle = enemyShootCycle(step);
-        double hpMultiplier = enemyHpMultiplier(step);
-        double speedMultiplier = enemySpeedMultiplier(step);
-        double bossMultiplier = bossHpMultiplier(world.getBossSpawnCount());
-        requirePositive(spawnCycle, "enemy spawn cycle");
-        requirePositive(heroCycle, "hero shoot cycle");
-        requirePositive(enemyCycle, "enemy shoot cycle");
-        requireFactor(hpMultiplier, "enemy hp multiplier");
-        requireFactor(speedMultiplier, "enemy speed multiplier");
-        requireFactor(bossMultiplier, "boss hp multiplier");
-        if (!installed) {
-            profile.validateHpMultiplier(hpMultiplier);
-            AbstractAircraft.scaledPositiveHitPoints(initialBossHp, bossMultiplier);
-            // 先清除开局手动倍率，避免新静态参数被旧倍率交叉校验；上述整套参数已验证。
-            world.setEnemySpawnMultipliers(1.0, 1.0);
-            world.setBossHpMultiplier(1.0);
-            world.setHeroHitPoints(initialHeroHp);
-            world.setEnemySpawnProfile(profile);
-            world.setBossRules(boss, interval, initialBossHp);
-            world.setPropDropProbability(probability);
-        } else {
-            world.validateEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
-            world.validateBossHpMultiplier(bossMultiplier);
+        int initialHeroHp = heroMaxHp();
+        EnemySpawnProfile profile = spawnProfile();
+        boolean boss = hasBoss();
+        int interval = bossScoreInterval();
+        int initialBossHp = bossHp();
+        double probability = propProbability();
+        requirePositive(initialHeroHp, "hero hp");
+        requirePositive(interval, "boss interval");
+        requirePositive(initialBossHp, "boss hp");
+        if (!Double.isFinite(probability) || probability < 0 || probability > 1) {
+            throw new IllegalArgumentException("prop probability must be between 0 and 1");
         }
-        world.setEnemySpawnCycle(spawnCycle);
-        world.setHeroShootCycle(heroCycle);
-        world.setEnemyShootCycle(enemyCycle);
-        world.setEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
-        world.setBossHpMultiplier(bossMultiplier);
-        installed = true;
+        DynamicParameters next = new DynamicParameters(world);
+        profile.validateHpMultiplier(next.hpMultiplier);
+        AbstractAircraft.scaledPositiveHitPoints(initialBossHp, next.bossMultiplier);
+        // 先清除开局手动倍率，避免新静态参数被旧倍率交叉校验；上述整套参数已验证。
+        world.setEnemySpawnMultipliers(1.0, 1.0);
+        world.setBossHpMultiplier(1.0);
+        world.setHeroHitPoints(initialHeroHp);
+        world.setEnemySpawnProfile(profile);
+        world.setBossRules(boss, interval, initialBossHp);
+        world.setPropDropProbability(probability);
+        next.writeTo(world);
+        bound = world;
+    }
+
+    public final void refresh(CoreWorld world) {
+        if (bound == null || bound != world || world.isGameOver()) {
+            throw new IllegalStateException("refresh requires the bound, open world");
+        }
+        DynamicParameters next = new DynamicParameters(world);
+        world.validateEnemySpawnMultipliers(next.hpMultiplier, next.speedMultiplier);
+        world.validateBossHpMultiplier(next.bossMultiplier);
+        next.writeTo(world);
+    }
+
+    /** 先读完并校验本步的值，再一起写入。 */
+    private final class DynamicParameters {
+        final int spawnCycle, heroCycle, enemyCycle;
+        final double hpMultiplier, speedMultiplier, bossMultiplier;
+
+        DynamicParameters(CoreWorld world) {
+            int step = difficultyStep(elapsedSeconds(world.getElapsedTicks()));
+            spawnCycle = enemySpawnCycle(step);
+            heroCycle = heroShootCycle(step);
+            enemyCycle = enemyShootCycle(step);
+            hpMultiplier = enemyHpMultiplier(step);
+            speedMultiplier = enemySpeedMultiplier(step);
+            bossMultiplier = bossHpMultiplier(world.getBossSpawnCount());
+            requirePositive(spawnCycle, "enemy spawn cycle");
+            requirePositive(heroCycle, "hero shoot cycle");
+            requirePositive(enemyCycle, "enemy shoot cycle");
+            requireFactor(hpMultiplier, "enemy hp multiplier");
+            requireFactor(speedMultiplier, "enemy speed multiplier");
+            requireFactor(bossMultiplier, "boss hp multiplier");
+        }
+
+        void writeTo(CoreWorld world) {
+            world.setEnemySpawnCycle(spawnCycle);
+            world.setHeroShootCycle(heroCycle);
+            world.setEnemyShootCycle(enemyCycle);
+            world.setEnemySpawnMultipliers(hpMultiplier, speedMultiplier);
+            world.setBossHpMultiplier(bossMultiplier);
+        }
     }
 
     /** 旧 {@code Game.getElapsedSeconds}。 */
@@ -284,7 +272,9 @@ public abstract class AbstractDifficultyRules {
 
     protected abstract int heroShootCycle(int difficultyStep);
 
-    protected abstract boolean hasBoss();
+    protected boolean hasBoss() {
+        return difficulty().isBossEnabled();
+    }
 
     protected abstract int bossScoreInterval();
 

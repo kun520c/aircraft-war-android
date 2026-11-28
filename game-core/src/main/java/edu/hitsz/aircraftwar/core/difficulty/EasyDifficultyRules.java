@@ -74,11 +74,6 @@ public final class EasyDifficultyRules extends AbstractDifficultyRules {
     }
 
     @Override
-    protected boolean hasBoss() {
-        return false;
-    }
-
-    @Override
     protected int bossScoreInterval() {
         return 100;
     }
