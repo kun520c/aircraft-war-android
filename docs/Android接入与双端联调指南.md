@@ -37,6 +37,19 @@ peer.move(0, 0); // 松开摇杆
 
 `send` 返回 true 表示本地 socket 已接受发送，服务端仍可返回 ERROR。`move` 和 `dash` 还要求本机已有活动 matchId。每条新连接从 seq=1 开始。前后台切换后若恢复 WAITING，要重新准备。恢复 RUNNING 时换上首帧世界，清空旧插值缓存。[协议和错误](通信协议与成绩接口.md)
 
+## 公开榜与本人历史
+
+在后台执行查询，页面自行将结果切回 UI 线程。首次启动可以直接请求匿名榜单。个人历史使用已保存的游客对象。
+
+```java
+JSONArray board = GuestAccess.leaderboard(BuildConfig.SERVER_BASE_URL, "COOP", "MEDIUM", 0, 20);
+GuestAccess guest = GuestAccess.open(context, BuildConfig.SERVER_BASE_URL, nickname);
+JSONArray recent = guest.history(null, null, 0, 20);
+JSONArray winsAndLosses = guest.history("COOP", "MEDIUM", 1, 20);
+```
+
+公开榜必填 mode、difficulty。历史的两个过滤条件都可省略。页码从 0 到 10000，每页 1～100 条，两者均返回顶层数组，末页之后用 `length() == 0` 判断。捕获 `GuestAccess.HttpFailure` 可读取 `status`，例如 401 检查原凭据与服务地址，400 检查参数。页面无需接触 token。心跳、生命周期及本地待传记录仍由页面和存储层管理。[实际查询与隔离服务测试](../tools/android-query-test/GuestQueryIntegrationTest.java)
+
 ## 共享 Core 与 API 26
 
 Android 和共享 Core 的编译目标都是 Java 11，设备端可调用的方法取决于 Android API。共享世界校验 matchId 使用 `String.codePoints()`，Android 从 API 24 起提供此方法。快照用防御性复制和只读列表。游客样例保存凭据用到 `File.toPath()` 和 `Files.move()`，两者从 API 26 起提供。本工程的 minSdk 为 26。Server 测试使用的 JDK 21 和 `java.net.http` 只在 JVM 上运行。[String API](https://developer.android.com/reference/java/lang/String#codePoints()) · [File API](https://developer.android.com/reference/java/io/File#toPath()) · [Files API](https://developer.android.com/reference/java/nio/file/Files#move(java.nio.file.Path,%20java.nio.file.Path,%20java.nio.file.CopyOption...))

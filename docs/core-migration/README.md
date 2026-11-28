@@ -1,14 +1,31 @@
 # 游戏核心与桌面迁移
 
-想知道“一次按键怎样变成位移、命中与分数”，可先从世界的游戏步读起。当前 `game-core` 与平台无关，JDK 21 以 Java 11 为目标编译。下半页的 M 系列保留提取这些规则时的设计、取证和回归记录。[模块架构](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/项目架构与模块边界.md) · [全部文档](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/docs/文档导航.md)
+从当前检出的 Core 跟踪一局游戏。单机 Core 以 Java 11 为编译目标。[模块架构](../项目架构与模块边界.md) · [文档导航](../文档导航.md)
 
-## 从当前源码读一局游戏
+## 从选难度跟到第一张快照
 
-1. **先看单机的一步。** 在 [CoreWorld](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java) 跟踪输入、生成、射击、移动、碰撞与清理，再用[主流程集成测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/GameFlowIntegrationTest.java)核对事件和结果。
-2. **比较单人和双人的状态归属。** [SharedWorld](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java)让两名玩家共享敌机和 Boss，各自保留移动、冲刺、生命与贡献。对照[双人战斗测试](https://github.com/kun520c/aircraft-war-android/blob/488e92c973b7c7c43ec701b8ad448bce40e68c53/game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedBattleTest.java)，看同一步的命中如何只结算一次。
-3. **再追规则参数。** [难度规则](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty)、[弹道策略](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/strategy)、[敌机工厂](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/factory)和[道具](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/prop)保留原版设计线索。查原始行为时可打开[只读 Swing 代码](../../legacy-desktop/src/edu/hitsz)和[桌面特征测试](../../tools/migration-baseline/README.md)。
+1. 新建 `CoreWorld(seed)`，例如选普通档时调用 `world.useDifficulty(new MediumDifficultyRules())`。在 `useDifficulty` 和 `AbstractDifficultyRules.install` 打断点。开局先读英雄 HP、生成配置、Boss 准入与掉率，再读本步的周期与倍率。验证全组成功后写入世界，规则记录所属世界。首次使用原有 `rules.apply(world)` 也会到达这个入口。删除的 `installed` 与绕回 `apply` 的调用都可从这里核对。[CoreWorld](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java) · [难度与帧模板](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java)
+2. 单步进入 `CoreWorld.step → advanceFrame`。暂停或终局时直接复制快照。活动帧先加 tick，再由 `WorldFrame.refreshDifficulty → rules.refresh` 更新周期和倍率。可在 tick 750 观察普通档敌机周期从 20 变为 19，英雄周期仍为 20。刷新失败会撤回本步 tick。已经失去的英雄 HP 会保留。
+3. 继续进入火力到期、Boss 和普通敌机生成、双方射击。看 `WorldFrame.moveObjects` 中的英雄弹、敌弹、英雄、敌机和道具依次移动，新弹在本步就改变坐标。接着看 `resolveEnemyBulletHits` 与 `resolveAircraftCollisions` 的返回值。致命敌弹会跳过英雄弹结算、机身碰撞和拾取，致命机身碰撞会跳过拾取。两条路径都会清除失效实体、判断终局，再复制 `WorldView`。单机击败 Boss 后还能再召唤，多人胜利由 `SharedWorld` 单独结算。[实际帧与短路测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/GameFlowIntegrationTest.java)
+
+在 `game-core/` 运行以下命令，可分别调试首次安装失败重试、逐帧时序和真实碰撞。
+
+```sh
+./gradlew test --tests '*DifficultyAtomicityTest' --tests '*DynamicShootCycleIntegrationTest' --tests '*GameFlowIntegrationTest'
+```
+
+## 玩法里的四种模式
+
+- **模板方法**由 `final advanceFrame` 固定顺序。Easy、Medium、Hard 的钩子实际改变 HP、生成和射击周期等数值。未安装难度的布景世界复用同一模板。
+- **工厂**由 `CoreWorld.spawnEnemies` 选敌机工厂后调用 `createAircraft`。Boss 工厂直接返回 `BossEnemy`。击毁后的道具由 `PropSimpleFactory` 创建。[工厂](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/factory)
+- **策略**由飞机的当前 `ShootStrategy` 决定弹道。拾取火力切换策略，火力到期后本步恢复直射。[射击策略](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/strategy)
+- **观察者**在 `CoreWorld.applyProp` 登记本次作用的敌机和敌弹，炸弹与冰冻道具在 `activate` 时通知接收者。[道具](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/prop) · [效果测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/prop/PropEffectTest.java)
+
+实体的宽高和类别从 `EntityKind` 取得。`FlyingObject.sizedAircraft` 已退役，桌面类名映射移到测试。原 CSV 的 24 条实体配对双向调用 `crash`，6 条人工奇数尺寸直接检验 `Geometry.overlaps`。单机冲刺状态由 `dashTicks > 0` 得出。联机的两个玩家各有位置、生命和分数，共享 Boss HP，玩家子弹保留 ownerPlayerId。[碰撞对照](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/entity/CollisionRulesTest.java) · [共享战场](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) · [双人战斗测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedBattleTest.java)
 
 ## 按问题查历史迁移证据
+
+早期账号版本的阅读入口固定在 [488e92c9 历史源码](https://github.com/kun520c/aircraft-war-android/tree/488e92c973b7c7c43ec701b8ad448bce40e68c53)。
 
 | 阶段 | 阅读入口 | 适合核对 |
 | --- | --- | --- |
