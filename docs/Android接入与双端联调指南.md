@@ -52,6 +52,8 @@ JSONArray winsAndLosses = guest.history("COOP", "MEDIUM", 1, 20);
 
 ## 共享 Core 与 API 26
 
+普通单机直接推进 Core。每 750 个有效步延长英雄射击周期，首次从 20 步变为 21 步，同时敌机从 20 步变为 19 步。暂停会停住单机计数。普通 COOP 也使用这一规则，两名玩家各自累计射击步数。联机页面直接绘制 `STATE.bullets`，通过 `ownerPlayerId` 识别玩家弹。这样首帧恢复和长局都会显示服务端实际发出的子弹。[射击边界与封顶](课程需求与验收范围.md)
+
 Android 和共享 Core 的编译目标都是 Java 11，设备端可调用的方法取决于 Android API。共享世界校验 matchId 使用 `String.codePoints()`，Android 从 API 24 起提供此方法。快照用防御性复制和只读列表。游客样例保存凭据用到 `File.toPath()` 和 `Files.move()`，两者从 API 26 起提供。本工程的 minSdk 为 26。Server 测试使用的 JDK 21 和 `java.net.http` 只在 JVM 上运行。[String API](https://developer.android.com/reference/java/lang/String#codePoints()) · [File API](https://developer.android.com/reference/java/io/File#toPath()) · [Files API](https://developer.android.com/reference/java/nio/file/Files#move(java.nio.file.Path,%20java.nio.file.Path,%20java.nio.file.CopyOption...))
 
 ## 单机成绩和本地归属

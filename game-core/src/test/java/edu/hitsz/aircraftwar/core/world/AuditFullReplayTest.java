@@ -49,7 +49,7 @@ class AuditFullReplayTest {
         assertFalse(left.isGameOver());
         assertTrue(sawDash);
         assertTrue(left.view().getHeroStatus().getLevel() > 0);
-        assertEquals(difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 20 : 16,
+        assertEquals(difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 22 : 16,
                 left.getHeroShootCycle());
         assertEquals(difficulty == Difficulty.EASY ? 24 : difficulty == Difficulty.MEDIUM ? 18 : 12,
                 left.getEnemyShootCycle());

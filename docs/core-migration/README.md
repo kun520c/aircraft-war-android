@@ -5,13 +5,15 @@
 ## 从选难度跟到第一张快照
 
 1. 新建 `CoreWorld(seed)`，例如选普通档时调用 `world.useDifficulty(new MediumDifficultyRules())`。在 `useDifficulty` 和 `AbstractDifficultyRules.install` 打断点。开局先读英雄 HP、生成配置、Boss 准入与掉率，再读本步的周期与倍率。验证全组成功后写入世界，规则记录所属世界。首次使用原有 `rules.apply(world)` 也会到达这个入口。删除的 `installed` 与绕回 `apply` 的调用都可从这里核对。[CoreWorld](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/CoreWorld.java) · [难度与帧模板](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/difficulty/AbstractDifficultyRules.java)
-2. 单步进入 `CoreWorld.step → advanceFrame`。暂停或终局时直接复制快照。活动帧先加 tick，再由 `WorldFrame.refreshDifficulty → rules.refresh` 更新周期和倍率。可在 tick 750 观察普通档敌机周期从 20 变为 19，英雄周期仍为 20。刷新失败会撤回本步 tick。已经失去的英雄 HP 会保留。
+2. 单步进入 `CoreWorld.step → advanceFrame`。暂停或终局时直接复制快照。活动帧先加 tick，再由 `WorldFrame.refreshDifficulty → rules.refresh` 更新周期和倍率。普通档在第 750 步从英雄/敌机 20/20 变为 21/19。刷新保留已损失的 HP 和已累计的射击计数。刷新失败会撤回本步 tick。
 3. 继续进入火力到期、Boss 和普通敌机生成、双方射击。看 `WorldFrame.moveObjects` 中的英雄弹、敌弹、英雄、敌机和道具依次移动，新弹在本步就改变坐标。接着看 `resolveEnemyBulletHits` 与 `resolveAircraftCollisions` 的返回值。致命敌弹会跳过英雄弹结算、机身碰撞和拾取，致命机身碰撞会跳过拾取。两条路径都会清除失效实体、判断终局，再复制 `WorldView`。单机击败 Boss 后还能再召唤，多人胜利由 `SharedWorld` 单独结算。[实际帧与短路测试](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/GameFlowIntegrationTest.java)
 
-在 `game-core/` 运行以下命令，可分别调试首次安装失败重试、逐帧时序和真实碰撞。
+普通 SOLO 和 COOP 都从 `MediumDifficultyRules` 取值。静止单机英雄在第 740 步发射，第 749、750、760 步分别累计 9、10、20，第 761 步发射一轮并在当步由 y=683 移至 678。共享战场两席各自计数。共享测试用场外静止敌机占满生成名额，在第 500 步观察默认 Boss 出场，再错开两席的射击资格，观察到 A 在第 740、761 步发射，B 在第 751 步发射。这是直接推进 `SharedWorld.step` 的领域测试。真实双 WebSocket 自然终局由 Server 测试另行验证。[单机时序](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/difficulty/DynamicShootCycleIntegrationTest.java) · [共享两席时序](../../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedBattleTest.java)
+
+在 `game-core/` 运行以下命令，可调试首次安装失败重试、逐帧射击与真实碰撞。
 
 ```sh
-./gradlew test --tests '*DifficultyAtomicityTest' --tests '*DynamicShootCycleIntegrationTest' --tests '*GameFlowIntegrationTest'
+./gradlew test --tests '*DifficultyAtomicityTest' --tests '*DynamicShootCycleIntegrationTest' --tests '*SharedBattleTest' --tests '*GameFlowIntegrationTest'
 ```
 
 ## 玩法里的四种模式
@@ -25,7 +27,7 @@
 
 ## 按问题查历史迁移证据
 
-早期账号版本的阅读入口固定在 [488e92c9 历史源码](https://github.com/kun520c/aircraft-war-android/tree/488e92c973b7c7c43ec701b8ad448bce40e68c53)。
+M/B/R 报告和验收数量对应各自阶段。M10～M12 记录的普通英雄固定 20 属于旧版，现行数值与原页依据见[课程需求与验收范围](../课程需求与验收范围.md)。早期账号版见[488e92c9 历史源码](https://github.com/kun520c/aircraft-war-android/tree/488e92c973b7c7c43ec701b8ad448bce40e68c53)。
 
 | 阶段 | 阅读入口 | 适合核对 |
 | --- | --- | --- |
