@@ -240,6 +240,29 @@ final class SoloAudio {
 
 按实验四第 2～5、7～11、14～16 页实现 `SQLiteOpenHelper → 成绩 DAO → 排行榜页面/ListView 和自定义 Adapter`。`acceptResult` 收到的 `PendingSolo` 已有 `matchId`、`difficulty`、`score`、`finishedAtMs`、可空的 `owner`。由你实现 `insertOnce`、`listByScore` 和按本地记录键删除。SQLite 给对局键加唯一约束；同一终局重绘、重入或重试均复用原对象。将来用于补传的归属和回执也存入同一行。页面只通过 DAO 访问成绩。[桌面 DAO 对照](../legacy-desktop/src/edu/hitsz/dao) · [PendingSolo](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSolo.java)
 
+`SQLiteOpenHelper.onCreate` 中调用下面的 `LocalScores.create(db)`。终局回调把同一个 `round.result` 和展示名传给数据库线程的 `LocalScores.saveOnce(helper.getWritableDatabase(), result, name)`。一次 SQL 写入完整记录，重复交付同一局仍只有一行。结束后通过 DAO 查询再刷新页面。
+
+```java
+import android.database.sqlite.SQLiteDatabase;
+import edu.hitsz.aircraftwar.android.network.PendingSolo;
+
+final class LocalScores {
+    static void create(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE local_solo (client_match_id TEXT PRIMARY KEY NOT NULL, " +
+                "display_name TEXT NOT NULL, difficulty TEXT NOT NULL, score INTEGER NOT NULL, " +
+                "finished_at_ms INTEGER NOT NULL, owner TEXT, server_record_id INTEGER)");
+    }
+
+    static void saveOnce(SQLiteDatabase db, PendingSolo result, String name) {
+        db.execSQL("INSERT INTO local_solo (client_match_id, display_name, difficulty, score, " +
+                "finished_at_ms, owner) SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS " +
+                "(SELECT 1 FROM local_solo WHERE client_match_id = ?)",
+                new Object[]{result.matchId, name, result.difficulty, result.score,
+                        result.finishedAtMs, result.owner, result.matchId});
+    }
+}
+```
+
 在数据库工作线程提交本地事务，成功后再通知主线程刷新榜单、跳转；失败保留原键和结果以便重试。SQLite 查询按分数降序，同分可按完成时间、稳定主键排序。先断网完成两局不同分数，核对顺序，杀进程再进榜，删除一条并重启，确认只剩另一条。到这一步，前四次课程内容已有端到端的演示路径。
 
 ## 过程提交、同步与课程材料
@@ -279,4 +302,3 @@ git log --all --graph --decorate --oneline
 3. **共享战场。** RUNNING 完整帧整份替换，按 `playerId` 着色，普通敌机和独立 `boss` 分别绘制。客户端只交 `move(x,y)` 方向和 `dash()`，松手 `move(0,0)`；同一 matchId 的权威 tick、HP、得分和结算来自服务端。掉线后按首帧重建，WAITING 重新准备，自愿退出发送 LEAVE 后再关闭。每个页面只持有一个活动连接。[双客户端实连样例](../tools/android-query-test/BattleLinkIntegrationTest.java)
 4. **在线榜与个人历史。** `GuestAccess.leaderboard(baseUrl, "COOP", "MEDIUM", 0, 20)` 查公开榜，`guest.history("COOP", null, 0, 20)` 分页查本人。同一自然终局双方历史均找到该 `matchId` 后才确认落库。中止只展示原因。[查询样例](../tools/android-query-test/GuestQueryIntegrationTest.java)
 5. **离线补传。** 本地未绑定的 SOLO 用 `row.bind(guest.playerId)` 返回值先入 DAO 事务，再 `guest.upload(bound)`。超时、503 或回执未存时复用原游客、原键和原内容。首次 201、重放 200 取得同一 `recordId`，409 保留冲突。COOP 由服务端入库。最终用两台设备核对同一 Boss、断线恢复和两条本人历史，再断网打一局验证本地榜、重启与幂等补传。[网络样例源码](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network) · [协议](通信协议与成绩接口.md)
-
