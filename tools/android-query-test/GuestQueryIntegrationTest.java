@@ -21,6 +21,23 @@ class GuestQueryIntegrationTest extends MySqlIntegrationTest {
     @TempDir Path privateFiles;
     @MockitoSpyBean ScoreController controller;
 
+    @Test void invalidStoredCredentialsAndNonRootAddressesAreReportedBeforeCreatingAGuest() throws Exception {
+        var context = mock(Context.class);
+        when(context.getNoBackupFilesDir()).thenReturn(privateFiles.toFile());
+        String base = "http://127.0.0.1:" + port;
+        assertThatIllegalArgumentException().isThrownBy(() -> GuestAccess.open(context, base + "/wrong", "飞行员"));
+        var pilot = GuestAccess.open(context, base, "飞行员");
+        assertThat(GuestAccess.open(context, base + "/", "其他").me().getString("playerId")).isEqualTo(pilot.playerId);
+        Path saved = privateFiles.resolve("aircraft-guest");
+        try (var out = new java.io.DataOutputStream(Files.newOutputStream(saved))) {
+            out.writeUTF(base + "/");
+            out.writeUTF(pilot.playerId);
+            out.writeUTF("");
+        }
+        assertThatIOException().isThrownBy(() -> GuestAccess.open(context, base, "飞行员"));
+        assertThat(count("guest_player")).isOne();
+    }
+
     @Test void anonymousBoardAndStoredGuestHistoryUseActualHttpAndMysql() throws Exception {
         String base = "http://127.0.0.1:" + port;
         AtomicInteger anonymousRequests = new AtomicInteger();

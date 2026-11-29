@@ -42,7 +42,7 @@ class AuditCombatBoundaryTest {
         assertEquals(0, death.getScore());
         assertEquals(1, death.getEnemies().size());
         assertEquals(1, death.getProps().size());
-        assertEquals(List.of(WorldEventType.GAME_OVER), types(death));
+        assertEquals(List.of(WorldEventType.BULLET_HIT, WorldEventType.GAME_OVER), types(death));
     }
 
     @Test
@@ -94,6 +94,7 @@ class AuditCombatBoundaryTest {
         assertTrue(first.getEnemyBullets().isEmpty());
         assertEquals(1, first.getHeroBullets().size());
         assertEquals(List.of(WorldEventType.BOMB, WorldEventType.PROP_COLLECTED), types(first));
+        assertEquals(EntityKind.BOMB_SUPPLY, first.getEvents().get(1).getPropKind());
         world.placeProp(PropSimpleFactory.Type.BOMB, 256, 682);
         assertEquals(30, world.step().getScore());
         assertEquals(1, world.view().getEnemies().get(0).getHp());

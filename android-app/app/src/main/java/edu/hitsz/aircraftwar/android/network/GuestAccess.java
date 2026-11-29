@@ -4,6 +4,7 @@ import android.content.Context;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.UUID;
 import okhttp3.*;
 import org.json.*;
 
@@ -29,7 +30,15 @@ public final class GuestAccess {
         if (target.exists()) {
             try (DataInputStream input = new DataInputStream(new FileInputStream(target))) {
                 if (!input.readUTF().equals(base.toString())) throw new IOException("保存的游客属于另一服务地址");
-                return new GuestAccess(base, input.readUTF(), input.readUTF());
+                String id = input.readUTF();
+                String savedToken = input.readUTF();
+                try {
+                    if (!UUID.fromString(id).toString().equals(id) || !savedToken.matches("[A-Za-z0-9_-]{43}")
+                            || input.read() != -1) throw new IOException("保存的游客凭据损坏");
+                } catch (IllegalArgumentException invalidId) {
+                    throw new IOException("保存的游客 ID 无效");
+                }
+                return new GuestAccess(base, id, savedToken);
             }
         }
         JSONObject body = new JSONObject().put("nickname", nickname);
@@ -79,10 +88,11 @@ public final class GuestAccess {
 
     private static HttpUrl serverUrl(String baseUrl) {
         HttpUrl base = HttpUrl.get(baseUrl);
-        if (!base.username().isEmpty() || !base.password().isEmpty() || base.query() != null || base.fragment() != null) {
-            throw new IllegalArgumentException("需要不含凭据和查询参数的服务地址");
+        if (!base.username().isEmpty() || !base.password().isEmpty() || !"/".equals(base.encodedPath())
+                || base.query() != null || base.fragment() != null) {
+            throw new IllegalArgumentException("服务地址只填写 HTTP(S) 协议、主机和端口");
         }
-        return base.newBuilder().encodedPath("/").build();
+        return base;
     }
 
     private static HttpUrl scoresUrl(HttpUrl base, String path, String mode, String difficulty, int page, int size) {

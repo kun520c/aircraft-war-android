@@ -1,20 +1,15 @@
 package edu.hitsz.aircraftwar.core.difficulty;
 
 import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.LogicField;
 import edu.hitsz.aircraftwar.core.world.EnemySpawnProfile;
-import java.util.Objects;
 
-/** 只读取旧难度的数值钩子，不创建单英雄世界、不绑定 CoreWorld。每局独占。 */
+/** 读取与单机相同的难度数值钩子，不创建单英雄世界、不绑定 CoreWorld。每局独占。 */
 public final class SharedBattleRules {
     private final AbstractDifficultyRules rules;
 
     public SharedBattleRules(Difficulty difficulty) {
-        switch (Objects.requireNonNull(difficulty, "difficulty")) {
-            case EASY: rules = new EasyDifficultyRules(); break;
-            case MEDIUM: rules = new MediumDifficultyRules(); break;
-            case HARD: rules = new HardDifficultyRules(); break;
-            default: throw new IllegalArgumentException("difficulty");
-        }
+        rules = AbstractDifficultyRules.create(difficulty);
     }
 
     public Difficulty difficulty() { return rules.difficulty(); }
@@ -31,6 +26,6 @@ public final class SharedBattleRules {
 
     private int progression(long tick) {
         // 饱和逻辑秒数，避免长局计时转 int 回绕；不使用墙钟或静态随机源。
-        return rules.difficultyStep((int) Math.min(Integer.MAX_VALUE, tick / 25));
+        return rules.difficultyStep((int) Math.min(Integer.MAX_VALUE, tick / (1000 / LogicField.STEP_MILLIS)));
     }
 }

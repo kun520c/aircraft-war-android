@@ -585,7 +585,7 @@ public final class CoreWorld {
         }
 
         @Override
-        protected boolean resolveEnemyBulletHits() { return CoreWorld.this.resolveEnemyBulletHits(); }
+        protected boolean resolveEnemyBulletHits() { return CoreWorld.this.resolveEnemyBulletHits(events); }
 
         @Override
         protected void resolveHeroBulletHits() { CoreWorld.this.resolveHeroBulletHits(events); }
@@ -738,9 +738,9 @@ public final class CoreWorld {
 
     /**
      * 对应 {@code Game.resolveEnemyBulletHits}。
-     * 已失效的敌弹跳过。命中后按威力扣血并让该弹失效；英雄死亡则不再看后续敌弹。
+     * 已失效的敌弹跳过。碰到英雄会消耗敌弹并产生一次命中事件。无敌时免伤，致死时结束本步碰撞。
      */
-    private boolean resolveEnemyBulletHits() {
+    private boolean resolveEnemyBulletHits(List<WorldEvent> events) {
         for (Bullet bullet : enemyBullets) {
             if (bullet.notValid() || !hero.crash(bullet)) {
                 continue;
@@ -749,6 +749,7 @@ public final class CoreWorld {
                 hero.decreaseHp(bullet.getPower());
             }
             bullet.vanish();
+            events.add(event(WorldEventType.BULLET_HIT));
             if (hero.notValid()) {
                 return true;
             }
@@ -890,7 +891,7 @@ public final class CoreWorld {
                 continue;
             }
             applyProp(prop, events);
-            events.add(event(WorldEventType.PROP_COLLECTED));
+            events.add(WorldEvent.propCollected(nextEventId++, elapsedTicks, prop.getKind()));
             prop.vanish();
         }
     }

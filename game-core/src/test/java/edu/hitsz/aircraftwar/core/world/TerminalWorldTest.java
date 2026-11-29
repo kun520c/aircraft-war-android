@@ -14,7 +14,9 @@ class TerminalWorldTest {
         world.setHeroHitPoints(100);
         world.setPaused(false);
         world.addEnemyBullet(256, 685, 0, 0, 20);
-        world.step();
+        WorldView hit = world.step();
+        assertEquals(1, hit.getEvents().size());
+        assertEquals(WorldEventType.BULLET_HIT, hit.getEvents().get(0).getType());
         assertThrows(IllegalStateException.class, () -> world.setHeroHitPoints(100));
         world.setPaused(true);
         assertThrows(IllegalStateException.class, () -> world.setHeroHitPoints(100));

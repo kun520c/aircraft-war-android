@@ -1,19 +1,22 @@
 package edu.hitsz.aircraftwar.android.network;
 
-import java.io.IOException;
+import java.util.concurrent.Executor;
 import okhttp3.*;
 import org.json.*;
 
-/** 同一对象可 reconnect；监听者收到的回调位于网络线程，渲染由 Activity 切回 UI 线程。 */
+/** 同一对象可重连。可传入主线程或其他串行执行器，使过期连接已排队的回调也失效。 */
 public final class BattleLink {
     public interface Listener {
         void state(JSONObject message, boolean first);
         void disconnected();
+        /** 0 表示未取得该状态。保留无参回调以兼容已有监听器。 */
+        default void disconnected(int httpStatus, int closeCode) { disconnected(); }
         void error(JSONObject message);
     }
 
     private final GuestAccess guest;
     private final Listener listener;
+    private final Executor callbacks;
     private WebSocket socket;
     private boolean first;
     private long seq;
@@ -21,6 +24,12 @@ public final class BattleLink {
     private long tick;
 
     public BattleLink(GuestAccess guest, Listener listener) {
+        this(guest, listener, Runnable::run);
+    }
+
+    /** callbacks 必须按提交顺序执行，例如 Context.getMainExecutor()。 */
+    public BattleLink(GuestAccess guest, Listener listener, Executor callbacks) {
+        this.callbacks = callbacks;
         this.guest = guest;
         this.listener = listener;
     }
@@ -31,30 +40,42 @@ public final class BattleLink {
         seq = 0;
         socket = guest.connect(new WebSocketListener() {
             @Override public void onMessage(WebSocket source, String text) {
-                synchronized (BattleLink.this) {
-                    if (source != socket) return;
-                    try {
-                        JSONObject message = new JSONObject(text);
-                        String type = message.getString("type");
-                        if ("STATE".equals(type)) {
-                            if (!acceptState(message)) return;
-                            boolean baseline = first;
-                            first = false;
-                            listener.state(message, baseline);
-                        } else if (first) {
-                            throw new JSONException("缺少首条 STATE");
-                        } else if ("ERROR".equals(type)) {
-                            listener.error(message);
-                        }
-                    } catch (JSONException invalid) {
-                        source.close(1002, "Invalid battle frame");
-                    }
-                }
+                callbacks.execute(() -> receive(source, text));
             }
-            @Override public void onFailure(WebSocket source, Throwable failure, Response response) { lost(source); }
-            @Override public void onClosing(WebSocket source, int code, String reason) { source.close(code, null); }
-            @Override public void onClosed(WebSocket source, int code, String reason) { lost(source); }
+
+            @Override public void onFailure(WebSocket source, Throwable failure, Response response) {
+                int status = response == null ? 0 : response.code();
+                callbacks.execute(() -> lost(source, status, 0));
+            }
+
+            @Override public void onClosing(WebSocket source, int code, String reason) {
+                source.close(1000, null);
+            }
+
+            @Override public void onClosed(WebSocket source, int code, String reason) {
+                callbacks.execute(() -> lost(source, 0, code));
+            }
         });
+    }
+
+    private synchronized void receive(WebSocket source, String text) {
+        if (source != socket) return;
+        try {
+            JSONObject message = new JSONObject(text);
+            String type = message.getString("type");
+            if ("STATE".equals(type)) {
+                if (!acceptState(message)) return;
+                boolean baseline = first;
+                first = false;
+                listener.state(message, baseline);
+            } else if (first) {
+                throw new JSONException("缺少首条 STATE");
+            } else if ("ERROR".equals(type)) {
+                listener.error(message);
+            }
+        } catch (JSONException invalid) {
+            source.close(1002, "Invalid battle frame");
+        }
     }
 
     private boolean acceptState(JSONObject message) throws JSONException {
@@ -86,11 +107,11 @@ public final class BattleLink {
         return true;
     }
 
-    private synchronized void lost(WebSocket source) {
+    private synchronized void lost(WebSocket source, int httpStatus, int closeCode) {
         if (source != socket) return;
         socket = null;
         matchId = null;
-        listener.disconnected();
+        listener.disconnected(httpStatus, closeCode);
     }
 
     public synchronized boolean send(String type, JSONObject fields) throws JSONException {

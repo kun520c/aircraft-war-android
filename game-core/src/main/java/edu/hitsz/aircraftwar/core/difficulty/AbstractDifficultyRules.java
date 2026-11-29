@@ -1,6 +1,7 @@
 package edu.hitsz.aircraftwar.core.difficulty;
 
 import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.LogicField;
 import edu.hitsz.aircraftwar.core.entity.AbstractAircraft;
 import edu.hitsz.aircraftwar.core.world.CoreWorld;
 import edu.hitsz.aircraftwar.core.world.EnemySpawnProfile;
@@ -26,6 +27,16 @@ import edu.hitsz.aircraftwar.core.world.WorldView;
  */
 public abstract class AbstractDifficultyRules {
     private CoreWorld bound;
+
+    /** 为一局游戏创建独立的规则实例，可直接传给 CoreWorld.useDifficulty。 */
+    public static AbstractDifficultyRules create(Difficulty difficulty) {
+        switch (difficulty) {
+            case EASY: return new EasyDifficultyRules();
+            case MEDIUM: return new MediumDifficultyRules();
+            case HARD: return new HardDifficultyRules();
+            default: throw new IllegalArgumentException("difficulty");
+        }
+    }
 
     public abstract Difficulty difficulty();
 
@@ -180,7 +191,7 @@ public abstract class AbstractDifficultyRules {
         if (elapsedTicks < 0) {
             throw new IllegalArgumentException("elapsed ticks must not be negative: " + elapsedTicks);
         }
-        return (int) (elapsedTicks * 40L / 1000L);
+        return (int) ((long) elapsedTicks * LogicField.STEP_MILLIS / 1000L);
     }
 
     public final EnemySpawnProfile getSpawnProfile() {

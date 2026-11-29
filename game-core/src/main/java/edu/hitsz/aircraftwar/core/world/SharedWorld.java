@@ -25,7 +25,7 @@ import java.util.UUID;
  * 本类不持有连接、锁、调度器或网络引用；所有实体和 Random 都属于本局。
  */
 public final class SharedWorld {
-    public static final int STEP_MILLIS = 40;
+    public static final int STEP_MILLIS = LogicField.STEP_MILLIS;
     public static final double BASE_SPEED_PER_SECOND = 240.0;
     public static final int BOSS_DEADLINE_TICKS = 500; // 20 秒兜底，不会因未得分而永不出场。
     public static final int EASY_DURATION_TICKS = 1500; // 60 个逻辑秒。

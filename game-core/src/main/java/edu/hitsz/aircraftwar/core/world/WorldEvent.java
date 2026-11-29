@@ -1,5 +1,7 @@
 package edu.hitsz.aircraftwar.core.world;
 
+import edu.hitsz.aircraftwar.core.entity.EntityCategory;
+import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import java.util.Objects;
 
 /**
@@ -11,7 +13,19 @@ public final class WorldEvent {
     private final int tick;
     private final WorldEventType type;
 
+    private final EntityKind propKind;
+
     public WorldEvent(int eventId, int tick, WorldEventType type) {
+        this(eventId, tick, type, null);
+    }
+
+    /** 生成带道具类型的拾取事件，便于消费者区分炸弹与普通拾取音效。 */
+    public static WorldEvent propCollected(int eventId, int tick, EntityKind kind) {
+        if (kind == null || kind.category() != EntityCategory.PROP) throw new IllegalArgumentException("prop kind");
+        return new WorldEvent(eventId, tick, WorldEventType.PROP_COLLECTED, kind);
+    }
+
+    private WorldEvent(int eventId, int tick, WorldEventType type, EntityKind propKind) {
         if (eventId <= 0) {
             throw new IllegalArgumentException("event id must be positive: " + eventId);
         }
@@ -21,6 +35,7 @@ public final class WorldEvent {
         this.eventId = eventId;
         this.tick = tick;
         this.type = type;
+        this.propKind = propKind;
     }
 
     public int getEventId() {
@@ -35,6 +50,9 @@ public final class WorldEvent {
         return type;
     }
 
+    /** Core 发出的 PROP_COLLECTED 带具体道具类型，其他事件及旧构造器返回 null。 */
+    public EntityKind getPropKind() { return propKind; }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {
@@ -44,11 +62,11 @@ public final class WorldEvent {
             return false;
         }
         WorldEvent that = (WorldEvent) other;
-        return eventId == that.eventId && tick == that.tick && type == that.type;
+        return eventId == that.eventId && tick == that.tick && type == that.type && propKind == that.propKind;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(eventId, tick, type);
+        return Objects.hash(eventId, tick, type, propKind);
     }
 }

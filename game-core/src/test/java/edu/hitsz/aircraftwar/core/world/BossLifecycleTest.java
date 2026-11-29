@@ -155,8 +155,9 @@ class BossLifecycleTest {
         world.addEnemyBullet(256, 685, 0, 0, 5000);
         WorldView death = world.step();
         assertTrue(death.isGameOver());
-        assertEquals(1, death.getEvents().size());
-        assertEquals(WorldEventType.GAME_OVER, death.getEvents().get(0).getType());
+        assertEquals(2, death.getEvents().size());
+        assertEquals(WorldEventType.BULLET_HIT, death.getEvents().get(0).getType());
+        assertEquals(WorldEventType.GAME_OVER, death.getEvents().get(1).getType());
         assertEquals(1, death.getTick());
         WorldView stopped = world.step();
         assertTrue(stopped.getEvents().isEmpty());
