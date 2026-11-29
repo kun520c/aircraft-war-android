@@ -48,7 +48,7 @@ class GameFlowIntegrationTest {
         assertTrue(death.getEnemyBullets().isEmpty());
         assertEquals(1, death.getProps().size());
         assertEquals(685, death.getProps().get(0).getLocationY());
-        assertEquals(Arrays.asList(WorldEventType.GAME_OVER), death.getEvents().stream()
+        assertEquals(Arrays.asList(WorldEventType.BULLET_HIT, WorldEventType.GAME_OVER), death.getEvents().stream()
                 .map(WorldEvent::getType).collect(Collectors.toList()));
         WorldView stopped = world.step();
         assertEquals(death.getTick(), stopped.getTick());

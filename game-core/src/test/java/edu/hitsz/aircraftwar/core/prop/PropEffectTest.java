@@ -70,7 +70,9 @@ class PropEffectTest {
         assertEquals(90, healed.getHero().getHp());
         assertEquals(100, healed.getHero().getMaxHp());
         assertTrue(healed.getProps().isEmpty());
-        assertEquals(WorldEventType.PROP_COLLECTED, healed.getEvents().get(0).getType());
+        assertEquals(2, healed.getEvents().size());
+        assertEquals(WorldEventType.BULLET_HIT, healed.getEvents().get(0).getType());
+        assertEquals(WorldEventType.PROP_COLLECTED, healed.getEvents().get(1).getType());
 
         world.placeProp(PropSimpleFactory.Type.BLOOD, 256, 685);
         WorldView second = world.step();

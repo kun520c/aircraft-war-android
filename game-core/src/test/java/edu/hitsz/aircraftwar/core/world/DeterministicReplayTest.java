@@ -1,5 +1,6 @@
 package edu.hitsz.aircraftwar.core.world;
 
+import edu.hitsz.aircraftwar.core.entity.EntityKind;
 import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import org.junit.jupiter.api.Test;
 
@@ -58,7 +59,7 @@ class DeterministicReplayTest {
         assertEquals(20, collected.getScore());
         assertTrue(collected.getProps().isEmpty());
         assertEquals(List.of(new WorldEvent(2, 2, WorldEventType.BULLET_HIT),
-                new WorldEvent(3, 2, WorldEventType.PROP_COLLECTED)), collected.getEvents());
+                WorldEvent.propCollected(3, 2, EntityKind.BLOOD_SUPPLY)), collected.getEvents());
 
         assertEquals(0, before.getTick());
         assertEquals(0, before.getScore());

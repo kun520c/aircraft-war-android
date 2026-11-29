@@ -10,7 +10,7 @@ export JUNIT_JAR=/absolute/path/to/junit-platform-console-standalone-1.11.4.jar
 ./tools/migration-baseline/run.sh geometry
 ```
 
-不传参数或传 `all` 会运行两组。脚本沿用 [开发指南](../../docs/开发环境与运行指南.md#桌面回归测试) 的 `javac --release 11` 和 headless JUnit Console 流程，分别编译和选择旧测试、新测试，使用独立 JVM，启用 `--fail-if-no-tests`。任何一组失败都会导致非零退出。如需用 `tee` 保存控制台日志，请在 Bash 或 Zsh 中先启用 `set -o pipefail`。
+不传参数或传 `all` 会运行两组。脚本使用 `javac --release 11` 和 headless JUnit Console，分别编译和选择旧测试、新测试，使用独立 JVM，启用 `--fail-if-no-tests`。任何一组失败都会导致非零退出。如需用 `tee` 保存控制台日志，请在 Bash 或 Zsh 中先启用 `set -o pipefail`。
 
 脚本打印独立临时运行目录及 `reports/legacy`、`reports/geometry` 的位置，供查看 JUnit XML。临时目录提供旧代码期望的 `src/images/` 和 `src/videos/`，JUnit 临时文件也位于其中。排查完成后可删除脚本打印的临时目录。
 

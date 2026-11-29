@@ -1,6 +1,6 @@
 # M09｜完整主流程模板与英雄 HUD 状态视图
 
-**阶段记录**　供学习模板方法和画面状态投影的同学追溯 M09。先读世界的一次推进，再看英雄 HUD 如何读取血量、经验与计时。 [源码入口 · HeroStatusView](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/HeroStatusView.java) · [从主线源码阅读](README.md)
+**历史记录（接口、数值与验收结果以当时版本为准）**　供学习模板方法和画面状态投影的同学追溯 M09。先读世界的一次推进，再看英雄 HUD 如何读取血量、经验与计时。 [源码入口 · HeroStatusView](../../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/HeroStatusView.java) · [现行 Core](README.md) · [Android 接入](../Android接入与双端联调指南.md#2-从触控到单机结算)
 
 **页内导读**　[1. Git 基线、提交及 PR](#1-git-基线提交及-pr) · [2. A09：真实主流程模板](#2-a09真实主流程模板) · [5. 回归结果与兼容性证据](#5-回归结果与兼容性证据) · [8. 交付文件与证据目录](#8-交付文件与证据目录) · [2026-11-11 M10 后续状态补充](#2026-11-11-m10-后续状态补充)
 
