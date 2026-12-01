@@ -18,7 +18,7 @@
 | [AbstractFlyingObject](../legacy-desktop/src/edu/hitsz/basic/AbstractFlyingObject.java)、[HeroAircraft](../legacy-desktop/src/edu/hitsz/aircraft/HeroAircraft.java) | 几何判定、HP、经验、弹道、冲刺沿用玩法。[EntityKind](../game-core/src/main/java/edu/hitsz/aircraftwar/core/entity/EntityKind.java) 给出逻辑尺寸，计算碰撞无需加载桌面图片。英雄从桌面全局单例改成单机每局一个、联机每席一个，避免第二局或另一名玩家重置前者。 |
 | [实体工厂](../legacy-desktop/src/edu/hitsz/factory)、[射击策略](../legacy-desktop/src/edu/hitsz/strategy)、[道具观察者](../legacy-desktop/src/edu/hitsz/observer/PropObserver.java) | 继续用工厂方法创建敌机、简单工厂创建道具，策略决定直射、散射、环射。炸弹与冰冻通知本次登记的敌机和敌弹，Boss 免疫这两种道具。可从下文各模式的源码和行为测试逐一追踪。 |
 | [HeroController](../legacy-desktop/src/edu/hitsz/application/HeroController.java)、[ImageManager](../legacy-desktop/src/edu/hitsz/application/ImageManager.java)、[SoundEffectObserver](../legacy-desktop/src/edu/hitsz/observer/SoundEffectObserver.java) | 鼠标、Swing 绘图和 Java Sound 留在桌面。Android 层负责触点坐标反变换、SurfaceView + Canvas 和音频资源。Core 每步交出不可变实体、HUD 和带局内序号的事件，设备可以重画同一帧而不重复播放音效。 |
-| [ScoreDao / ScoreDaoImpl](../legacy-desktop/src/edu/hitsz/dao) | 复用 DAO 分工与成绩字段，文本实现留作原版基线。Android 组员用 SQLite 完成本地榜，后端用 [ScoreMapper](../game-server/src/main/resources/mapper/score/ScoreMapper.xml) 读写在线榜和历史。单机世界只交出最终分数，由客户端记录 UTC 时间、难度和稳定对局键。 |
+| [ScoreDao / ScoreDaoImpl](../legacy-desktop/src/edu/hitsz/dao) | 复用 DAO 分工与成绩字段，文本实现留作原版基线。单机世界输出最终分数与终局状态，Android 补充 UTC 时间、难度和稳定对局键，通过 HTTP 提交或用私有文件暂存。Java 后端用 [ScoreMapper](../game-server/src/main/resources/mapper/score/ScoreMapper.xml) 在 MySQL 保存、排序查询与删除本人单机成绩。[成绩交接](Android开发与接入指南.md#实验四通过-http-接入-mysql-成绩榜) |
 
 ## 从选难度跟到第一张快照
 

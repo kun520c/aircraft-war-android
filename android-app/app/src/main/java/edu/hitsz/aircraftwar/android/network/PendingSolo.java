@@ -14,7 +14,7 @@ public final class PendingSolo {
         this.owner = owner;
     }
 
-    /** 调用方在本地事务中保存返回值，然后才能上传。 */
+    /** 调用方先保存返回值，然后才能上传。 */
     public PendingSolo bind(String playerId) {
         if (playerId == null || playerId.isEmpty()) throw new IllegalArgumentException("需要已保存的游客 ID");
         if (owner == null) return new PendingSolo(matchId, difficulty, score, finishedAtMs, playerId);

@@ -144,6 +144,54 @@ class ScoreHttpIntegrationTest extends MySqlIntegrationTest {
     }
 
     @Test
+    void onlyOwnerCanHideSoloAndRetriesKeepTheOriginalHiddenRecord() throws Exception {
+        String owner = token(), other = token();
+        String original = body("offline-retry", "MEDIUM", 240, TIME);
+        var first = upload(owner, original);
+        var second = upload(other, original);
+        assertThat(first.statusCode()).isEqualTo(201);
+        assertThat(second.statusCode()).isEqualTo(201);
+        long id = json.readTree(first.body()).required("recordId").longValue();
+        long otherId = json.readTree(second.body()).required("recordId").longValue();
+        String path = HISTORY + "/" + id;
+        String board = BOARD + "?mode=SOLO&difficulty=MEDIUM";
+        assertThat(rows(owner, board).findValues("id")).extracting(JsonNode::longValue).containsExactly(id, otherId);
+
+        error(send(path, "DELETE", BodyPublishers.noBody()), 401, "UNAUTHENTICATED");
+        error(delete(other, path), 404, "SCORE_NOT_FOUND");
+        error(delete(owner, HISTORY + "/" + Long.MAX_VALUE), 404, "SCORE_NOT_FOUND");
+        for (String bad : List.of(HISTORY + "/0", HISTORY + "/-1", HISTORY + "/9223372036854775808",
+                HISTORY + "/text", path + "?playerId=other")) {
+            error(delete(owner, bad), 400, "INVALID_REQUEST");
+        }
+        error(send(path, "DELETE", BodyPublishers.ofString("{}"), "Authorization", "Bearer " + owner),
+                400, "INVALID_REQUEST");
+        assertThat(rows(owner, HISTORY)).hasSize(1);
+
+        var deleted = delete(owner, path);
+        assertThat(deleted.statusCode()).isEqualTo(204);
+        assertThat(deleted.body()).isEmpty();
+        error(delete(owner, path), 404, "SCORE_NOT_FOUND");
+
+        var retry = upload(owner, original);
+        assertThat(retry.statusCode()).isEqualTo(200);
+        var receipt = json.readTree(retry.body());
+        assertThat(receipt.required("recordId").longValue()).isEqualTo(id);
+        assertThat(receipt.required("created").booleanValue()).isFalse();
+        error(upload(owner, body("offline-retry", "MEDIUM", 241, TIME)), 409, "SCORE_CONFLICT");
+
+        assertThat(rows(owner, HISTORY)).isEmpty();
+        assertThat(rows(other, HISTORY).findValues("id")).extracting(JsonNode::longValue).containsExactly(otherId);
+        assertThat(rows(owner, board).findValues("id")).extracting(JsonNode::longValue).containsExactly(otherId);
+        assertThat(jdbc.queryForObject("SELECT deleted FROM match_score WHERE id=?", Boolean.class, id)).isTrue();
+        assertThat(count("match_score")).isEqualTo(2);
+    }
+
+    private HttpResponse<String> delete(String token, String path) throws Exception {
+        return send(path, "DELETE", BodyPublishers.noBody(), "Authorization", "Bearer " + token);
+    }
+
+    @Test
     void rejectsInvalidIdentityTypesBoundsDuplicateFieldsAndForeignSelectors() throws Exception {
         String token = token();
         String valid = body("x", "MEDIUM", 0, TIME);
