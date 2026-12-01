@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用两个已构建的 JAR、一个全新 MySQL 容器和两份数据库演练升级与切回。"""
+"""在全新 MySQL 容器内演练游客库升级与切回，可先用 V4 JAR 写入迁移样本。"""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -16,6 +16,10 @@ from urllib.request import Request, build_opener, ProxyHandler
 from uuid import UUID, uuid4
 
 HTTP = build_opener(ProxyHandler({}))
+SCORE_ROWS = """SELECT id, player_id, mode, match_id, difficulty, score, finished_at,
+    leaderboard_eligible, coop_slot, outcome, reason, final_tick, boss_damage, boss_killer
+    FROM match_score ORDER BY id"""
+MIGRATIONS = "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank"
 
 
 def request(port, path, body=None, token=None, expected=200):
@@ -88,7 +92,7 @@ class Trial:
                     process.wait()
 
 
-def rehearse(trial, old, new):
+def rehearse(trial, old, new, v4=None):
     for _ in range(120):
         try:
             trial.sql("mysql", "SELECT 1")
@@ -116,20 +120,50 @@ def rehearse(trial, old, new):
                     720,{seat*60},{seat-1})""")
     trial.sql("old_game", f"""INSERT INTO match_score(player_id,mode,match_id,difficulty,score,finished_at,leaderboard_eligible)
               VALUES ('{ids[0]}','SOLO','hidden','MEDIUM',999,{finished},0)""")
-    scores = "SELECT * FROM match_score ORDER BY id"
     guest_fields = "SELECT player_id,nickname,created_at FROM {} ORDER BY player_id"
     history = "SELECT version,checksum FROM flyway_schema_history WHERE version IN ('1','2','3') ORDER BY version"
-    before = trial.sql("old_game", scores)
+    before = trial.sql("old_game", SCORE_ROWS)
     players = trial.sql("old_game", guest_fields.format("player_account"))
     old_checksums = trial.sql("old_game", history)
     backup = trial.database("mysqldump", "-uroot", "--single-transaction", "--set-gtid-purged=OFF",
                             "--no-tablespaces", "--hex-blob", "old_game")
     trial.database("mysql", "-uroot", "new_game", data=backup)
+    before_v5 = before
+    if v4 is not None:
+        v4_upload = dict(solo, clientMatchId="before-v5", difficulty="EASY")
+        with trial.server(v4, "new_game", "v4-before") as port:
+            assert trial.sql("new_game", MIGRATIONS).splitlines() == [b"1", b"2", b"3", b"4"]
+            assert trial.sql("new_game", SCORE_ROWS) == before
+            v4_guest = request(port, "/api/v2/guests", {"nickname": "升级前飞行员"}, expected=201)
+            v4_receipt = request(port, "/api/v2/scores/solo", v4_upload, v4_guest["guestToken"], 201)
+        before_v5 = trial.sql("new_game", SCORE_ROWS)
+        v4_history = "SELECT version,checksum FROM flyway_schema_history WHERE version IN ('1','2','3','4') ORDER BY version"
+        v4_guests = "SELECT player_id,nickname,created_at,credential_hash FROM guest_player ORDER BY player_id"
+        before_v5_checksums = trial.sql("new_game", v4_history)
+        before_v5_guests = trial.sql("new_game", v4_guests)
+
+    migrated_count = len(before_v5.splitlines())
     with trial.server(new, "new_game", "new-upgrade") as port:
-        assert trial.sql("new_game", scores) == before
-        assert trial.sql("new_game", guest_fields.format("guest_player")) == players
+        assert trial.sql("new_game", SCORE_ROWS) == before_v5
+        legacy_guests = """SELECT player_id,nickname,created_at FROM guest_player
+                           WHERE credential_hash IS NULL ORDER BY player_id"""
+        assert trial.sql("new_game", legacy_guests) == players
         assert trial.sql("new_game", history) == old_checksums
         assert trial.sql("new_game", "SELECT COUNT(*) FROM guest_player WHERE credential_hash IS NULL").strip() == b"2"
+        v5_applied = b"5" in trial.sql("new_game", MIGRATIONS).splitlines()
+        if v5_applied:
+            assert trial.sql("new_game", "SELECT deleted FROM match_score ORDER BY id").splitlines() == [b"0"] * migrated_count
+        if v4 is not None:
+            assert v5_applied
+            assert trial.sql("new_game", v4_history) == before_v5_checksums
+            assert trial.sql("new_game", v4_guests) == before_v5_guests
+            v4_token = v4_guest["guestToken"]
+            assert request(port, "/api/v2/me", token=v4_token)["playerId"] == v4_guest["playerId"]
+            v4_score_id = v4_receipt["recordId"]
+            assert [row["id"] for row in request(port, "/api/v2/me/matches", token=v4_token)] == [v4_score_id]
+            assert request(port, "/api/v2/scores/solo", v4_upload, v4_token) == {
+                "recordId": v4_score_id, "created": False
+            }
         assert trial.sql("new_game", "SHOW TABLES").splitlines() == [b"flyway_schema_history", b"guest_player", b"match_score"]
         board = request(port, "/api/v2/leaderboards?mode=SOLO&difficulty=MEDIUM")
         assert [row["matchId"] for row in board] == ["before-switch"]
@@ -152,21 +186,28 @@ def rehearse(trial, old, new):
         access = request(port, "/api/v1/auth/login", {"username": "legacy_a", "password": password})["accessToken"]
         assert request(port, "/api/v1/me", token=access)["playerId"] == ids[0]
         assert len(request(port, "/api/v1/me/matches", token=access)) == 3
-        assert trial.sql("old_game", scores) == before
-        assert trial.sql("new_game", "SELECT COUNT(*) FROM match_score").strip() == b"5"
-    return {"baselineAccounts": 2, "baselineScores": 4, "migratedRowsIdentical": True,
-            "scoreRowsSha256": hashlib.sha256(before).hexdigest(), "v1ToV3ChecksumsIdentical": True,
-            "publicSoloRows": 1, "publicCoopRows": 2, "oldCredentialsRejected": True,
-            "restartedGuestAndScoreVerified": True, "rollbackOldApiAndFourRowsVerified": True,
-            "newDatabaseRowsKeptDuringRollback": 5}
+        assert trial.sql("old_game", SCORE_ROWS) == before
+        assert trial.sql("new_game", "SELECT COUNT(*) FROM match_score").strip() == str(migrated_count + 1).encode()
+    result = {"baselineAccounts": 2, "baselineScores": len(before.splitlines()), "migratedRowsIdentical": True,
+              "scoreRowsSha256": hashlib.sha256(before).hexdigest(), "v1ToV3ChecksumsIdentical": True,
+              "publicSoloRows": 1, "publicCoopRows": 2, "oldCredentialsRejected": True,
+              "restartedGuestAndScoreVerified": True, "rollbackOldApiAndFourRowsVerified": True,
+              "newDatabaseRowsKeptDuringRollback": migrated_count + 1,
+              "v5DefaultFalseRows": migrated_count if v5_applied else 0}
+    if v4 is not None:
+        result.update(v4ScoreRowsPreserved=migrated_count, v4GuestRowsPreserved=len(before_v5_guests.splitlines()),
+                      v1ToV4ChecksumsIdentical=True, v4GuestCredentialAndSoloReplayVerified=True)
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old_jar", type=Path)
     parser.add_argument("new_jar", type=Path)
+    parser.add_argument("--v4-jar", type=Path, help="先用 V4 服务写入数据，再验证已存在的 V4 库升级至 V5")
     args = parser.parse_args()
     old, new = args.old_jar.resolve(strict=True), args.new_jar.resolve(strict=True)
+    v4 = args.v4_jar.resolve(strict=True) if args.v4_jar else None
     password = secrets.token_urlsafe(32)
     env = {**os.environ, "MYSQL_ROOT_PASSWORD": password}
     container = subprocess.check_output(["docker", "run", "-d", "--rm", "-p", "127.0.0.1::3306",
@@ -175,7 +216,7 @@ def main():
     try:
         port = subprocess.check_output(["docker", "port", container, "3306/tcp"], text=True).strip().split(":")[-1]
         with tempfile.TemporaryDirectory(prefix="aircraft-guest-drill-") as directory:
-            result = rehearse(Trial(container, int(port), password, Path(directory)), old, new)
+            result = rehearse(Trial(container, int(port), password, Path(directory)), old, new, v4)
         print(json.dumps(result, indent=2))
     finally:
         subprocess.run(["docker", "stop", container], check=True, stdout=subprocess.DEVNULL)

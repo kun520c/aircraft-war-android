@@ -273,7 +273,7 @@ board = GuestAccess.leaderboard(baseUrl, "SOLO", selected.name(), 0, 20);
 mine = guest.history("SOLO", selected.name(), 0, 20);
 ```
 
-页面负责为每条上传处理失败与状态，上例聚焦成功调用顺序。已删成绩如果因旧回执丢失而补传，服务仍返回原 `recordId`，榜单和个人记录保持隐藏。私有文件只暂存尚待处理的成绩，服务端保存已入库榜单。联调时先让两位游客各提交一条，确认排序、本人删除后刷新且另一人的记录保留。再断网结束一局、重启应用、恢复网络，核对同一对局仅有一条成绩。[HTTP 封装](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/GuestAccess.java) · [成绩对象](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSolo.java) · [私有文件](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSoloStore.java) · [HTTP 字段与错误](通信协议与成绩接口.md#游客与成绩-http) · [真实 HTTP/MySQL 接入测试](../tools/android-query-test/GuestQueryIntegrationTest.java)
+页面负责为每条上传处理失败与状态，上例聚焦成功调用顺序。已删成绩如果因旧回执丢失而补传，服务仍返回原 `recordId`，榜单和个人记录保持隐藏。应用私有文件只暂存待上传或等待确认的单机成绩，收到回执后移除。断网时只展示待上传状态。完整排行榜与个人成绩由客户端联网向服务端查询。联调时先让两位游客各提交一条，确认排序、本人删除后刷新且另一人的记录保留。再断网结束一局、重启应用、恢复网络，核对同一对局仅有一条成绩。[HTTP 封装](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/GuestAccess.java) · [成绩对象](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSolo.java) · [私有文件](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSoloStore.java) · [HTTP 字段与错误](通信协议与成绩接口.md#游客与成绩-http) · [真实 HTTP/MySQL 接入测试](../tools/android-query-test/GuestQueryIntegrationTest.java)
 
 ## 过程提交、同步与课程材料
 
