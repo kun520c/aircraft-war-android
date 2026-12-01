@@ -5,7 +5,7 @@
 ## 拿到工程并第一次运行
 
 1. 把 GitHub 用户名发给仓库负责人。负责人在私有仓库的 Settings → Collaborators 邀请你。用接受邀请的同一账户登录，打开仓库首页确认可见。HTTPS 拉取时使用 Git Credential Manager 的浏览器登录，或先运行 `gh auth login`、`gh auth setup-git`。[项目仓库](https://github.com/kun520c/aircraft-war-android)
-2. 查看 [PR #41](https://github.com/kun520c/aircraft-war-android/pull/41)。显示 **Merged** 后执行下面的正式开发命令。仍是 Open 时，可以在自己的克隆中用 `git fetch origin docs/android-integration-contract`、`git switch --detach FETCH_HEAD` 预览；正式开发时切回 `main` 并按下面步骤同步。
+2. 确认恢复实验四 SQLite 方案的 PR 显示 **Merged** 后，从最新 `main` 建自己的 Android 开发分支。如果本机已经克隆过仓库，先检查 `git status --short --branch`，确认自己的本地修改已妥善保留，再执行 `git switch main`、`git pull --ff-only origin main`，最后从最新 `main` 建或切回开发分支 `feature/android-course-client`。
 3. 安装 Git、JDK 21、Android Studio Panda。Studio 的 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0、Platform-Tools、Emulator。Device Manager 建 API 30 或以上的设备，Windows x64 用 x86_64 系统镜像，Apple Silicon 用 arm64-v8a。真机开启开发者选项和 USB 调试并接受授权。优先留一次 API 30 实测。检查 `git --version`、`java -version`。
 
 **Windows PowerShell**，在空的目标路径克隆。
@@ -238,9 +238,22 @@ final class SoloAudio {
 
 ## 实验四的 SQLite 排行榜
 
-按实验四第 2～5、7～11、14～16 页实现 `SQLiteOpenHelper → 成绩 DAO → 排行榜页面/ListView 和自定义 Adapter`。`acceptResult` 收到的 `PendingSolo` 已有 `matchId`、`difficulty`、`score`、`finishedAtMs`、可空的 `owner`。由你实现 `insertOnce`、`listByScore` 和按本地记录键删除。SQLite 给对局键加唯一约束；同一终局重绘、重入或重试均复用原对象。将来用于补传的归属和回执也存入同一行。页面只通过 DAO 访问成绩。[桌面 DAO 对照](../legacy-desktop/src/edu/hitsz/dao) · [PendingSolo](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSolo.java)
+实验四完全离线完成，无需启动 `game-server` 或 MySQL。按秋季《实验4.pdf》第 2～16 页的要求，本实验由 Android 组员（陈珂）独立负责设计、开发、验收和中期现场讲解；Core 侧只负责游戏计分、终局判断与最终分数输出。
 
-`SQLiteOpenHelper.onCreate` 中调用下面的 `LocalScores.create(db)`。终局回调把同一个 `round.result` 和展示名传给数据库线程的 `LocalScores.saveOnce(helper.getWritableDatabase(), result, name)`。一次 SQL 写入完整记录，重复交付同一局仍只有一行。结束后通过 DAO 查询再刷新页面。
+### 1. 从 Core 终局快照获取最终分数
+
+- Core 在 `WorldView` 中提供 `isGameOver()` 和 `getScore()`。英雄死亡时 `frame.isGameOver()` 首次为 `true`，此时的 `frame.getScore()` 即为本局最终分数，后续再次 `step()` 或 `view()` 分数不再变化。
+- 参考上文 `SoloRound.step` 与 `SoloLoop.run`：在首次观测到 `frame.isGameOver()` 时采集最终分数，连同开局菜单选定的难度 `difficulty.name()`、完成时间（如 `System.currentTimeMillis()` 或可读时间字符串）以及单局生成的唯一键 `matchId` 交给本地持久化流程，保证同一终局重绘或重复回调只保存一次。
+
+### 2. 自行设计成绩数据模型与 SQLiteOpenHelper
+
+- 对照《实验4.pdf》第 11、14～15 页和桌面版 `ScoreRecord`：你需要自行设计本地成绩实体类（例如记录编号、玩家名、分数、难度、时间等）和 SQLite 表结构，并编写继承自 `SQLiteOpenHelper` 的帮助类：
+  - 重写 `onCreate(SQLiteDatabase db)` 执行建表 SQL；
+  - 重写 `onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion)` 处理表结构升级；
+  - 通过 `getWritableDatabase()` / `getReadableDatabase()` 获取数据库连接，数据库 `.db` 文件自动存放在应用沙箱 `data/data/<应用包名>/databases/`（不要硬编码路径）。
+- 若计划在实验五、六直接复用该本地表做离线成绩补传，建议在表结构中一并预留对局唯一键（如 `client_match_id` 主键或唯一约束）、`owner`（游客归属）和 `server_record_id`（服务端回执 ID）。
+
+下面保留一份最小可编译的建表与防重写入示例，仅作接入参考；**正式的表结构、实体类、SQLiteOpenHelper、DAO 接口与实现均由你自行设计与编写**：
 
 ```java
 import android.database.sqlite.SQLiteDatabase;
@@ -263,7 +276,25 @@ final class LocalScores {
 }
 ```
 
-在数据库工作线程提交本地事务，成功后再通知主线程刷新榜单、跳转；失败保留原键和结果以便重试。SQLite 查询按分数降序，同分可按完成时间、稳定主键排序。先断网完成两局不同分数，核对顺序，杀进程再进榜，删除一条并重启，确认只剩另一条。到这一步，前四次课程内容已有端到端的演示路径。
+### 3. 通过 DAO 模式实现保存、查询、排序和删除
+
+- 对照《实验4.pdf》第 11、14、16 页和桌面版 DAO：定义统一的成绩 DAO 接口（与具体存储方式解耦），由 SQLite 实现类封装 `SQLiteOpenHelper` 和全部 SQL 操作，Activity 与 Adapter 只调用 DAO 接口。[桌面 DAO 对照](../legacy-desktop/src/edu/hitsz/dao) · [PendingSolo](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSolo.java)
+- 按课件第 16 页实现核心 CRUD：
+  - **保存（增）**：使用 `ContentValues` 配合 `insert(...)`（或带唯一约束的防重插入）写入单条成绩，检查返回值确认落库成功；批量写入可使用 `beginTransaction() → setTransactionSuccessful() → endTransaction()`。
+  - **查询与排序（查）**：使用 `query(...)` 并在 `orderBy` 参数传入 `"score DESC"`（同分可追加完成时间与主键稳定排序），遍历 `Cursor` 构造列表后务必调用 `cursor.close()` 释放资源。
+  - **删除（删）**：使用 `delete(table, whereClause, whereArgs)`，条件使用 `?` 占位符传参（如 `"_id=?"` 或 `"client_match_id=?"`）避免 SQL 注入。
+- 数据库读写放在后台工作线程完成，成功后再切回主线程更新 UI；写入失败时保留原对局键和结果以便重试。
+
+### 4. 用 ListView 与自定义 Adapter 展示并刷新排行榜
+
+- 对照《实验4.pdf》第 4～10 页开发排行榜页面与单行 item 布局（展示排名、姓名/昵称、分数与行末删除按钮，可按课件高亮第一名）。
+- 编写继承自 `BaseAdapter` 的自定义 Adapter，重写 `getCount()`、`getItem()`、`getItemId()` 和 `getView()`；在 `getView()` 中使用 `convertView` 复用机制和静态内部类 `ViewHolder` 缓存行控件，避免重复 `findViewById`。
+- 在行内删除按钮点击事件中先调用 DAO 删除数据库记录，再同步移除或重新加载内存数据源，并在主线程调用 `adapter.notifyDataSetChanged()` 即时刷新列表（包括重新计算名次）。
+
+### 5. 持久化与现场验收核对
+
+- **离线端到端验收**：全程断网（不启动任何后端服务）完成至少两局不同分数的单机游戏，确认排行榜按分数降序显示；彻底杀掉应用进程后重新打开，核对历史成绩依然保留；点击删除其中一条记录，确认页面立即刷新；再次杀进程并重启应用，确认已删记录不再出现、其余记录完整保留。也可用 Android Studio 的 **View → Tool Windows → Device Explorer** 查看沙箱 `databases/` 目录下的 `.db` 文件（《实验4.pdf》第 13、15 页）。
+- **中期现场讲解分工**：实验四的现场讲解由陈珂独立准备，需能结合自己的代码说明 SQLite 表结构、`SQLiteOpenHelper` 创建与升级、DAO 接口与实现、增删查排序方法，以及 `ListView + BaseAdapter`（含 `ViewHolder` 和 `notifyDataSetChanged`）的刷新链路。到这一步，前四次课程内容已有完整离线端到端演示路径。
 
 ## 过程提交、同步与课程材料
 

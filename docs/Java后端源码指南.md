@@ -1,6 +1,6 @@
 # Java 后端源码指南
 
-在 IntelliJ IDEA 中导入 `game-server/`，保留相邻的 `game-core/`。先沿下面五条路径跟一次业务，再根据测试断言解释“这份数据是谁写的、谁有权继续改”。调试实时用例时可只暂停当前线程，避免全 JVM 停顿触发心跳超时。
+在 IntelliJ IDEA 中导入 `game-server/`，保留相邻的 `game-core/`。本模块服务于**实验五、六**的持久游客、双人协作 Boss 战、MySQL 在线排行榜、个人历史与离线单机成绩补传（实验二至四完全离线运行，不依赖本后端）。先沿下面五条路径跟一次业务，再根据测试断言解释“这份数据是谁写的、谁有权继续改”。调试实时用例时可只暂停当前线程，避免全 JVM 停顿触发心跳超时。
 
 生产源码按游客、成绩与战斗分包，`http/` 负责 JSON 校验和统一错误。V4 的业务表是 `guest_player` 与 `match_score`，历史 V1～V3 和 V4 按序执行。迁入的旧玩家凭据摘要可为 NULL，保留原成绩归属。当前游客凭据只在设备保存原值，数据库按摘要查找。[源码目录](../game-server/src/main/java/edu/hitsz/aircraftwar/server) · [迁移 SQL](../game-server/src/main/resources/db/migration) · [HTTP/WS 实测示例](通信协议与成绩接口.md)
 
