@@ -227,10 +227,11 @@ class DynamicShootCycleIntegrationTest {
         assertCycles(other, 0, 0);
         assertEquals(1000, other.view().getHero().getHp());
         other.useDifficulty(defaults(difficulty));
-        assertEquals(AbstractDifficultyRules.class, rules.getClass().getMethod("advanceFrame",
-                AbstractDifficultyRules.Frame.class).getDeclaringClass());
-        assertTrue(Modifier.isFinal(AbstractDifficultyRules.class.getMethod("advanceFrame",
-                AbstractDifficultyRules.Frame.class).getModifiers()));
+        for (String templateName : new String[] {"apply", "install", "refresh"}) {
+            var method = rules.getClass().getMethod(templateName, CoreWorld.class);
+            assertEquals(AbstractDifficultyRules.class, method.getDeclaringClass());
+            assertTrue(Modifier.isFinal(method.getModifiers()));
+        }
     }
 
     @ParameterizedTest

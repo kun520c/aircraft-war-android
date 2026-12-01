@@ -5,7 +5,7 @@
 ## 拿到工程并第一次运行
 
 1. 把 GitHub 用户名发给仓库负责人。负责人在私有仓库的 Settings → Collaborators 邀请你。用接受邀请的同一账户登录，打开仓库首页确认可见。HTTPS 拉取时使用 Git Credential Manager 的浏览器登录，或先运行 `gh auth login`、`gh auth setup-git`。[项目仓库](https://github.com/kun520c/aircraft-war-android)
-2. 确认恢复实验四 SQLite 方案的 PR 显示 **Merged** 后，从最新 `main` 建自己的 Android 开发分支。如果本机已经克隆过仓库，先检查 `git status --short --branch`，确认自己的本地修改已妥善保留，再执行 `git switch main`、`git pull --ff-only origin main`，最后从最新 `main` 建或切回开发分支 `feature/android-course-client`。
+2. 确认最新 `main` 已合入本轮实验四 SQLite 恢复与 Core 简化 PR（显示 **Merged**）后，再从 `main` 建自己的 Android 开发分支。如果本机已经克隆过仓库，先检查 `git status --short --branch`，确认自己的本地修改已妥善保留，再执行 `git switch main`、`git pull --ff-only origin main`，最后从最新 `main` 建或切回开发分支 `feature/android-course-client`。
 3. 安装 Git、JDK 21、Android Studio Panda。Studio 的 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0、Platform-Tools、Emulator。Device Manager 建 API 30 或以上的设备，Windows x64 用 x86_64 系统镜像，Apple Silicon 用 arm64-v8a。真机开启开发者选项和 USB 调试并接受授权。优先留一次 API 30 实测。检查 `git --version`、`java -version`。
 
 **Windows PowerShell**，在空的目标路径克隆。
@@ -57,6 +57,8 @@ adb_bin="$HOME/Library/Android/sdk/platform-tools/adb"
 ```
 
 ## 实验二的四次可运行提交
+
+**不要重复编写 Core 已完成的游戏规则**：敌机/Boss 生成、三档难度递进、弹道射击策略、碰撞判定、血量伤害、炸弹/冰冻/回血/8 秒火力道具、经验升级、冲刺冷却、暂停与终局判断均已在 `game-core` 的 `CoreWorld` 中实现并通过 404 项测试。Android 客户端只需创建 `CoreWorld`、绑定难度、每 40 ms 调用 `step()`、把触控坐标换算后交给 `moveHero`、把 `WorldView` 画到 `Canvas` 上并处理暂停/恢复与终局跳转。
 
 课件第 4～6、19～26 页给出四步和分界，第 22 页用于现场验收。每次完成真实改动、运行和记录后提交。已有空壳的历史归原作者；自己可以把占位页改为可进入游戏的简洁启动布局，作为第一项实际改动。
 
