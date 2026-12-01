@@ -45,7 +45,6 @@ public class ScoreService {
         } catch (DuplicateKeyException alreadySaved) {
             created = false;
         }
-        // 已删除的同键记录也参与对比，给客户端原回执并保持隐藏。
         ScoreView saved = mapper.solo(player, upload.clientMatchId());
         if (saved == null) throw new IllegalStateException("Missing saved SOLO score");
         if (!saved.difficulty().equals(upload.difficulty()) || saved.score() != upload.score()
@@ -53,12 +52,6 @@ public class ScoreService {
             throw new ApiException(ApiException.Code.SCORE_CONFLICT);
         }
         return new Receipt(saved.id(), created);
-    }
-
-    public void deleteSolo(UUID playerId, long recordId) {
-        if (mapper.hideSolo(playerId.toString(), recordId) == 0) {
-            throw new ApiException(ApiException.Code.SCORE_NOT_FOUND);
-        }
     }
 
     /** 固定席位和插入顺序。同一事务内，第二次插入的任何失败均回滚第一条。 */

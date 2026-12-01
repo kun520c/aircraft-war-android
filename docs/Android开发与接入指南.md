@@ -1,11 +1,11 @@
 # Android 开发与接入指南
 
-你的起点是 `MainActivity` 占位页。已有 Core 负责生成、射击、移动、碰撞、计分、升级、道具、冲刺、难度和终局。按实验二离线单机、实验三难度与音效、实验四 HTTP 成绩榜、实验五双人联网、实验六扩展推进。实验二、三可以断网运行。实验四启动后端及 MySQL，双人 WebSocket 从实验五开始。[占位页源码](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/MainActivity.java) · [课程页码与分工](课程要求与团队分工.md)
+你的起点是能启动的 `MainActivity` 占位页。Core 已经负责生成、射击、移动、碰撞、计分、升级、道具、冲刺、难度和终局。先做可以断网运行的单机，再做声音和本地榜。实验五开始才需要 HTTP、WebSocket 和 MySQL。[占位页源码](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/MainActivity.java) · [课程页码与分工](课程要求与团队分工.md)
 
 ## 拿到工程并第一次运行
 
 1. 把 GitHub 用户名发给仓库负责人。负责人在私有仓库的 Settings → Collaborators 邀请你。用接受邀请的同一账户登录，打开仓库首页确认可见。HTTPS 拉取时使用 Git Credential Manager 的浏览器登录，或先运行 `gh auth login`、`gh auth setup-git`。[项目仓库](https://github.com/kun520c/aircraft-war-android)
-2. 与后端组员确认实验四接入 PR 显示 **Merged**，再从最新 `main` 建 Android 开发分支。已有检出先检查工作区，保留自己的本地工作，然后快进同步。
+2. 确认恢复实验四 SQLite 方案的 PR 显示 **Merged** 后，从最新 `main` 建自己的 Android 开发分支。如果本机已经克隆过仓库，先检查 `git status --short --branch`，确认自己的本地修改已妥善保留，再执行 `git switch main`、`git pull --ff-only origin main`，最后从最新 `main` 建或切回开发分支 `feature/android-course-client`。
 3. 安装 Git、JDK 21、Android Studio Panda。Studio 的 SDK Manager 安装 Android SDK Platform 36、Build Tools 35.0.0、Platform-Tools、Emulator。Device Manager 建 API 30 或以上的设备，Windows x64 用 x86_64 系统镜像，Apple Silicon 用 arm64-v8a。真机开启开发者选项和 USB 调试并接受授权。优先留一次 API 30 实测。检查 `git --version`、`java -version`。
 
 **Windows PowerShell**，在空的目标路径克隆。
@@ -23,7 +23,7 @@ Set-Location android-app
 .\gradlew.bat :app:assembleDebug
 ```
 
-**macOS**，在空的目标路径克隆。
+**macOS**，在终端执行。
 
 ```sh
 mkdir -p ~/Developer/projects
@@ -37,8 +37,6 @@ cd android-app
 ./gradlew --version
 ./gradlew :app:assembleDebug
 ```
-
-如果已克隆，在已有项目根目录检查 `git status --short --branch` 和 `git remote -v`。工作区干净且当前工作已保留时，执行 `git switch main`、`git pull --ff-only origin main`，然后用 `git switch -c feature/android-course-client` 建分支。已有该分支时切到原分支继续，保留自己的开发提交。
 
 Studio 选择 **Open → 克隆目录里的 android-app**，把 Gradle JDK 设为 21，让 Sync 完成。根工程名是 AircraftWar2026。`includeBuild('../game-core')` 从同级源码解析游戏依赖，整仓的相对目录要保留。用仓库的 Gradle 8.14.3 Wrapper；应用 Java 目标为 11、compile/target SDK 为 36、minSdk 为 30。选择已启动设备和 `app` 配置，点 Run。预期出现显示难度数量的占位页。之后在这个入口开发。[settings.gradle](../android-app/settings.gradle) · [应用配置](../android-app/app/build.gradle) · [Wrapper 配置](../android-app/gradle/wrapper/gradle-wrapper.properties)
 
@@ -238,42 +236,65 @@ final class SoloAudio {
 
 `BULLET_HIT` 对应双方子弹命中，`PROP_COLLECTED` 对应普通拾取，`GAME_OVER` 对应结束。炸弹拾取还会发 `BOMB`，可选爆炸音独立播放。对同一帧有多个消费者时，音频按局内 `eventId` 去重。中期演示三个难度能进入对应游戏、静音/开音、普通/Boss 切歌、命中/拾取/结束实听；退场后音乐和线程均停止。单机击败 Boss 后可继续，英雄死亡才结算。[事件类型](../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/WorldEventType.java)
 
-## 实验四通过 HTTP 接入 MySQL 成绩榜
+## 实验四的 SQLite 排行榜
 
-按《实验4.pdf》第 2～4、11、14～16 页展示、排序和删除成绩。课件演示 SQLite，本组按补充课程说明，使用 Spring Boot + MyBatis + MySQL 完成持久化。后端提供数据模型、SQL、归属、去重和接口，Android 负责终局提交、榜单和个人列表、删除按钮、状态提示和刷新。Android 只调用 HTTP。
+实验四完全离线完成，无需启动 `game-server` 或 MySQL。按秋季《实验4.pdf》第 2～16 页的要求，本实验由 Android 组员（陈珂）独立负责设计、开发、验收和中期现场讲解；Core 侧只负责游戏计分、终局判断与最终分数输出。
 
-1. **启动服务。** 负责人按照[本地隔离启动](开发环境与运行指南.md#本地隔离启动)启动独立 MySQL、`game-server:bootRun`，检查 `GET /actuator/health`。Android debug 构建用 `-PaircraftServerBaseUrl=http://10.0.2.2:8080` 访问本机模拟器对应的宿主服务。真机改用可达的组内开发地址，并由后端按运行指南设置监听。页面可以从 `BuildConfig.SERVER_BASE_URL` 读取配置。
-2. **恢复身份。** 后台线程调用 `GuestAccess.open(context, baseUrl, nickname)`。首次调用 `POST /api/v2/guests` 创建并保存凭据，后续读取同一安装的私有文件。可用 `guest.me()` 请求 `GET /api/v2/me` 查看 `playerId`、`nickname`。用户名相同也可以属于两个游客。
-3. **终局后暂存。** 游戏线程沿上文的 `SoloRound/SoloLoop` 示例，首次看见 `frame.isGameOver()` 时读 `frame.getScore()`，将难度、结束毫秒时间和生成一次的 `matchId` 一起交给成绩后台队列。用现有 `PendingSoloStore.save` 写入应用私有目录。实验二、三仍可完全离线，已开启成绩功能时可先保存再上传。
-4. **保存和补传。** 同一后台队列读取 `store.list()`，用 `row.bind(guest.playerId)` 固定归属，并在上传前保存绑定结果。`guest.upload(bound)` 调用 `POST /api/v2/scores/solo`，请求为 `clientMatchId, difficulty, score, finishedAtMs`，从成功回执 `recordId, created` 返回记录 ID。201 是首次保存，200 是原提交的确认，两个结果都可移除对应待传文件。绑定其他游客的记录保留且不上传。
-5. **读取与展示。** `GuestAccess.leaderboard(baseUrl, "SOLO", selected.name(), 0, 20)` 查询指定难度公开榜。`guest.history("SOLO", selected.name(), 0, 20)` 查本人记录。返回数组的 `id` 是服务端行 ID，`nickname, score, difficulty, finishedAtMs` 用于展示，`playerId` 可辨识自己，`matchId` 用于比对。公开榜已由服务端按分数、完成时间和 ID 排好，个人记录按完成时间倒序。翻页沿用当前过滤条件。
-6. **删除和刷新。** 只在本人单机记录显示删除按钮，用该行的 `id` 调 `guest.deleteSolo(id)`，发 `DELETE /api/v2/me/matches/{recordId}`。204 成功后重新请求当前难度的榜单与本人列表。主线程替换列表数据，刷新适配器。404 时按当前服务端列表重新核对，并提示该记录已不可删除。服务端同样校验归属与 SOLO 模式。
-7. **处理失败。** HTTP、文件 I/O 和 JSON 解析都放后台，主线程更新加载、列表及错误状态。上传超时、网络错误或 503 保留原文件、游客和原字段，恢复后重试。401 提示检查原凭据和服务地址，保留绑定；409 提示已有不同内容，保留文件并停止自动重试该记录；400 提示检查提交参数。删除失败保留列表，重新查询确认结果。只有从服务器取得的列表用于展示已保存榜单，待传状态单独提示。
+### 1. 从 Core 终局快照获取最终分数
 
-以下 Java 片段示例由页面在同一后台队列串行调用。已有游客可在启动或恢复网络时重试待传文件。对终局事件只保存一次，重试从私有文件读出原内容。
+- Core 在 `WorldView` 中提供 `isGameOver()` 和 `getScore()`。英雄死亡时 `frame.isGameOver()` 首次为 `true`，此时的 `frame.getScore()` 即为本局最终分数，后续再次 `step()` 或 `view()` 分数不再变化。
+- 参考上文 `SoloRound.step` 与 `SoloLoop.run`：在首次观测到 `frame.isGameOver()` 时采集最终分数，连同开局菜单选定的难度 `difficulty.name()`、完成时间（如 `System.currentTimeMillis()` 或可读时间字符串）以及单局生成的唯一键 `matchId` 交给本地持久化流程，保证同一终局重绘或重复回调只保存一次。
+
+### 2. 自行设计成绩数据模型与 SQLiteOpenHelper
+
+- 对照《实验4.pdf》第 11、14～15 页和桌面版 `ScoreRecord`：你需要自行设计本地成绩实体类（例如记录编号、玩家名、分数、难度、时间等）和 SQLite 表结构，并编写继承自 `SQLiteOpenHelper` 的帮助类：
+  - 重写 `onCreate(SQLiteDatabase db)` 执行建表 SQL；
+  - 重写 `onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion)` 处理表结构升级；
+  - 通过 `getWritableDatabase()` / `getReadableDatabase()` 获取数据库连接，数据库 `.db` 文件自动存放在应用沙箱 `data/data/<应用包名>/databases/`（不要硬编码路径）。
+- 若计划在实验五、六直接复用该本地表做离线成绩补传，建议在表结构中一并预留对局唯一键（如 `client_match_id` 主键或唯一约束）、`owner`（游客归属）和 `server_record_id`（服务端回执 ID）。
+
+下面保留一份最小可编译的建表与防重写入示例，仅作接入参考；**正式的表结构、实体类、SQLiteOpenHelper、DAO 接口与实现均由你自行设计与编写**：
 
 ```java
-PendingSoloStore store = new PendingSoloStore(context);
-store.save(finishedRound); // 接收 SoloLoop 交来的稳定 PendingSolo，可断网执行
+import android.database.sqlite.SQLiteDatabase;
+import edu.hitsz.aircraftwar.android.network.PendingSolo;
 
-GuestAccess guest = GuestAccess.open(context, baseUrl, nickname);
-for (PendingSolo row : store.list()) {
-    if (row.owner != null && !row.owner.equals(guest.playerId)) continue;
-    PendingSolo bound = row.bind(guest.playerId);
-    store.save(bound);
-    guest.upload(bound); // 返回服务端 recordId，成功回执后移除文件
-    store.remove(bound.matchId);
+final class LocalScores {
+    static void create(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE local_solo (client_match_id TEXT PRIMARY KEY NOT NULL, " +
+                "display_name TEXT NOT NULL, difficulty TEXT NOT NULL, score INTEGER NOT NULL, " +
+                "finished_at_ms INTEGER NOT NULL, owner TEXT, server_record_id INTEGER)");
+    }
+
+    static void saveOnce(SQLiteDatabase db, PendingSolo result, String name) {
+        db.execSQL("INSERT INTO local_solo (client_match_id, display_name, difficulty, score, " +
+                "finished_at_ms, owner) SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS " +
+                "(SELECT 1 FROM local_solo WHERE client_match_id = ?)",
+                new Object[]{result.matchId, name, result.difficulty, result.score,
+                        result.finishedAtMs, result.owner, result.matchId});
+    }
 }
-
-JSONArray board = GuestAccess.leaderboard(baseUrl, "SOLO", selected.name(), 0, 20);
-JSONArray mine = guest.history("SOLO", selected.name(), 0, 20);
-// 删除按钮触发的后台任务，selectedRecord 是本人列表的 JSONObject。
-guest.deleteSolo(selectedRecord.getLong("id"));
-board = GuestAccess.leaderboard(baseUrl, "SOLO", selected.name(), 0, 20);
-mine = guest.history("SOLO", selected.name(), 0, 20);
 ```
 
-页面负责为每条上传处理失败与状态，上例聚焦成功调用顺序。已删成绩如果因旧回执丢失而补传，服务仍返回原 `recordId`，榜单和个人记录保持隐藏。应用私有文件只暂存待上传或等待确认的单机成绩，收到回执后移除。断网时只展示待上传状态。完整排行榜与个人成绩由客户端联网向服务端查询。联调时先让两位游客各提交一条，确认排序、本人删除后刷新且另一人的记录保留。再断网结束一局、重启应用、恢复网络，核对同一对局仅有一条成绩。[HTTP 封装](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/GuestAccess.java) · [成绩对象](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSolo.java) · [私有文件](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSoloStore.java) · [HTTP 字段与错误](通信协议与成绩接口.md#游客与成绩-http) · [真实 HTTP/MySQL 接入测试](../tools/android-query-test/GuestQueryIntegrationTest.java)
+### 3. 通过 DAO 模式实现保存、查询、排序和删除
+
+- 对照《实验4.pdf》第 11、14、16 页和桌面版 DAO：定义统一的成绩 DAO 接口（与具体存储方式解耦），由 SQLite 实现类封装 `SQLiteOpenHelper` 和全部 SQL 操作，Activity 与 Adapter 只调用 DAO 接口。[桌面 DAO 对照](../legacy-desktop/src/edu/hitsz/dao) · [PendingSolo](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/PendingSolo.java)
+- 按课件第 16 页实现核心 CRUD：
+  - **保存（增）**：使用 `ContentValues` 配合 `insert(...)`（或带唯一约束的防重插入）写入单条成绩，检查返回值确认落库成功；批量写入可使用 `beginTransaction() → setTransactionSuccessful() → endTransaction()`。
+  - **查询与排序（查）**：使用 `query(...)` 并在 `orderBy` 参数传入 `"score DESC"`（同分可追加完成时间与主键稳定排序），遍历 `Cursor` 构造列表后务必调用 `cursor.close()` 释放资源。
+  - **删除（删）**：使用 `delete(table, whereClause, whereArgs)`，条件使用 `?` 占位符传参（如 `"_id=?"` 或 `"client_match_id=?"`）避免 SQL 注入。
+- 数据库读写放在后台工作线程完成，成功后再切回主线程更新 UI；写入失败时保留原对局键和结果以便重试。
+
+### 4. 用 ListView 与自定义 Adapter 展示并刷新排行榜
+
+- 对照《实验4.pdf》第 4～10 页开发排行榜页面与单行 item 布局（展示排名、姓名/昵称、分数与行末删除按钮，可按课件高亮第一名）。
+- 编写继承自 `BaseAdapter` 的自定义 Adapter，重写 `getCount()`、`getItem()`、`getItemId()` 和 `getView()`；在 `getView()` 中使用 `convertView` 复用机制和静态内部类 `ViewHolder` 缓存行控件，避免重复 `findViewById`。
+- 在行内删除按钮点击事件中先调用 DAO 删除数据库记录，再同步移除或重新加载内存数据源，并在主线程调用 `adapter.notifyDataSetChanged()` 即时刷新列表（包括重新计算名次）。
+
+### 5. 持久化与现场验收核对
+
+- **离线端到端验收**：全程断网（不启动任何后端服务）完成至少两局不同分数的单机游戏，确认排行榜按分数降序显示；彻底杀掉应用进程后重新打开，核对历史成绩依然保留；点击删除其中一条记录，确认页面立即刷新；再次杀进程并重启应用，确认已删记录不再出现、其余记录完整保留。也可用 Android Studio 的 **View → Tool Windows → Device Explorer** 查看沙箱 `databases/` 目录下的 `.db` 文件（《实验4.pdf》第 13、15 页）。
+- **中期现场讲解分工**：实验四的现场讲解由陈珂独立准备，需能结合自己的代码说明 SQLite 表结构、`SQLiteOpenHelper` 创建与升级、DAO 接口与实现、增删查排序方法，以及 `ListView + BaseAdapter`（含 `ViewHolder` 和 `notifyDataSetChanged`）的刷新链路。到这一步，前四次课程内容已有完整离线端到端演示路径。
 
 ## 过程提交、同步与课程材料
 
@@ -311,4 +332,4 @@ git log --all --graph --decorate --oneline
 2. **房间。** `new BattleLink(guest, listener, context.getMainExecutor())` 串行交付页面回调。`reconnect()` 先调用 `close()` 取消这个实例的旧 socket，再建立新连接。新握手失败时该客户端已经断开。服务端 `RoomService.open` 的保护针对另一条仍健康的连接，只有新连接首帧入队成功才交出控制权。首份 STATE 到达后再允许操作，按 CREATE、JOIN、READY、START 的下行确认推进。[BattleLink](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/BattleLink.java) · [服务端接管时序](Java后端源码指南.md)
 3. **共享战场。** RUNNING 完整帧整份替换，按 `playerId` 着色，普通敌机和独立 `boss` 分别绘制。客户端只交 `move(x,y)` 方向和 `dash()`，松手 `move(0,0)`；同一 matchId 的权威 tick、HP、得分和结算来自服务端。掉线后按首帧重建，WAITING 重新准备，自愿退出发送 LEAVE 后再关闭。每个页面只持有一个活动连接。[双客户端实连样例](../tools/android-query-test/BattleLinkIntegrationTest.java)
 4. **在线榜与个人历史。** `GuestAccess.leaderboard(baseUrl, "COOP", "MEDIUM", 0, 20)` 查公开榜，`guest.history("COOP", null, 0, 20)` 分页查本人。同一自然终局双方历史均找到该 `matchId` 后才确认落库。中止只展示原因。[查询样例](../tools/android-query-test/GuestQueryIntegrationTest.java)
-5. **离线补传。** 复用[实验四成绩接入](#实验四通过-http-接入-mysql-成绩榜)的私有文件和相同对局键。COOP 由服务端入库，离线文件仅保存 SOLO。最终用两台设备核对同一 Boss、断线恢复和两条本人历史，再复核单机断网后的补传。[协议](通信协议与成绩接口.md)
+5. **离线补传。** 本地未绑定的 SOLO 用 `row.bind(guest.playerId)` 返回值先入 DAO 事务，再 `guest.upload(bound)`。超时、503 或回执未存时复用原游客、原键和原内容。首次 201、重放 200 取得同一 `recordId`，409 保留冲突。COOP 由服务端入库。最终用两台设备核对同一 Boss、断线恢复和两条本人历史，再断网打一局验证本地榜、重启与幂等补传。[网络样例源码](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network) · [协议](通信协议与成绩接口.md)

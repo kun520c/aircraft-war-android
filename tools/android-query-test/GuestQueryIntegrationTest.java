@@ -2,7 +2,6 @@ package edu.hitsz.aircraftwar.server;
 
 import edu.hitsz.aircraftwar.android.network.GuestAccess;
 import edu.hitsz.aircraftwar.android.network.PendingSolo;
-import edu.hitsz.aircraftwar.android.network.PendingSoloStore;
 
 import android.content.Context;
 import edu.hitsz.aircraftwar.server.score.ScoreController;
@@ -75,46 +74,5 @@ class GuestQueryIntegrationTest extends MySqlIntegrationTest {
         assertThat(jdbc.update("UPDATE guest_player SET credential_hash=NULL WHERE player_id=?", pilot.playerId)).isOne();
         assertThatThrownBy(() -> resumed.history(null, null, 0, 20))
                 .isInstanceOfSatisfying(GuestAccess.HttpFailure.class, e -> assertThat(e.status).isEqualTo(401));
-    }
-
-    @Test void pendingFileSurvivesReopenAndAndroidDeleteRefreshesWithoutResurrection() throws Exception {
-        var context = mock(Context.class);
-        when(context.getNoBackupFilesDir()).thenReturn(privateFiles.toFile());
-        String base = "http://127.0.0.1:" + port;
-        var store = new PendingSoloStore(context);
-        var offline = new PendingSolo("offline-android", "MEDIUM", 95, clock.millis(), null);
-        store.save(offline);
-        assertThatIllegalArgumentException().isThrownBy(() -> store.remove("../aircraft-guest"));
-        assertThat(count("guest_player")).isZero();
-
-        var reopened = new PendingSoloStore(context);
-        var pilot = GuestAccess.open(context, base, "飞行员");
-        var bound = reopened.list().getFirst().bind(pilot.playerId);
-        reopened.save(bound);
-        var persisted = new PendingSoloStore(context).list().getFirst();
-        assertThat(persisted.owner).isEqualTo(pilot.playerId);
-        assertThat(persisted.matchId).isEqualTo(offline.matchId);
-        assertThat(persisted.score).isEqualTo(offline.score);
-        assertThat(persisted.finishedAtMs).isEqualTo(offline.finishedAtMs);
-        assertThat(persisted.difficulty).isEqualTo(offline.difficulty);
-
-        long recordId = pilot.upload(persisted);
-        assertThat(GuestAccess.leaderboard(base, "SOLO", "MEDIUM", 0, 20)
-                .getJSONObject(0).getLong("id")).isEqualTo(recordId);
-        var secondContext = mock(Context.class);
-        when(secondContext.getNoBackupFilesDir()).thenReturn(Files.createDirectory(privateFiles.resolve("other")).toFile());
-        var other = GuestAccess.open(secondContext, base, "飞行员");
-        assertThatThrownBy(() -> other.deleteSolo(recordId))
-                .isInstanceOfSatisfying(GuestAccess.HttpFailure.class, e -> assertThat(e.status).isEqualTo(404));
-
-        pilot.deleteSolo(recordId);
-        assertThat(GuestAccess.leaderboard(base, "SOLO", "MEDIUM", 0, 20).length()).isZero();
-        assertThat(pilot.history("SOLO", "MEDIUM", 0, 20).length()).isZero();
-        // 模拟第一次上传的回执未被消费，文件随后补传并取得原记录 ID。
-        assertThat(pilot.upload(new PendingSoloStore(context).list().getFirst())).isEqualTo(recordId);
-        reopened.remove(bound.matchId);
-        assertThat(new PendingSoloStore(context).list()).isEmpty();
-        assertThat(GuestAccess.leaderboard(base, "SOLO", "MEDIUM", 0, 20).length()).isZero();
-        assertThat(count("match_score")).isOne();
     }
 }

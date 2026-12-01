@@ -8,9 +8,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -58,23 +56,6 @@ public class ScoreController {
         Query q = query(request);
         var player = guests.require(Collections.list(request.getHeaders("Authorization")));
         return scores.history(player.playerId(), q.mode, q.difficulty, q.offset, q.size);
-    }
-
-    @DeleteMapping("/me/matches/{recordId}")
-    public ResponseEntity<Void> delete(@PathVariable("recordId") String recordId, HttpServletRequest request) {
-        var player = guests.require(Collections.list(request.getHeaders("Authorization")));
-        if (request.getQueryString() != null || request.getContentLengthLong() > 0
-                || request.getHeader("Transfer-Encoding") != null || !recordId.matches("[1-9][0-9]{0,18}")) {
-            throw invalid();
-        }
-        long id;
-        try {
-            id = Long.parseLong(recordId);
-        } catch (NumberFormatException overflow) {
-            throw invalid();
-        }
-        scores.deleteSolo(player.playerId(), id);
-        return ResponseEntity.noContent().build();
     }
 
     private record Query(String mode, String difficulty, int offset, int size) { }

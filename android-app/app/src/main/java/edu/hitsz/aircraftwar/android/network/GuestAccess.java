@@ -72,12 +72,6 @@ public final class GuestAccess {
         return new JSONObject(execute(request)).getLong("recordId");
     }
 
-    /** 删除本游客的单机成绩。成功后由页面重新读取榜单和个人成绩。 */
-    public void deleteSolo(long recordId) throws IOException {
-        if (recordId <= 0) throw new IllegalArgumentException("成绩记录 ID 必须为正数");
-        execute(authorized("/api/v2/me/matches/" + recordId).delete().build());
-    }
-
     /** 游客创建前也可以在后台查询公开榜。 */
     public static JSONArray leaderboard(String baseUrl, String mode, String difficulty, int page, int size)
             throws IOException, JSONException {
@@ -122,7 +116,6 @@ public final class GuestAccess {
 
     private static String execute(Request request) throws IOException {
         try (Response response = CLIENT.newCall(request).execute()) {
-            if (response.code() == 204) return "";
             if (!response.isSuccessful() || response.body() == null) throw new HttpFailure(response.code());
             return response.body().string();
         }
