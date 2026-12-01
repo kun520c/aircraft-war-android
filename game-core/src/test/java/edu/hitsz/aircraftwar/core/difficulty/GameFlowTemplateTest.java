@@ -1,6 +1,10 @@
 package edu.hitsz.aircraftwar.core.difficulty;
 
+import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.factory.PropSimpleFactory;
 import edu.hitsz.aircraftwar.core.world.CoreWorld;
+import edu.hitsz.aircraftwar.core.world.WorldEvent;
+import edu.hitsz.aircraftwar.core.world.WorldEventType;
 import edu.hitsz.aircraftwar.core.world.WorldView;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -9,108 +13,110 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * 验证三档难度继承 {@link AbstractDifficultyRules} 的 final 模板方法，
+ * 以及 {@link CoreWorld#step()} 在暂停/终局、致命短路与动态刷新失败回滚下的真实阶段顺序。
+ */
 class GameFlowTemplateTest {
     static Stream<AbstractDifficultyRules> difficulties() {
         return Stream.of(new EasyDifficultyRules(), new MediumDifficultyRules(), new HardDifficultyRules());
     }
 
-    private static List<String> fullOrder() {
-        return Arrays.asList("active", "tick", "difficulty", "fire", "boss", "spawn", "heroShoot",
-                "enemyShoot", "move",
-                "enemyHits", "heroHits", "aircraftHits", "collect", "clean", "gameOver", "snapshot");
-    }
-
     @ParameterizedTest
     @MethodSource("difficulties")
-    void allThreeDifficultiesInheritTheSameFinalStageOrder(AbstractDifficultyRules rules) throws Exception {
-        Method template = rules.getClass().getMethod("advanceFrame", AbstractDifficultyRules.Frame.class);
-        assertSame(AbstractDifficultyRules.class, template.getDeclaringClass());
-        assertTrue(Modifier.isFinal(template.getModifiers()));
+    void allThreeDifficultiesInheritTheSameFinalTemplateMethods(AbstractDifficultyRules rules) throws Exception {
         assertSame(AbstractDifficultyRules.class, rules.getClass().getSuperclass());
-        RecordingFrame frame = new RecordingFrame();
-        assertSame(frame.result, rules.advanceFrame(frame));
-        assertEquals(fullOrder(), frame.calls);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"paused", "ended"})
-    void inactiveFrameOnlyReadsGateAndSnapshot(String state) {
-        RecordingFrame frame = new RecordingFrame();
-        frame.paused = state.equals("paused");
-        frame.ended = state.equals("ended");
-        new EasyDifficultyRules().advanceFrame(frame);
-        assertEquals(Arrays.asList("active", "snapshot"), frame.calls);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void lethalHitSkipsLaterCombatButAlwaysCleansAndFinishes(boolean enemyBullet) {
-        RecordingFrame frame = new RecordingFrame();
-        frame.lethalBullet = enemyBullet;
-        frame.lethalAircraft = !enemyBullet;
-        new MediumDifficultyRules().advanceFrame(frame);
-        List<String> expected = new ArrayList<>(fullOrder());
-        expected.remove("collect");
-        if (enemyBullet) {
-            expected.remove("heroHits");
-            expected.remove("aircraftHits");
+        for (String name : Arrays.asList("apply", "install", "refresh")) {
+            Method template = rules.getClass().getMethod(name, CoreWorld.class);
+            assertSame(AbstractDifficultyRules.class, template.getDeclaringClass());
+            assertTrue(Modifier.isFinal(template.getModifiers()));
         }
-        assertEquals(expected, frame.calls);
-    }
-
-    @Test
-    void rejectedDifficultyRollsBackTickBeforeAnyGameStage() {
-        RecordingFrame frame = new RecordingFrame();
-        frame.rejectDifficulty = true;
-        assertThrows(IllegalArgumentException.class, () -> new HardDifficultyRules().advanceFrame(frame));
-        assertEquals(Arrays.asList("active", "tick", "difficulty", "rollback"), frame.calls);
-    }
-
-    @Test
-    void nullContextIsRejectedWithoutBindingRules() {
-        AbstractDifficultyRules rules = new EasyDifficultyRules();
-        assertThrows(IllegalArgumentException.class, () -> rules.advanceFrame(null));
         CoreWorld world = new CoreWorld(1L);
         world.useDifficulty(rules);
         assertEquals(1, world.step().getTick());
     }
 
-    /** 测试替身只记调用；不持有可执行的生产世界上下文，也无需公开阶段。 */
-    private static final class RecordingFrame extends AbstractDifficultyRules.Frame {
-        final List<String> calls = new ArrayList<>();
-        final WorldView result = new CoreWorld(1L).view();
-        boolean paused;
-        boolean ended;
-        boolean lethalBullet;
-        boolean lethalAircraft;
-        boolean rejectDifficulty;
-
-        protected boolean isActive() { calls.add("active"); return !paused && !ended; }
-        protected void beginTick() { calls.add("tick"); }
-        protected void rollbackTick() { calls.add("rollback"); }
-        protected void refreshDifficulty() {
-            calls.add("difficulty");
-            if (rejectDifficulty) throw new IllegalArgumentException("test configuration");
+    @ParameterizedTest
+    @ValueSource(strings = {"paused", "ended"})
+    void inactiveWorldOnlyReturnsSnapshotWithoutAdvancing(String state) {
+        CoreWorld world = new CoreWorld(1L);
+        world.useDifficulty(new EasyDifficultyRules());
+        if (state.equals("paused")) {
+            world.setPaused(true);
+            WorldView held = world.step();
+            assertEquals(0, held.getTick());
+            assertTrue(held.getEvents().isEmpty());
+        } else {
+            world.addEnemyBullet(256, 685, 0, 0, 5000);
+            assertTrue(world.step().isGameOver());
+            WorldView afterEnd = world.step();
+            assertEquals(1, afterEnd.getTick());
+            assertTrue(afterEnd.isGameOver());
+            assertTrue(afterEnd.getEvents().isEmpty());
         }
-        protected void expireFire() { calls.add("fire"); }
-        protected void spawnBoss() { calls.add("boss"); }
-        protected void spawnEnemies() { calls.add("spawn"); }
-        protected void shootHero() { calls.add("heroShoot"); }
-        protected void shootEnemies() { calls.add("enemyShoot"); }
-        protected void moveObjects() { calls.add("move"); }
-        protected boolean resolveEnemyBulletHits() { calls.add("enemyHits"); return lethalBullet; }
-        protected void resolveHeroBulletHits() { calls.add("heroHits"); }
-        protected boolean resolveAircraftCollisions() { calls.add("aircraftHits"); return lethalAircraft; }
-        protected void collectProps() { calls.add("collect"); }
-        protected void cleanInvalidObjects() { calls.add("clean"); }
-        protected void checkGameOver() { calls.add("gameOver"); }
-        protected WorldView snapshot() { calls.add("snapshot"); return result; }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void lethalHitSkipsLaterCombatAndPropsButAlwaysCleansAndFinishes(boolean enemyBullet) {
+        CoreWorld world = new CoreWorld(41L);
+        world.useDifficulty(new MediumDifficultyRules());
+        world.placeProp(PropSimpleFactory.Type.BLOOD, 256, 682);
+        world.addHeroBullet(1, 10, -1, 0, 0); // 移动后越界失效，致命分支仍须清理。
+        if (enemyBullet) {
+            world.addMobEnemy(100, 100, 0, 1, 30);
+            world.addHeroBullet(100, 102, 0, -1, 30);
+            world.addEnemyBullet(256, 680, 0, 5, 5000);
+        } else {
+            world.addMobEnemy(256, 680, 0, 5, 30);
+        }
+        WorldView death = world.step();
+        assertTrue(death.isGameOver());
+        assertEquals(0, death.getScore());
+        assertEquals(1, death.getProps().size()); // 致命分支跳过拾取，血包保留且未回血
+        if (enemyBullet) {
+            assertEquals(30, death.getEnemies().get(0).getHp());
+            assertEquals(1, death.getHeroBullets().size()); // 越界弹已被清理，仅剩未结算的那发
+            assertTrue(death.getEnemyBullets().isEmpty());
+            assertEquals(Arrays.asList(WorldEventType.BULLET_HIT, WorldEventType.GAME_OVER),
+                    death.getEvents().stream().map(WorldEvent::getType).collect(Collectors.toList()));
+        } else {
+            assertTrue(death.getHeroBullets().isEmpty());
+            assertTrue(death.getEnemies().isEmpty());
+            assertEquals(Arrays.asList(WorldEventType.GAME_OVER),
+                    death.getEvents().stream().map(WorldEvent::getType).collect(Collectors.toList()));
+        }
+    }
+
+    @Test
+    void rejectedDifficultyRollsBackTickBeforeAnyGameStage() {
+        int[] cycle = {14};
+        AbstractDifficultyRules rules = new AbstractDifficultyRules() {
+            @Override public Difficulty difficulty() { return Difficulty.HARD; }
+            @Override protected int enemySpawnCycle(int step) { return 12; }
+            @Override protected int heroShootCycle(int step) { return cycle[0]; }
+            @Override protected int bossScoreInterval() { return 120; }
+        };
+        CoreWorld world = new CoreWorld(1L);
+        world.useDifficulty(rules);
+        cycle[0] = 0;
+        assertThrows(IllegalArgumentException.class, world::step);
+        assertEquals(0, world.getElapsedTicks());
+    }
+
+    @Test
+    void nullWorldIsRejectedWithoutBindingRules() {
+        AbstractDifficultyRules rules = new EasyDifficultyRules();
+        assertThrows(IllegalArgumentException.class, () -> rules.apply(null));
+        assertThrows(IllegalArgumentException.class, () -> rules.install(null));
+        CoreWorld world = new CoreWorld(1L);
+        world.useDifficulty(rules);
+        assertEquals(1, world.step().getTick());
     }
 }
