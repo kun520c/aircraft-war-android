@@ -39,6 +39,11 @@
         WHERE s.mode = 'SOLO' AND s.match_id = #{match} AND s.player_id = #{player}
     </select>
 
+    <update id="hideSolo">
+        UPDATE match_score SET deleted = TRUE
+        WHERE id = #{id} AND player_id = #{player} AND mode = 'SOLO' AND deleted = FALSE
+    </update>
+
     <insert id="insertCoop">
         INSERT INTO match_score (player_id, mode, match_id, difficulty, score, finished_at, leaderboard_eligible,
                                  coop_slot, outcome, reason, final_tick)
@@ -54,14 +59,14 @@
 
     <select id="leaderboard" resultMap="view">
         <include refid="readView"/>
-        WHERE s.mode = #{mode} AND s.difficulty = #{difficulty} AND s.leaderboard_eligible = TRUE
+        WHERE s.mode = #{mode} AND s.difficulty = #{difficulty} AND s.leaderboard_eligible = TRUE AND s.deleted = FALSE
         ORDER BY s.score DESC, s.finished_at ASC, s.id ASC
         LIMIT #{size} OFFSET #{offset}
     </select>
 
     <select id="history" resultMap="view">
         <include refid="readView"/>
-        WHERE s.player_id = #{player}
+        WHERE s.player_id = #{player} AND s.deleted = FALSE
         <if test="mode != null">AND s.mode = #{mode}</if>
         <if test="difficulty != null">AND s.difficulty = #{difficulty}</if>
         ORDER BY s.finished_at DESC, s.id DESC

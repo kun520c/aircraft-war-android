@@ -13,6 +13,8 @@ public interface ScoreMapper {
 
     ScoreView solo(@Param("player") String player, @Param("match") String match);
 
+    int hideSolo(@Param("player") String player, @Param("id") long id);
+
     void insertCoop(@Param("result") MatchResult result, @Param("player") String player,
             @Param("score") int score, @Param("slot") int slot, @Param("outcome") String outcome);
 

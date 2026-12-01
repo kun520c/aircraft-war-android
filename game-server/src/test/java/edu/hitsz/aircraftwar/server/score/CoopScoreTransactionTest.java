@@ -5,6 +5,7 @@ import edu.hitsz.aircraftwar.server.support.MySqlIntegrationTest;
 import edu.hitsz.aircraftwar.server.battle.MatchResult;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.PlayerResult;
+import java.net.http.HttpRequest.BodyPublishers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -91,6 +92,28 @@ class CoopScoreTransactionTest extends MySqlIntegrationTest {
         scores.saveCoop(aborted);
         assertThat(mapper.coop(match.matchId())).isEqualTo(original);
         assertThat(count("match_score")).isEqualTo(2);
+    }
+
+    @Test
+    void ownerCannotDeleteACoopSeatAndTheTwoRowsStillReplayTogether() throws Exception {
+        var guest = createGuest("coop_owner");
+        String playerId = value(guest, "playerId");
+        var match = new MatchResult(UUID.randomUUID().toString(), "MEDIUM", EndReason.BOSS_DEFEATED,
+                158, clock.millis(), List.of(new PlayerResult(UUID.fromString(playerId), 40),
+                        new PlayerResult(player("coop_partner"), 110)));
+        scores.saveCoop(match);
+        var original = mapper.coop(match.matchId());
+        assertThat(original).hasSize(2);
+        long seat = original.stream().filter(row -> row.playerId().equals(playerId)).findFirst().orElseThrow().id();
+
+        error(send("/api/v2/me/matches/" + seat, "DELETE", BodyPublishers.noBody(),
+                "Authorization", "Bearer " + value(guest, "guestToken")), 404, "SCORE_NOT_FOUND");
+        assertThatThrownBy(() -> jdbc.update("UPDATE match_score SET deleted=TRUE WHERE id=?", seat))
+                .isInstanceOf(DataAccessException.class).hasStackTraceContaining("ck_score_deleted");
+
+        scores.saveCoop(match);
+        assertThat(mapper.coop(match.matchId())).isEqualTo(original);
+        assertThat(scores.leaderboard("COOP", "MEDIUM", 0, 20)).containsExactlyInAnyOrderElementsOf(original);
     }
 
     private MatchResult copy(MatchResult match, List<PlayerResult> players, long tick) {
