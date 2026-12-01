@@ -8,7 +8,6 @@ public class ApiException extends RuntimeException {
         REQUEST_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "请求体过大"),
         UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "需要 UTF-8 JSON"),
         UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "需要有效游客凭据"),
-        SCORE_NOT_FOUND(HttpStatus.NOT_FOUND, "找不到可删除的单机成绩"),
         SCORE_CONFLICT(HttpStatus.CONFLICT, "同一对局已经保存了不同成绩"),
         SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "数据库暂不可用");
 
