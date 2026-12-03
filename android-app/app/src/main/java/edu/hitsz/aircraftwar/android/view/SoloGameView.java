@@ -376,7 +376,6 @@ public final class SoloGameView extends SurfaceView implements SurfaceHolder.Cal
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (true) return super.onTouchEvent(event);   // 本步只验证循环，触控留到下一步
         int viewWidth = getWidth();
         int viewHeight = getHeight();
         FieldTransform transform = new FieldTransform(viewWidth, viewHeight);
