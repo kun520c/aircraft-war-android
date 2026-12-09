@@ -5,16 +5,19 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import edu.hitsz.aircraftwar.core.Difficulty;
-
 /**
- * 启动页。实验二先用一个「开始游戏」按钮进入单机战场；
- * 实验三会把它换成三档难度选择 + 音乐开关 + 排行榜入口（届时改用 res/layout 的 XML 布局）。
+ * 主菜单页。
+ *
+ * <p>实验二时这里直接进游戏（默认中等）；实验三改成先选难度：
+ * 开始游戏 → {@link DifficultyActivity} → {@link SoloGameActivity}。
+ *
+ * <p>实验四会在这里再加一个「排行榜」入口。
  */
 public class MainActivity extends Activity {
 
@@ -35,7 +38,7 @@ public class MainActivity extends Activity {
         root.addView(title, wrap());
 
         TextView hint = new TextView(this);
-        hint.setText("实验二 · 单机战场");
+        hint.setText("软件构造实践 · 飞机大战");
         hint.setTextColor(Color.GRAY);
         hint.setTextSize(16f);
         hint.setGravity(Gravity.CENTER);
@@ -43,10 +46,12 @@ public class MainActivity extends Activity {
 
         Button start = new Button(this);
         start.setText("开始游戏");
-        start.setOnClickListener(view -> {
-            Intent intent = new Intent(this, SoloGameActivity.class);
-            intent.putExtra(SoloGameActivity.EXTRA_DIFFICULTY, Difficulty.MEDIUM.name());
-            startActivity(intent);
+        start.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                // 实验三：先进入难度选择页，由它带着参数跳转到游戏页
+                startActivity(new Intent(MainActivity.this, DifficultyActivity.class));
+            }
         });
         root.addView(start, wrap());
 

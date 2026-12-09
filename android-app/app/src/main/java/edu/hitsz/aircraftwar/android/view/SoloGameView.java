@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import edu.hitsz.aircraftwar.android.game.SoloRound;
+import edu.hitsz.aircraftwar.android.music.GameAudio;
 import edu.hitsz.aircraftwar.android.network.PendingSolo;
 import edu.hitsz.aircraftwar.android.render.FieldTransform;
 import edu.hitsz.aircraftwar.android.render.SpriteCache;
@@ -55,6 +56,7 @@ public final class SoloGameView extends SurfaceView implements SurfaceHolder.Cal
 
     private final SoloRound round;
     private final Listener listener;
+    private final GameAudio audio;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -81,9 +83,10 @@ public final class SoloGameView extends SurfaceView implements SurfaceHolder.Cal
     private final ConcurrentLinkedQueue<float[]> dragQueue = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean dashRequest = new AtomicBoolean(false);
 
-    public SoloGameView(Context context, SoloRound round, Listener listener) {
+    public SoloGameView(Context context, SoloRound round, GameAudio audio, Listener listener) {
         super(context);
         this.round = round;
+        this.audio = audio;
         this.listener = listener;
 
         hudPaint.setColor(Color.WHITE);
@@ -209,9 +212,11 @@ public final class SoloGameView extends SurfaceView implements SurfaceHolder.Cal
         }
     }
 
-    /** 一步内发生的领域事件。实验三用 WorldEventType 映射到 MediaPlayer / SoundPool。 */
+    /** 一步内发生的领域事件。交给音频层翻译成音乐切换或音效播放。 */
     private void onWorldEvent(WorldEvent event) {
-        // 实验二不处理声音
+        if (audio != null) {
+            audio.onWorldEvent(event);
+        }
     }
 
     /**

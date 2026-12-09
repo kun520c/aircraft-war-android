@@ -17,6 +17,10 @@
         </activity>
 
         <activity
+            android:name=".DifficultyActivity"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".SoloGameActivity"
             android:screenOrientation="portrait" />
     </application>
