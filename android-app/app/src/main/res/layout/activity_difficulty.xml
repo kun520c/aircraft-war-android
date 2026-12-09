@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 实验三：难度选择页。用 XML 静态布局 + 控件事件（课件第 2～3 页） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:background="#FF000000">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="24dp"
+        android:text="选择难度"
+        android:textColor="#FFFFFFFF"
+        android:textSize="32sp" />
+
+    <EditText
+        android:id="@+id/edit_name"
+        android:layout_width="220dp"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="28dp"
+        android:hint="输入昵称"
+        android:inputType="text"
+        android:maxLength="12"
+        android:textColor="#FFFFFFFF"
+        android:textColorHint="#FF757575"
+        android:textSize="16sp" />
+
+    <Button
+        android:id="@+id/button_easy"
+        android:layout_width="220dp"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:text="简单" />
+
+    <Button
+        android:id="@+id/button_medium"
+        android:layout_width="220dp"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:text="普通" />
+
+    <Button
+        android:id="@+id/button_hard"
+        android:layout_width="220dp"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="40dp"
+        android:text="困难" />
+
+    <Switch
+        android:id="@+id/switch_sound"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:checked="true"
+        android:text="音效 / 音乐"
+        android:textColor="#FFFFFFFF" />
+
+    <Button
+        android:id="@+id/button_back"
+        android:layout_width="160dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="40dp"
+        android:text="返回" />
+
+</LinearLayout>
