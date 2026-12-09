@@ -14,10 +14,8 @@ import android.widget.TextView;
 /**
  * 主菜单页。
  *
- * <p>实验二时这里直接进游戏（默认中等）；实验三改成先选难度：
- * 开始游戏 → {@link DifficultyActivity} → {@link SoloGameActivity}。
- *
- * <p>实验四会在这里再加一个「排行榜」入口。
+ * <p>实验二时这里直接进游戏（默认中等）；实验三改成先选难度；
+ * 实验四再加一个「排行榜」入口。
  */
 public class MainActivity extends Activity {
 
@@ -54,6 +52,17 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(start, wrap());
+
+        Button ranking = new Button(this);
+        ranking.setText("排行榜");
+        ranking.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                // 实验四：本地 SQLite 排行榜
+                startActivity(new Intent(MainActivity.this, RankingActivity.class));
+            }
+        });
+        root.addView(ranking, wrap());
 
         setContentView(root);
     }
