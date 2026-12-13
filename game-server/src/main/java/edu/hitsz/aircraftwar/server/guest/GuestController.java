@@ -1,34 +1,29 @@
 package edu.hitsz.aircraftwar.server.guest;
 
-import edu.hitsz.aircraftwar.server.http.ApiException;
-import edu.hitsz.aircraftwar.server.http.JsonBody;
-import jakarta.servlet.http.HttpServletRequest;
-import java.util.Set;
+import java.util.List;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+/** 创建游客只收昵称。再次登录时，游客身份由请求头里的凭据决定。 */
 @RestController
 @RequestMapping("/api/v2")
 public class GuestController {
-    private final GuestService guests;
-    private final JsonBody bodies;
+    public record CreateGuest(String nickname) { }
 
-    GuestController(GuestService guests, JsonBody bodies) {
+    private final GuestService guests;
+
+    GuestController(GuestService guests) {
         this.guests = guests;
-        this.bodies = bodies;
     }
 
     @PostMapping("/guests")
-    public ResponseEntity<GuestService.Created> create(HttpServletRequest request) {
-        if (request.getQueryString() != null) throw new ApiException(ApiException.Code.INVALID_REQUEST);
-        var name = bodies.readObject(request, 512, Set.of("nickname")).get("nickname");
-        return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(guests.create(name.textValue()));
+    public ResponseEntity<GuestService.Created> create(@RequestBody CreateGuest request) {
+        return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(guests.create(request.nickname()));
     }
 
     @GetMapping("/me")
-    public Guest me(HttpServletRequest request) {
-        if (request.getQueryString() != null) throw new ApiException(ApiException.Code.INVALID_REQUEST);
-        return guests.require(request);
+    public Guest me(@RequestHeader(value = "Authorization", required = false) List<String> authorization) {
+        return guests.require(authorization);
     }
 }

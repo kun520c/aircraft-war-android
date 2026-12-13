@@ -4,8 +4,6 @@ import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.difficulty.SharedBattleRules;
 import edu.hitsz.aircraftwar.core.entity.*;
 import edu.hitsz.aircraftwar.core.factory.BossEnemyFactory;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,68 +18,53 @@ class SharedBattleTest {
     private SharedWorld world(Difficulty difficulty) {
         return SharedWorld.create("battle", List.of(A, B), difficulty, 7);
     }
-    private void step(SharedWorld world) { world.step(Map.of(), Map.of()); }
-    private void steps(SharedWorld world, int count) { for (int i = 0; i < count; i++) step(world); }
-
-    @Test void offlinePlayerStopsNewInputsAndShotsButExistingBulletsKeepMoving() {
-        SharedWorld world = world(Difficulty.MEDIUM);
-        steps(world, 19);
-        world.step(Map.of(A, UP), Map.of());
-        SharedEntityView original = playerShots(world).stream().filter(b -> A.equals(b.getOwnerPlayerId())).findFirst().orElseThrow();
-        for (int i = 0; i < 20; i++) world.step(Map.of(A, RIGHT), Map.of(A, UP), Set.of(B));
-        assertEquals(170, world.playerView(A).getX());
-        assertEquals(685 - 21 * 9.6, world.playerView(A).getY(), 1e-9);
-        assertEquals(0, world.playerView(A).getDashTicks());
-        List<SharedEntityView> aShots = playerShots(world).stream().filter(b -> A.equals(b.getOwnerPlayerId()))
-                .collect(java.util.stream.Collectors.toList());
-        assertEquals(1, aShots.size());
-        assertEquals(original.getEntityId(), aShots.get(0).getEntityId());
-        assertEquals(original.getEntity().getLocationY() - 100, aShots.get(0).getEntity().getLocationY());
-        assertTrue(playerShots(world).stream().filter(b -> B.equals(b.getOwnerPlayerId())).count() >= 2);
-        world.step(Map.of(A, RIGHT), Map.of(), Set.of(A, B));
-        assertEquals(179.6, world.playerView(A).getX(), 1e-9);
+    private void steps(SharedWorld world, int count) {
+        for (int i = 0; i < count; i++) world.step();
     }
 
-    @Test void offlineInFlightBulletKeepsItsKillCredit() throws Exception {
+    /** 模拟玩家推杆、按下冲刺、立即松开摇杆。 */
+    private void dashAndCenter(SharedWorld world, UUID id, JoystickDirection direction) {
+        world.setDirection(id, direction);
+        world.dash(id);
+        world.setDirection(id, JoystickDirection.fromAxes(0, 0));
+    }
+
+    @Test void deadPilotStopsFiringWhileHisLastBulletKeepsMovingAndEarnsTheKill() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        place(world, new MobEnemy(170, 635, 0, 0, 30), false);
-        for (int i = 0; i < 20; i++) world.step(Map.of(), Map.of(), Set.of(A));
+        world.addEnemy(new MobEnemy(170, 635, 0, 0, 30));
+        steps(world, 20);
+        SharedEntityView shot = playerShots(world).get(0);
+        assertEquals(A, shot.getOwnerPlayerId());
         assertEquals(0, world.playerView(A).getScore());
-        for (int i = 0; i < 10; i++) world.step(Map.of(), Map.of(), Set.of());
+        world.applyDamage(A, 1000);
+        world.step();
+        assertEquals(shot.getEntityId(), playerShots(world).get(0).getEntityId());
+        assertEquals(shot.getEntity().getLocationY() - 5, playerShots(world).get(0).getEntity().getLocationY());
+        steps(world, 19);
         assertEquals(10, world.playerView(A).getScore());
         assertEquals(0, world.playerView(B).getScore());
+        assertEquals(2, playerShots(world).size());
+        for (SharedEntityView bullet : playerShots(world)) assertEquals(B, bullet.getOwnerPlayerId());
     }
 
-    @Test void offlinePlanesStillTakeRealEnemyDamageAndCanNaturallyLose() throws Exception {
+    @Test void damagedPlanesCanStillLoseTogether() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        shots(world, new EliteEnemy(170, 674, 0, 10, 30).shoot());
-        world.step(Map.of(), Map.of(), Set.of(B));
+        world.addBullets(new EliteEnemy(170, 674, 0, 10, 30).shoot(), null);
+        world.step();
         assertEquals(990, world.playerView(A).getAircraft().getHp());
         assertFalse(world.playerView(A).isInvincible());
-        place(world, new MobEnemy(170, 685, 0, 0, 30), false);
-        place(world, new MobEnemy(341, 685, 0, 0, 30), false);
-        world.step(Map.of(), Map.of(), Set.of());
+        world.addEnemy(new MobEnemy(170, 685, 0, 0, 30));
+        world.addEnemy(new MobEnemy(341, 685, 0, 0, 30));
+        world.step();
         assertEquals(SharedWorldView.EndReason.ALL_PLAYERS_DOWN, world.snapshot().getEndReason());
-    }
-
-    @Test void reconnectDoesNotResetExistingDashCooldownOrShootCounter() {
-        SharedWorld world = world(Difficulty.MEDIUM);
-        world.step(Map.of(), Map.of(A, UP));
-        for (int i = 0; i < 12; i++) world.step(Map.of(), Map.of(), Set.of(B));
-        int cooldown = world.playerView(A).getCooldownTicks();
-        assertTrue(cooldown > 0);
-        world.step(Map.of(), Map.of(A, RIGHT), Set.of(A, B));
-        assertEquals(0, world.playerView(A).getDashTicks());
-        assertEquals(cooldown - 1, world.playerView(A).getCooldownTicks());
-        assertFalse(world.playerView(A).isInvincible());
-        for (int i = 0; i < 18; i++) world.step(Map.of(), Map.of(), Set.of(A, B));
-        assertTrue(playerShots(world).stream().anyMatch(b -> A.equals(b.getOwnerPlayerId())));
     }
 
     @Test void independentAutomaticShotsHaveRealPowerOwnershipAndMovement() {
         SharedWorld world = world(Difficulty.MEDIUM);
         steps(world, 19);
-        world.step(Map.of(A, RIGHT, B, UP), Map.of());
+        world.setDirection(A, RIGHT);
+        world.setDirection(B, UP);
+        world.step();
         assertEquals(179.6, world.playerView(A).getX(), 1e-9);
         assertEquals(675.4, world.playerView(B).getY(), 1e-9);
         List<SharedEntityView> shots = playerShots(world);
@@ -89,27 +72,24 @@ class SharedBattleTest {
         assertEquals(30, shots.get(0).getEntity().getPower());
         long id = shots.get(0).getEntityId();
         int y = shots.get(0).getEntity().getLocationY();
-        step(world);
+        world.step();
         assertEquals(id, playerShots(world).get(0).getEntityId());
         assertEquals(y - 5, playerShots(world).get(0).getEntity().getLocationY());
     }
 
-    @Test void mediumHeroesKeepIndependentShotCountsAcrossTick750() throws Exception {
+    @Test void bothHeroesKeepTheAccumulatedShotCycleAcrossTick750() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        // 用场外静止敌机占满普通生成名额。两席暂不射击，让默认的 Boss 在第 500 步出场。
+        // 场外敌机占满生成名额。Boss 放在战场下方，确保能跨过难度切换的第 750 步。
         int capacity = new SharedBattleRules(Difficulty.MEDIUM).enemies().getMaxAlive();
         for (int i = 0; i < capacity; i++) {
-            place(world, new MobEnemy(50, -1000, 0, 0, 30), false);
+            world.addEnemy(new MobEnemy(50, -1000, 0, 0, 30));
         }
-        for (int tick = 1; tick <= 500; tick++) world.step(Map.of(), Map.of(), Set.of());
-        assertNotNull(world.snapshot().getBoss());
-        for (int tick = 501; tick <= 720; tick++) world.step(Map.of(), Map.of(), Set.of());
-
-        // A 从 721 起计数，B 从 731 起计数。两席都用真实 step、直射和在途子弹。
+        world.addEnemy(new BossEnemyFactory(new Random(1)).createAircraft(256, 1500));
+        steps(world, 720);
         List<Long> roundsA = new ArrayList<>();
         List<Long> roundsB = new ArrayList<>();
         for (int tick = 721; tick <= 761; tick++) {
-            world.step(Map.of(), Map.of(), tick <= 730 ? Set.of(A) : Set.of(A, B));
+            world.step();
             SharedWorldView frame = world.snapshot();
             assertEquals(tick, frame.getTick());
             for (SharedEntityView bullet : frame.getBullets()) {
@@ -121,14 +101,14 @@ class SharedBattleTest {
         }
         assertNull(world.snapshot().getEndReason());
         assertEquals(List.of(740L, 761L), roundsA);
-        assertEquals(List.of(751L), roundsB);
+        assertEquals(List.of(740L, 761L), roundsB);
     }
 
-    @Test void bothPlayersHitSameEnemyAndLastEffectiveHitGetsOnlyReward() throws Exception {
+    @Test void bothPlayersHitSameEnemyAndLastEffectiveHitGetsOnlyReward() {
         SharedWorld world = world(Difficulty.MEDIUM);
         alignPlayers(world);
         MobEnemy enemy = new MobEnemy(256, 635, 0, 0, 60);
-        place(world, enemy, false);
+        world.addEnemy(enemy);
         steps(world, 27);
         assertEquals(0, enemy.getHp());
         assertEquals(0, world.playerView(A).getScore());
@@ -137,21 +117,21 @@ class SharedBattleTest {
         assertEquals(10, totalScore(world));
     }
 
-    @Test void simultaneousLastHitCanOnlyKillEnemyOnce() throws Exception {
+    @Test void simultaneousLastHitCanOnlyKillEnemyOnce() {
         SharedWorld world = world(Difficulty.MEDIUM);
         alignPlayers(world);
-        place(world, new MobEnemy(256, 635, 0, 0, 1), false);
+        world.addEnemy(new MobEnemy(256, 635, 0, 0, 1));
         steps(world, 27);
         assertEquals(10, world.playerView(A).getScore());
         assertEquals(0, world.playerView(B).getScore());
     }
 
-    @Test void bothPlayersDamageOneBossUsingRealHeroBulletsAndWinExactlyOnce() throws Exception {
+    @Test void bothPlayersDamageOneBossUsingRealHeroBulletsAndWinExactlyOnce() {
         SharedWorld world = world(Difficulty.MEDIUM);
         alignPlayers(world);
         for (int i = 0; i < 45; i++) { world.movePlayer(A, UP); world.movePlayer(B, UP); }
-        place(world, new BossEnemyFactory(180, new Random(1)).createAircraft(256, 100), true);
-        for (int i = 0; i < 200 && world.snapshot().getEndReason() == null; i++) step(world);
+        world.addEnemy(new BossEnemyFactory(180, new Random(1)).createAircraft(256, 100));
+        for (int i = 0; i < 200 && world.snapshot().getEndReason() == null; i++) world.step();
         SharedWorldView ended = world.snapshot();
         assertEquals(SharedWorldView.EndReason.BOSS_DEFEATED, ended.getEndReason());
         assertEquals(0, ended.getBoss().getEntity().getHp());
@@ -165,60 +145,64 @@ class SharedBattleTest {
         assertEquals(ended.getPlayers().get(0).getAircraft(), world.playerView(A).getAircraft());
     }
 
-    @Test void simultaneousAttacksOnFinalBossHpCreditOnlyFirstPlayer() throws Exception {
+    @Test void simultaneousAttacksOnFinalBossHpCreditOnlyFirstPlayer() {
         SharedWorld world = world(Difficulty.MEDIUM);
         alignPlayers(world);
         for (int i = 0; i < 45; i++) { world.movePlayer(A, UP); world.movePlayer(B, UP); }
-        place(world, new BossEnemyFactory(1, new Random(1)).createAircraft(256, 100), true);
-        for (int i = 0; i < 100 && world.snapshot().getEndReason() == null; i++) step(world);
+        world.addEnemy(new BossEnemyFactory(1, new Random(1)).createAircraft(256, 100));
+        for (int i = 0; i < 100 && world.snapshot().getEndReason() == null; i++) world.step();
         assertEquals(100, world.playerView(A).getScore());
         assertEquals(0, world.playerView(B).getScore());
         assertEquals(100, totalScore(world));
     }
 
-    @Test void bossDeathWinsWhenBothPilotsDieInTheSameStep() throws Exception {
+    @Test void bossDeathWinsWhenBothPilotsDieInTheSameStep() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        place(world, new BossEnemyFactory(1, new Random(1)).createAircraft(256, 100), true);
-        shots(world, List.of(new Bullet(EntityKind.HERO_BULLET, 256, 100, 0, 0, 30)), A);
+        world.addEnemy(new BossEnemyFactory(1, new Random(1)).createAircraft(256, 100));
+        world.addBullets(List.of(new Bullet(EntityKind.HERO_BULLET, 256, 100, 0, 0, 30)), A);
         for (UUID id : List.of(A, B)) {
             world.applyDamage(id, world.playerView(id).getAircraft().getHp() - 1);
             injectShotAtPlayer(world, id);
         }
-        step(world);
+        world.step();
         assertEquals(0, world.playerView(A).getAircraft().getHp());
         assertEquals(0, world.playerView(B).getAircraft().getHp());
         assertEquals(SharedWorldView.EndReason.BOSS_DEFEATED, world.snapshot().getEndReason());
         assertEquals(100, totalScore(world));
     }
 
-    @Test void enemyAndBossShotsDamageIndependentPlayers() throws Exception {
+    @Test void enemyAndBossShotsDamageIndependentPlayers() {
         SharedWorld world = world(Difficulty.MEDIUM);
         // Collision fixture uses the real shooting strategies, with no direct HP mutation.
-        shots(world, new EliteEnemy(170, 674, 0, 10, 30).shoot());
-        step(world);
+        world.addBullets(new EliteEnemy(170, 674, 0, 10, 30).shoot(), null);
+        world.step();
         assertEquals(990, world.playerView(A).getAircraft().getHp());
         assertEquals(1000, world.playerView(B).getAircraft().getHp());
-        shots(world, new BossEnemyFactory(new Random(1)).createAircraft(341, 675).shoot());
-        step(world);
+        world.addBullets(new BossEnemyFactory(new Random(1)).createAircraft(341, 675).shoot(), null);
+        world.step();
         assertTrue(world.playerView(B).getAircraft().getHp() < 1000);
     }
 
-    @Test void oneEnemyBulletOnlyHitsFirstOverlappingPlayer() throws Exception {
+    @Test void oneEnemyBulletOnlyHitsFirstOverlappingPlayer() {
         SharedWorld world = world(Difficulty.MEDIUM);
         alignPlayers(world);
-        shots(world, new EliteEnemy(256, 674, 0, 10, 30).shoot());
-        step(world);
+        world.addBullets(new EliteEnemy(256, 674, 0, 10, 30).shoot(), null);
+        world.step();
         assertEquals(990, world.playerView(A).getAircraft().getHp());
         assertEquals(1000, world.playerView(B).getAircraft().getHp());
     }
 
-    @Test void deadPlayerCannotMoveDashOrShootAndTeammateContinues() throws Exception {
+    @Test void deadPlayerCannotMoveDashOrShootAndTeammateContinues() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        place(world, new MobEnemy(170, 685, 0, 0, 30), false);
-        step(world);
+        world.addEnemy(new MobEnemy(170, 685, 0, 0, 30));
+        world.step();
         assertFalse(world.playerView(A).getAircraft().isValid());
         assertNull(world.snapshot().getEndReason());
-        world.step(Map.of(A, RIGHT, B, RIGHT), Map.of(A, UP));
+        world.setDirection(A, UP);
+        world.dash(A);
+        world.setDirection(A, RIGHT);
+        world.setDirection(B, RIGHT);
+        world.step();
         assertEquals(170, world.playerView(A).getX());
         assertEquals(0, world.playerView(A).getDashTicks());
         assertEquals(350.6, world.playerView(B).getX(), 1e-9);
@@ -226,11 +210,11 @@ class SharedBattleTest {
         assertEquals(List.of(B), playerShots(world).stream().map(SharedEntityView::getOwnerPlayerId).collect(java.util.stream.Collectors.toList()));
     }
 
-    @Test void realAircraftCollisionsKillBothAndFreezeDefeat() throws Exception {
+    @Test void realAircraftCollisionsKillBothAndFreezeDefeat() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        place(world, new MobEnemy(170, 685, 0, 0, 30), false);
-        place(world, new MobEnemy(341, 685, 0, 0, 30), false);
-        step(world);
+        world.addEnemy(new MobEnemy(170, 685, 0, 0, 30));
+        world.addEnemy(new MobEnemy(341, 685, 0, 0, 30));
+        world.step();
         assertEquals(SharedWorldView.EndReason.ALL_PLAYERS_DOWN, world.snapshot().getEndReason());
         steps(world, 10);
         assertEquals(1, world.snapshot().getTick());
@@ -241,17 +225,24 @@ class SharedBattleTest {
         SharedWorld world = world(Difficulty.EASY);
         world.movePlayer(A, JoystickDirection.fromAxes(0.6, -0.8));
         double x = world.playerView(A).getX(), y = world.playerView(A).getY();
-        world.step(Map.of(A, UP), Map.of(A, RIGHT));
+        world.setDirection(A, RIGHT);
+        world.dash(A);
+        world.setDirection(A, UP);
+        world.step();
         assertEquals(x + 25, world.playerView(A).getX(), 1e-9);
         assertEquals(y, world.playerView(A).getY());
-        for (int i = 0; i < 5; i++) world.step(Map.of(), Map.of(A, UP)); // Repeats cannot redirect or extend.
+        for (int i = 0; i < 5; i++) {
+            world.dash(A); // 重复按键不能改变方向或延长冲刺。
+            world.step();
+        }
         assertEquals(x + 150, world.playerView(A).getX(), 1e-9);
         assertEquals(0, world.playerView(A).getDashTicks());
         assertEquals(6, world.playerView(A).getInvincibleTicks());
         steps(world, 6);
         assertEquals(x + 150, world.playerView(A).getX(), 1e-9);
         assertEquals(125, world.playerView(A).getCooldownTicks());
-        world.step(Map.of(), Map.of(A, UP));
+        world.dash(A); // 冷却期间的按键无效，普通移动仍然朝上。
+        world.step();
         assertEquals(124, world.playerView(A).getCooldownTicks());
         assertEquals(y - 7 * 9.6, world.playerView(A).getY(), 1e-9);
         assertEquals(0, world.playerView(B).getCooldownTicks());
@@ -259,43 +250,49 @@ class SharedBattleTest {
 
     @Test void dashCooldownHasAnExactBoundaryAndIsIndependentForEachPlayer() {
         SharedWorld world = SharedWorld.create("cooldown", List.of(A, B), Difficulty.EASY, 3);
-        world.step(Map.of(), Map.of(A, RIGHT));
+        dashAndCenter(world, A, RIGHT);
+        world.step();
         steps(world, 11);
         assertEquals(125, world.playerView(A).getCooldownTicks());
         steps(world, 124);
         assertTrue(world.playerView(A).getAircraft().isValid());
         assertEquals(1, world.playerView(A).getCooldownTicks());
         double x = world.playerView(A).getX();
-        world.step(Map.of(), Map.of(A, RIGHT, B, UP));
+        dashAndCenter(world, A, RIGHT);
+        dashAndCenter(world, B, UP);
+        world.step();
         assertEquals(0, world.playerView(A).getDashTicks());
         assertEquals(0, world.playerView(A).getCooldownTicks());
         assertEquals(5, world.playerView(B).getDashTicks());
-        world.step(Map.of(), Map.of(A, RIGHT));
+        dashAndCenter(world, A, RIGHT);
+        world.step();
         assertEquals(5, world.playerView(A).getDashTicks());
         assertEquals(x + 25, world.playerView(A).getX(), 1e-9);
     }
 
-    @Test void dashImmunityRejectsRealBulletDamageAndExpiresAtExactStep() throws Exception {
+    @Test void dashImmunityRejectsRealBulletDamageAndExpiresAtExactStep() {
         SharedWorld world = world(Difficulty.EASY);
-        world.step(Map.of(), Map.of(A, JoystickDirection.fromAxes(0, 0)));
+        dashAndCenter(world, A, JoystickDirection.fromAxes(0, 0));
+        world.step();
         injectShotAtPlayer(world, A);
-        step(world);
+        world.step();
         assertEquals(1200, world.playerView(A).getAircraft().getHp());
         steps(world, 9); // tick 11: one invincible tick remains.
         assertEquals(1, world.playerView(A).getInvincibleTicks());
         injectShotAtPlayer(world, A);
-        step(world);
+        world.step();
         assertEquals(1190, world.playerView(A).getAircraft().getHp());
     }
 
-    @Test void lastDashStepAndOneMoreStepCanRamBeforeOnlyImmunityRemains() throws Exception {
+    @Test void lastDashStepAndOneMoreStepCanRamBeforeOnlyImmunityRemains() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        world.step(Map.of(), Map.of(A, UP));
+        dashAndCenter(world, A, UP);
+        world.step();
         steps(world, 4);
         // 第 6 步到达 y=535。前两架小怪被撞毁，第 8 步玩家免伤且第三架小怪仍在。
         for (int tick = 6; tick <= 8; tick++) {
-            place(world, new MobEnemy(170, 535, 0, 0, 30), false);
-            step(world);
+            world.addEnemy(new MobEnemy(170, 535, 0, 0, 30));
+            world.step();
             assertEquals(12 - tick, world.playerView(A).getInvincibleTicks());
             assertEquals(tick == 6 ? 10 : 20, world.playerView(A).getScore());
             assertTrue(world.playerView(A).getAircraft().isValid());
@@ -303,14 +300,15 @@ class SharedBattleTest {
         assertEquals(1, world.snapshot().getEnemies().size());
     }
 
-    @Test void dashCanKillOrdinaryEnemyButBossBodyRemainsLethal() throws Exception {
+    @Test void dashCanKillOrdinaryEnemyButBossBodyRemainsLethal() {
         SharedWorld world = world(Difficulty.MEDIUM);
-        place(world, new MobEnemy(195, 685, 0, 0, 30), false);
-        world.step(Map.of(), Map.of(A, RIGHT));
+        world.addEnemy(new MobEnemy(195, 685, 0, 0, 30));
+        dashAndCenter(world, A, RIGHT);
+        world.step();
         assertEquals(10, world.playerView(A).getScore());
         assertTrue(world.playerView(A).getAircraft().isValid());
-        place(world, new BossEnemyFactory(new Random(1)).createAircraft(220, 685), true);
-        step(world);
+        world.addEnemy(new BossEnemyFactory(new Random(1)).createAircraft(220, 685));
+        world.step();
         assertFalse(world.playerView(A).getAircraft().isValid());
         assertTrue(world.snapshot().getBoss().getEntity().isValid());
         assertTrue(world.snapshot().getBoss().getEntity().getHp() > 0);
@@ -318,14 +316,17 @@ class SharedBattleTest {
 
     @Test void dashClampsFullRectangleAndKeepsDiagonalSpeed() {
         SharedWorld world = world(Difficulty.EASY);
-        world.step(Map.of(), Map.of(A, JoystickDirection.fromAxes(1, -1)));
+        dashAndCenter(world, A, JoystickDirection.fromAxes(1, -1));
+        world.step();
         assertEquals(25, Math.hypot(world.playerView(A).getX() - 170, world.playerView(A).getY() - 685), 1e-9);
         SharedWorld edge = world(Difficulty.EASY);
         for (int i = 0; i < 100; i++) edge.movePlayer(A, RIGHT);
-        edge.step(Map.of(), Map.of(A, RIGHT));
+        dashAndCenter(edge, A, RIGHT);
+        edge.step();
         assertEquals(462, edge.playerView(A).getX());
         for (int i = 0; i < 100; i++) edge.movePlayer(B, UP);
-        edge.step(Map.of(), Map.of(B, UP));
+        dashAndCenter(edge, B, UP);
+        edge.step();
         assertEquals(41.5, edge.playerView(B).getY());
     }
 
@@ -336,14 +337,16 @@ class SharedBattleTest {
         SharedWorld world = SharedWorld.create("m", List.of(A, B), difficulty, seed);
         SharedBattleRules rules = new SharedBattleRules(difficulty);
         assertEquals(rules.heroHp(), world.playerView(A).getAircraft().getMaxHp());
-        world.step(Map.of(A, JoystickDirection.fromAxes(-1, 0), B, RIGHT), Map.of());
+        world.setDirection(A, JoystickDirection.fromAxes(-1, 0));
+        world.setDirection(B, RIGHT);
+        world.step();
         steps(world, 39);
         assertFalse(world.snapshot().getEnemies().isEmpty());
         int deadline = difficulty == Difficulty.EASY ? 1500 : 500;
         steps(world, deadline - 1 - (int) world.snapshot().getTick());
         assertNull(world.snapshot().getBoss());
         assertNull(world.snapshot().getEndReason());
-        step(world);
+        world.step();
         assertEquals(deadline, world.snapshot().getTick());
         if (rules.hasBoss()) {
             assertEquals(rules.bossHp(), world.snapshot().getBoss().getEntity().getMaxHp());
@@ -368,7 +371,7 @@ class SharedBattleTest {
         steps(a, 30);
         SharedWorldView old = a.snapshot();
         String frozen = fingerprint(old);
-        for (int i = 0; i < 30; i++) { steps(unrelated, 2); step(b); }
+        for (int i = 0; i < 30; i++) { steps(unrelated, 2); b.step(); }
         assertEquals(frozen, fingerprint(b.snapshot()));
         steps(a, 20);
         assertEquals(frozen, fingerprint(old));
@@ -380,7 +383,7 @@ class SharedBattleTest {
         SharedWorld world = world(Difficulty.EASY);
         Set<Long> disappeared = new HashSet<>(), previous = new HashSet<>();
         for (int i = 0; i < 1500 && world.snapshot().getEndReason() == null; i++) {
-            step(world);
+            world.step();
             SharedWorldView view = world.snapshot();
             Set<Long> ids = new HashSet<>();
             for (SharedEntityView entity : view.getEnemies()) assertTrue(ids.add(entity.getEntityId()));
@@ -398,18 +401,17 @@ class SharedBattleTest {
             SharedWorld world = SharedWorld.create("production", List.of(A, B), difficulty,
                     difficulty == Difficulty.MEDIUM ? 2 : 14);
             for (int i = 0; i < 2500 && world.snapshot().getEndReason() == null; i++) {
-                Map<UUID, JoystickDirection> dashes = new HashMap<>();
                 for (UUID id : List.of(A, B)) {
                     PlayerAircraftView player = world.playerView(id);
                     for (SharedEntityView enemy : world.snapshot().getEnemies()) {
                         if (Math.abs(enemy.getEntity().getLocationX() - player.getX()) < 115
                                 && enemy.getEntity().getLocationY() > player.getY() - 150) {
-                            dashes.put(id, JoystickDirection.fromAxes(player.getX() < 256 ? 1 : -1, 0));
+                            dashAndCenter(world, id, JoystickDirection.fromAxes(player.getX() < 256 ? 1 : -1, 0));
                             break;
                         }
                     }
                 }
-                world.step(Map.of(), dashes);
+                world.step();
             }
             assertEquals(SharedWorldView.EndReason.BOSS_DEFEATED, world.snapshot().getEndReason(), difficulty.name());
             assertEquals(0, world.snapshot().getBoss().getEntity().getHp());
@@ -432,24 +434,8 @@ class SharedBattleTest {
         for (PlayerAircraftView player : view.getPlayers()) value.append(player.getAircraft().hashCode()).append(':').append(player.getScore());
         return value.toString();
     }
-    // Only targeted collision fixtures inspect private containers. End-to-end tests use production spawning exclusively.
-    @SuppressWarnings("unchecked")
-    private void place(SharedWorld world, AbstractAircraft enemy, boolean boss) throws Exception {
-        Method track = SharedWorld.class.getDeclaredMethod("track", FlyingObject.class, UUID.class);
-        track.setAccessible(true);
-        Object tracked = track.invoke(world, enemy, null);
-        Field field = SharedWorld.class.getDeclaredField(boss ? "boss" : "enemies"); field.setAccessible(true);
-        if (boss) field.set(world, tracked); else ((List<Object>) field.get(world)).add(tracked);
-    }
-    private void shots(SharedWorld world, List<Bullet> shots) throws Exception {
-        shots(world, shots, null);
-    }
-    private void shots(SharedWorld world, List<Bullet> shots, UUID owner) throws Exception {
-        Method add = SharedWorld.class.getDeclaredMethod("addBullets", List.class, UUID.class); add.setAccessible(true);
-        add.invoke(world, shots, owner);
-    }
-    private void injectShotAtPlayer(SharedWorld world, UUID id) throws Exception {
+    private void injectShotAtPlayer(SharedWorld world, UUID id) {
         PlayerAircraftView player = world.playerView(id);
-        shots(world, new EliteEnemy((int) player.getX(), (int) player.getY() - 11, 0, 10, 30).shoot());
+        world.addBullets(new EliteEnemy((int) player.getX(), (int) player.getY() - 11, 0, 10, 30).shoot(), null);
     }
 }

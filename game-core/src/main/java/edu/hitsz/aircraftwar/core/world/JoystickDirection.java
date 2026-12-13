@@ -1,6 +1,6 @@
 package edu.hitsz.aircraftwar.core.world;
 
-/** Ordinary movement direction in the shared world. X grows right and Y grows down. */
+/** 联机摇杆方向。X 向右、Y 向下，死区内停车，其他方向归一化后等速移动。 */
 public final class JoystickDirection {
     public static final double DEAD_ZONE = 0.1;
     private static final JoystickDirection CENTER = new JoystickDirection(0, 0);

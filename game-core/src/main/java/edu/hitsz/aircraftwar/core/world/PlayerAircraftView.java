@@ -40,7 +40,7 @@ public final class PlayerAircraftView {
         return aircraft;
     }
 
-    /** Precise authoritative center for the shared world. */
+    /** 联机移动保留小数中心，碰撞检测使用飞机的整数中心。 */
     public double getX() {
         return x;
     }

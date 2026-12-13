@@ -24,10 +24,6 @@
         FROM match_score s JOIN guest_player a ON a.player_id = s.player_id
     </sql>
 
-    <select id="lockGuest" resultType="String" flushCache="true">
-        SELECT player_id FROM guest_player WHERE player_id = #{player} FOR UPDATE
-    </select>
-
     <insert id="insertSolo">
         INSERT INTO match_score (player_id, mode, match_id, difficulty, score, finished_at, leaderboard_eligible)
         VALUES (#{player}, 'SOLO', #{upload.clientMatchId}, #{upload.difficulty},
@@ -39,18 +35,18 @@
         WHERE s.mode = 'SOLO' AND s.match_id = #{match} AND s.player_id = #{player}
     </select>
 
+    <select id="lockPlayers" resultType="String">
+        SELECT player_id FROM guest_player
+        WHERE player_id IN (#{host}, #{partner})
+        ORDER BY player_id FOR UPDATE
+    </select>
+
     <insert id="insertCoop">
         INSERT INTO match_score (player_id, mode, match_id, difficulty, score, finished_at, leaderboard_eligible,
                                  coop_slot, outcome, reason, final_tick)
         VALUES (#{player}, 'COOP', #{result.matchId}, #{result.difficulty}, #{score}, #{result.endedAtMs},
-                TRUE, #{slot}, #{outcome}, #{result.reason},
-                #{result.finalTick})
+                TRUE, #{slot}, #{result.outcome}, #{result.reason}, #{result.finalTick})
     </insert>
-
-    <select id="coop" resultMap="view">
-        <include refid="readView"/>
-        WHERE s.mode = 'COOP' AND s.match_id = #{match} ORDER BY s.coop_slot
-    </select>
 
     <select id="leaderboard" resultMap="view">
         <include refid="readView"/>

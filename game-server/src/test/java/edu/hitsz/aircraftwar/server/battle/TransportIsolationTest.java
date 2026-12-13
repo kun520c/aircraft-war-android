@@ -2,7 +2,7 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.*;
 import edu.hitsz.aircraftwar.server.guest.Guest;
-import edu.hitsz.aircraftwar.server.score.CoopScoreWriter;
+import edu.hitsz.aircraftwar.server.score.ScoreService;
 import java.io.IOException;
 import java.time.Clock;
 import java.util.*;
@@ -15,7 +15,7 @@ import static org.mockito.Mockito.*;
 @Timeout(15)
 class TransportIsolationTest {
     final ObjectMapper json = new ObjectMapper();
-    final RoomService rooms = new RoomService(mock(CoopScoreWriter.class),Clock.systemUTC());
+    final RoomService rooms = new RoomService(mock(ScoreService.class), Runnable::run, Clock.systemUTC(), new Random());
     final BattleWebSocketHandler handler = new BattleWebSocketHandler(rooms,json);
     final CountDownLatch release = new CountDownLatch(1);
 
@@ -25,8 +25,7 @@ class TransportIsolationTest {
         final WebSocketSession session = mock(WebSocketSession.class);
         final BlockingQueue<JsonNode> sent = new LinkedBlockingQueue<>();
         final CountDownLatch entered = new CountDownLatch(1);
-        Thread writer;
-        long seq;
+        final java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
         Socket(Guest guest, boolean slow) throws Exception {
             Map<String,Object> attrs = new ConcurrentHashMap<>();
             attrs.put("guest", guest);
@@ -34,7 +33,7 @@ class TransportIsolationTest {
             when(session.getId()).thenReturn(UUID.randomUUID().toString());
             when(session.isOpen()).thenReturn(true);
             doAnswer(call -> {
-                writer = Thread.currentThread();
+                writes.incrementAndGet();
                 entered.countDown();
                 if (slow) {
                     release.await();
@@ -46,7 +45,7 @@ class TransportIsolationTest {
             handler.afterConnectionEstablished(session);
         }
         void send(String type, Object... fields) {
-            var cmd = json.createObjectNode().put("type",type).put("seq",++seq);
+            var cmd = json.createObjectNode().put("type",type);
             for (int i=0;i<fields.length;i+=2) cmd.set((String)fields[i],json.valueToTree(fields[i+1]));
             handler.handleTextMessage(session,new TextMessage(cmd.toString()));
         }
@@ -60,27 +59,6 @@ class TransportIsolationTest {
 
     Guest guest() { return new Guest(UUID.randomUUID(),"飞行员"); }
 
-    @Test void socketClosedBeforeBindingCannotReplaceHealthySocket() throws Exception {
-        Guest id = guest();
-        var healthy = new Socket(id, false);
-        healthy.phase("IDLE");
-        var closed = mock(WebSocketSession.class);
-        Map<String, Object> attributes = new ConcurrentHashMap<>();
-        attributes.put("guest", id);
-        when(closed.getAttributes()).thenReturn(attributes);
-        when(closed.getId()).thenReturn("closed-before-binding");
-        when(closed.isOpen()).thenReturn(false);
-        handler.afterConnectionClosed(closed, CloseStatus.NORMAL);
-        handler.afterConnectionEstablished(closed);
-
-        healthy.send("PING");
-        var pong = healthy.sent.poll(2, TimeUnit.SECONDS);
-        assertThat(pong).isNotNull();
-        assertThat(pong.path("type").asText()).isEqualTo("PONG");
-        verify(closed, timeout(2000)).close(any(CloseStatus.class));
-        verify(closed, never()).sendMessage(any());
-    }
-
     void start(Socket owner, Socket peer) throws Exception {
         owner.phase("IDLE");
         owner.send("CREATE","difficulty","MEDIUM");
@@ -91,80 +69,43 @@ class TransportIsolationTest {
         owner.send("START","roomId",room); owner.phase("RUNNING");
     }
 
-    @Test void blockedSendDoesNotStopPeersOrTicksAndLateFailureCannotDetachNewSocket() throws Exception {
+    @Test void blockedSendCannotBlockOtherPlayersOrStartASecondWrite() throws Exception {
         Guest id = guest();
-        var slow = new Socket(id,true);
-        assertThat(slow.entered.await(2,TimeUnit.SECONDS)).isTrue();
-        var healthy = new Socket(guest(),false);
-        start(healthy,slow);
-        var other = new Socket(guest(),false);
-        start(other,new Socket(guest(),false));
-        for (int i=1;i<=20;i++) {
+        var slow = new Socket(id, true);
+        assertThat(slow.entered.await(2, TimeUnit.SECONDS)).isTrue();
+        var healthy = new Socket(guest(), false);
+        start(healthy, slow);
+        var other = new Socket(guest(), false);
+        start(other, new Socket(guest(), false));
+        for (int i = 1; i <= 20; i++) {
             rooms.tick();
             assertThat(healthy.phase("RUNNING").get("tick").asInt()).isEqualTo(i);
             assertThat(other.phase("RUNNING").get("tick").asInt()).isEqualTo(i);
         }
-        // 固定边界塞满原 socket，慢端下线，整局继续。
-        for (int i=0;i<PlayerConnection.CAPACITY;i++) slow.send("PING");
-        assertThat(healthy.phase("RUNNING").get("players").get(1).get("online").asBoolean()).isFalse();
-        var replacement = new Socket(id,false);
-        var baseline = replacement.phase("RUNNING");
-        assertThat(healthy.phase("RUNNING")).isEqualTo(baseline);
+        assertThat(slow.writes.get()).isOne();
         release.countDown();
-        slow.writer.join(2000);
-        assertThat(slow.writer.isAlive()).isFalse();
-        handler.afterConnectionClosed(slow.session,CloseStatus.SERVER_ERROR);
+        var ended = healthy.phase("ENDED");
+        assertThat(ended.get("reason").asText()).isEqualTo("DISCONNECTED");
+        assertThat(ended.get("leaderboardEligible").asBoolean()).isFalse();
+        var replacement = new Socket(id, false);
+        replacement.phase("IDLE");
+        handler.afterConnectionClosed(slow.session, CloseStatus.SERVER_ERROR);
+        replacement.send("CREATE", "difficulty", "EASY");
+        replacement.phase("WAITING");
         rooms.tick();
-        var next = replacement.phase("RUNNING");
-        assertThat(next.get("matchId")).isEqualTo(baseline.get("matchId"));
-        assertThat(next.get("players").get(1).get("online").asBoolean()).isTrue();
-        assertThat(healthy.phase("RUNNING")).isEqualTo(next);
+        assertThat(other.phase("RUNNING").get("tick").asInt()).isEqualTo(21);
     }
 
-    @Test void replacementWhoseAcceptedFirstFrameFailsToSendBecomesOffline() throws Exception {
-        Guest id = guest();
-        Socket host = new Socket(guest(), false), original = new Socket(id, false);
-        original.phase("IDLE");
-        start(host, original);
-        Socket replacement = new Socket(id, true);
-        assertThat(replacement.entered.await(2, TimeUnit.SECONDS)).isTrue();
-        JsonNode online = host.phase("RUNNING");
-        assertThat(online.required("players").get(1).required("online").asBoolean()).isTrue();
-        release.countDown();
-        JsonNode offline = host.phase("RUNNING");
-        assertThat(offline.required("players").get(1).required("online").asBoolean()).isFalse();
-        original.send("PING");
-        handler.afterConnectionClosed(original.session, CloseStatus.NORMAL);
-        var fresh = new Socket(id, false);
-        assertThat(fresh.phase("RUNNING").required("matchId")).isEqualTo(online.required("matchId"));
-        fresh.send("PING");
-        assertThat(fresh.sent.poll(2, TimeUnit.SECONDS).required("type").asText()).isEqualTo("PONG");
-    }
-
-    @Test void oldBlockedWritersOccupyPhysicalSlotsUntilTheyExit() throws Exception {
-        Guest id = guest();
-        List<Socket> blocked = new ArrayList<>();
-        for (int i=0;i<BattleWebSocketHandler.MAX_PHYSICAL;i++) {
-            var old = new Socket(id,true);
-            assertThat(old.entered.await(2,TimeUnit.SECONDS)).isTrue();
-            blocked.add(old);
+    @Test void malformedMessagesDoNotBreakTheConnectionAndSequenceIsOptional() throws Exception {
+        var player = new Socket(guest(), false);
+        player.phase("IDLE");
+        for (String bad : List.of("{", "{}", "null", "{\"type\":\"UNKNOWN\"}", "{\"type\":\"CREATE\",\"difficulty\":\"INVALID\"}")) {
+            handler.handleTextMessage(player.session, new TextMessage(bad));
+            assertThat(player.sent.poll(2, TimeUnit.SECONDS).required("code").asText()).isEqualTo("INVALID_INPUT");
         }
-        var over = new Socket(id,false);
-        verify(over.session).close(argThat(status -> status.getCode()==1013));
-        release.countDown();
-        for (var old : blocked) old.writer.join(2000);
-        new Socket(id,false).phase("IDLE");
-    }
-
-    @Test void onlyAdjacentOrdinaryFramesOfTheSameMatchCanMerge() throws Exception {
-        var c = new PlayerConnection(guest(),mock(WebSocketSession.class));
-        assertThat(c.offer("baseline",null)).isTrue();
-        c.offer("1","m"); c.offer("2","m");
-        c.offer("pong",null);
-        c.offer("3","m"); c.offer("4","m");
-        c.offer("end",null); c.offer("new baseline",null); c.offer("next","n");
-        for (var expected : List.of("baseline","2","pong","4","end","new baseline","next")) {
-            assertThat(c.take().message()).isEqualTo(expected);
-        }
+        player.send("PING", "seq", 19);
+        assertThat(player.sent.poll(2, TimeUnit.SECONDS).get("requestSeq").asInt()).isEqualTo(19);
+        player.send("PING");
+        assertThat(player.sent.poll(2, TimeUnit.SECONDS).get("type").asText()).isEqualTo("PONG");
     }
 }

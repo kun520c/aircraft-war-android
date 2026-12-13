@@ -4,7 +4,7 @@ import java.util.concurrent.Executor;
 import okhttp3.*;
 import org.json.*;
 
-/** 同一对象可重连。可传入主线程或其他串行执行器，使过期连接已排队的回调也失效。 */
+/** 每次连接从 IDLE 开始。由界面决定创建或加入哪间房，断线后重新开局。 */
 public final class BattleLink {
     public interface Listener {
         void state(JSONObject message, boolean first);
@@ -19,9 +19,7 @@ public final class BattleLink {
     private final Executor callbacks;
     private WebSocket socket;
     private boolean first;
-    private long seq;
-    private String roomId, matchId, lastEnded;
-    private long tick;
+    private String matchId;
 
     public BattleLink(GuestAccess guest, Listener listener) {
         this(guest, listener, Runnable::run);
@@ -34,10 +32,9 @@ public final class BattleLink {
         this.listener = listener;
     }
 
-    public synchronized void reconnect() {
-        close();
+    public synchronized void connect() {
+        if (socket != null) return;
         first = true;
-        seq = 0;
         socket = guest.connect(new WebSocketListener() {
             @Override public void onMessage(WebSocket source, String text) {
                 callbacks.execute(() -> receive(source, text));
@@ -64,47 +61,17 @@ public final class BattleLink {
             JSONObject message = new JSONObject(text);
             String type = message.getString("type");
             if ("STATE".equals(type)) {
-                if (!acceptState(message)) return;
-                boolean baseline = first;
+                // 只有 RUNNING 允许移动和冲刺，收到 ENDED 后清除本局编号。
+                matchId = "RUNNING".equals(message.getString("phase")) ? message.getString("matchId") : null;
+                boolean initial = first;
                 first = false;
-                listener.state(message, baseline);
-            } else if (first) {
-                throw new JSONException("缺少首条 STATE");
+                listener.state(message, initial);
             } else if ("ERROR".equals(type)) {
                 listener.error(message);
             }
         } catch (JSONException invalid) {
             source.close(1002, "Invalid battle frame");
         }
-    }
-
-    private boolean acceptState(JSONObject message) throws JSONException {
-        String phase = message.getString("phase");
-        if ("IDLE".equals(phase) || "WAITING".equals(phase)) {
-            if (!first && matchId != null) return false;
-            roomId = "WAITING".equals(phase) ? message.getString("roomId") : null;
-            matchId = null;
-            return true;
-        }
-        String room = message.getString("roomId");
-        String match = message.getString("matchId");
-        if (!first && !room.equals(roomId)) return false;
-        if ("RUNNING".equals(phase)) {
-            long incoming = message.getLong("tick");
-            if (match.equals(lastEnded) || (!first && matchId != null && !match.equals(matchId))) return false;
-            if (match.equals(matchId) && incoming < tick) return false;
-            roomId = room;
-            matchId = match;
-            tick = incoming;
-        } else if ("ENDED".equals(phase)) {
-            if (!first && (!match.equals(matchId) || message.getLong("finalTick") < tick)) return false;
-            lastEnded = match;
-            matchId = null;
-            roomId = null;
-        } else {
-            throw new JSONException("未知阶段");
-        }
-        return true;
     }
 
     private synchronized void lost(WebSocket source, int httpStatus, int closeCode) {
@@ -116,7 +83,7 @@ public final class BattleLink {
 
     public synchronized boolean send(String type, JSONObject fields) throws JSONException {
         if (first || socket == null) return false;
-        fields.put("type", type).put("seq", ++seq);
+        fields.put("type", type);
         return socket.send(fields.toString());
     }
 
@@ -129,7 +96,7 @@ public final class BattleLink {
     }
 
     public synchronized void close() {
-        if (socket != null) socket.cancel();
+        if (socket != null) socket.close(1000, null);
         socket = null;
         matchId = null;
     }

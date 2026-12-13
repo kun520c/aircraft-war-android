@@ -108,7 +108,10 @@ class ScoreHttpIntegrationTest extends MySqlIntegrationTest {
         assertThat(count("match_score")).isEqualTo(2);
         assertThat(rows(a, HISTORY)).hasSize(1);
         assertThat(rows(b, HISTORY)).hasSize(1);
-        assertThat(rows(a, HISTORY).get(0).get("playerId")).isNotEqualTo(rows(b, HISTORY).get(0).get("playerId"));
+        String otherId = rows(b, HISTORY).get(0).get("playerId").asText();
+        assertThat(rows(a, HISTORY).get(0).get("playerId").asText()).isNotEqualTo(otherId);
+        // Spring 忽略额外的查询参数。即使指定别人的编号，也只能查到自己的历史。
+        assertThat(rows(a, HISTORY + "?playerId=" + otherId)).isEqualTo(rows(a, HISTORY));
     }
 
     @Test
@@ -144,10 +147,10 @@ class ScoreHttpIntegrationTest extends MySqlIntegrationTest {
     }
 
     @Test
-    void rejectsInvalidIdentityTypesBoundsDuplicateFieldsAndForeignSelectors() throws Exception {
+    void rejectsInvalidIdentityTypesBoundsAndForeignScoreFields() throws Exception {
         String token = token();
         String valid = body("x", "MEDIUM", 0, TIME);
-        error(send(SOLO, "POST", BodyPublishers.ofString(valid)), 401, "UNAUTHENTICATED");
+        error(send(SOLO, "POST", BodyPublishers.ofString(valid), "Content-Type", "application/json"), 401, "UNAUTHENTICATED");
         error(get("invalid", HISTORY), 401, "UNAUTHENTICATED");
         // 不能只读取第一个 Authorization，随后忽略同名请求头。
         error(send(HISTORY, "GET", BodyPublishers.noBody(),
@@ -157,20 +160,20 @@ class ScoreHttpIntegrationTest extends MySqlIntegrationTest {
                 body(" x", "EASY", 0, TIME), body("x", "easy", 0, TIME), body("x", "EASY", -1, TIME),
                 body("x", "EASY", 1, 0), body("x", "EASY", 1, clock.millis() + 300_001),
                 valid.replace("\"score\":0", "\"score\":\"0\""), valid.replace("\"score\":0", "\"score\":0.0"),
-                valid.replace("\"score\":0", "\"score\":2147483648"), valid.replace("\"score\":0", "\"score\":0,\"score\":0"),
+                valid.replace("\"score\":0", "\"score\":2147483648"), valid.replace("\"score\":0", "\"score\":null"),
                 valid.replace("1794224000123", "3.14"), valid.replace("1794224000123", "9223372036854775808"),
                 valid.replace("\"MEDIUM\"", "7"), valid.replace("\"x\"", "null"),
                 valid.replace("\"score\":0", "\"playerId\":\"other\""),
-                valid.replace("{", "{\"mode\":\"COOP\","), valid + "{}")) {
+                valid.replace("{", "{\"mode\":\"COOP\","), "{", "{}", "null")) {
             error(upload(token, invalid), 400, "INVALID_REQUEST");
         }
         error(upload(token, " ".repeat(2049)), 413, "REQUEST_TOO_LARGE");
         error(send(SOLO, "POST", BodyPublishers.ofString(valid), "Authorization", "Bearer " + token,
                 "Content-Type", "text/plain"), 415, "UNSUPPORTED_MEDIA_TYPE");
         for (String path : List.of(BOARD, BOARD + "?mode=SOLO", BOARD + "?difficulty=EASY",
-                HISTORY + "?playerId=someone", HISTORY + "?mode=INVALID", HISTORY + "?difficulty=normal",
+                HISTORY + "?mode=INVALID", HISTORY + "?difficulty=normal",
                 HISTORY + "?page=-1", HISTORY + "?size=0", HISTORY + "?size=101", HISTORY + "?page=10001",
-                HISTORY + "?size=1&size=2", HISTORY + "?page=1.5", HISTORY + "?page=")) {
+                HISTORY + "?page=1.5", HISTORY + "?size=bad")) {
             error(get(token, path), 400, "INVALID_REQUEST");
         }
         assertThat(count("match_score")).isZero();

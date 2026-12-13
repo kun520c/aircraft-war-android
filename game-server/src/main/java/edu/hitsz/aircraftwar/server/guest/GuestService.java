@@ -1,13 +1,11 @@
 package edu.hitsz.aircraftwar.server.guest;
 
 import edu.hitsz.aircraftwar.server.http.ApiException;
-import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -41,11 +39,6 @@ public class GuestService {
         UUID id = UUID.randomUUID();
         mapper.insert(id.toString(), nickname, hash(token));
         return new Created(id, nickname, token);
-    }
-
-    /** HTTP 保留同名请求头的全部值，和 WebSocket 握手一样拒绝缺失或重复的凭据。 */
-    public Guest require(HttpServletRequest request) {
-        return require(Collections.list(request.getHeaders("Authorization")));
     }
 
     /** 服务端按凭据摘要确定玩家，昵称和客户端提供的玩家编号都不能用来认领席位或成绩。 */

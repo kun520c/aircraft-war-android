@@ -6,7 +6,8 @@ import edu.hitsz.aircraftwar.android.network.PendingSolo;
 import android.content.Context;
 import edu.hitsz.aircraftwar.server.score.ScoreController;
 import edu.hitsz.aircraftwar.server.support.MySqlIntegrationTest;
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,10 +43,11 @@ class GuestQueryIntegrationTest extends MySqlIntegrationTest {
         String base = "http://127.0.0.1:" + port;
         AtomicInteger anonymousRequests = new AtomicInteger();
         doAnswer(call -> {
-            HttpServletRequest request = call.getArgument(0);
+            var attributes = (ServletRequestAttributes) RequestContextHolder.currentRequestAttributes();
+            var request = attributes.getRequest();
             if (request.getHeader("Authorization") == null) anonymousRequests.incrementAndGet();
             return call.callRealMethod();
-        }).when(controller).leaderboard(any());
+        }).when(controller).leaderboard(any(), any(), anyInt(), anyInt());
         assertThat(GuestAccess.leaderboard(base, "SOLO", "HARD", 0, 20).length()).isZero();
         assertThat(count("guest_player")).isZero();
 

@@ -15,12 +15,12 @@ import static org.mockito.Mockito.*;
 
 @Timeout(70)
 class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
-    @MockitoSpyBean RoomService rooms;
+    @MockitoSpyBean Random random;
     @MockitoSpyBean ScoreService scores;
 
     @Test void naturalBossVictoryMatchesBothScreensAndBothCommittedHistories() throws Exception {
         // 只固定随机种子。实际 40 ms 调度、普通档 HP、出场、伤害、碰撞和自动射击全部走生产入口。
-        doAnswer(call -> call.<GameRoom>getArgument(0).createWorld(11)).when(rooms).newWorld(any());
+        doReturn(11L).when(random).nextLong();
         var a = createGuest("指挥");
         var b = createGuest("指挥");
         assertThat(value(a, "playerId")).isNotEqualTo(value(b, "playerId"));
@@ -37,17 +37,16 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
             host.phase("IDLE"); peer.phase("IDLE");
             host.startWith(peer, "MEDIUM");
             var client = new BattleStateClient();
-            long generation = client.open();
             JsonNode first = host.phase("RUNNING");
             assertThat(peer.phase("RUNNING")).isEqualTo(first);
             assertThat(first.required("tick").asLong()).isZero();
-            assertThat(client.accept(generation, first)).isTrue();
+            assertThat(client.accept(first)).isTrue();
             var incompatible = (com.fasterxml.jackson.databind.node.ObjectNode)first.deepCopy();
             ((com.fasterxml.jackson.databind.node.ObjectNode)incompatible.required("players").get(0)).put("bossDamage", 0);
-            assertThatIOException().isThrownBy(() -> client.accept(generation, incompatible));
+            assertThatIOException().isThrownBy(() -> client.accept(incompatible));
             var missing = (com.fasterxml.jackson.databind.node.ObjectNode)first.deepCopy();
             missing.remove("field");
-            assertThatIOException().isThrownBy(() -> client.accept(generation, missing));
+            assertThatIOException().isThrownBy(() -> client.accept(missing));
             String match = first.required("matchId").textValue();
             Map<Long, JsonNode> frames = new HashMap<>();
             Set<String> bullets = new HashSet<>();
@@ -55,7 +54,7 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
             JsonNode end;
             while (true) {
                 JsonNode state = host.next();
-                assertThat(client.accept(generation, state)).isTrue();
+                assertThat(client.accept(state)).isTrue();
                 if (state.required("phase").asText().equals("ENDED")) { end = state; break; }
                 frames.put(state.required("tick").asLong(), state);
                 enemies |= !state.required("enemies").isEmpty();
@@ -81,16 +80,13 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
             assertThat(end.required("reason").asText()).isEqualTo("BOSS_DEFEATED");
             assertThat(end.required("outcome").asText()).isEqualTo("VICTORY");
             assertThat(end.required("leaderboardEligible").asBoolean()).isTrue();
-            try (var recovered = new BattlePeer(http,json,port,tokenA)) {
-                assertThat(recovered.phase("ENDED")).isEqualTo(end);
-                verify(scores, timeout(3000)).saveCoop(argThat(result -> result.matchId().equals(match)));
-                // 写线程正在等待真实 MySQL 行锁。两席此时都能进入下一房并推进。
-                recovered.startWith(peer, "EASY");
-                var nextRoom = recovered.phase("RUNNING");
-                assertThat(nextRoom.required("matchId").asText()).isNotEqualTo(match);
-                assertThat(recovered.phase("RUNNING").required("tick").asLong()).isPositive();
-                assertThat(count("match_score")).isZero();
-            }
+            verify(scores, timeout(3000)).saveCoop(argThat(result -> result.matchId().equals(match)));
+            // 写库线程等待真实 MySQL 行锁，两名玩家仍可以在原连接上直接开始下一局。
+            host.startWith(peer, "EASY");
+            var nextRoom = host.phase("RUNNING");
+            assertThat(nextRoom.required("matchId").asText()).isNotEqualTo(match);
+            assertThat(host.phase("RUNNING").required("tick").asLong()).isPositive();
+            assertThat(count("match_score")).isZero();
             lock.rollback();
             await().atMost(Duration.ofSeconds(6)).untilAsserted(() -> {
                 for (var pilot : List.of(a,b)) {
@@ -118,7 +114,7 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
 
     @Test void bothClientsSeeScoreChangesUntilTheSecondDeathAndCanQueryTheFinalRanking() throws Exception {
         // 只固定种子，两席静止自动射击。第 141 步房主先阵亡，第 225 步队友阵亡。
-        doAnswer(call -> call.<GameRoom>getArgument(0).createWorld(4)).when(rooms).newWorld(any());
+        doReturn(4L).when(random).nextLong();
         var a = createGuest("房主");
         var b = createGuest("队友");
         try (var host = new BattlePeer(http, json, port, value(a, "guestToken"));
@@ -182,36 +178,61 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
         }
     }
 
-    @Test void socketTakeoverStartsWithSameWorldAndRejectsForeignControl() throws Exception {
-        String a = value(createGuest("甲"),"guestToken"), b = value(createGuest("乙"),"guestToken");
-        try (var host = new BattlePeer(http,json,port,a); var old = new BattlePeer(http,json,port,b)) {
-            host.phase("IDLE"); old.phase("IDLE");
-            String room = host.startWith(old,"EASY");
-            String match = host.phase("RUNNING").required("matchId").asText();
-            old.phase("RUNNING");
-            try (var fresh = new BattlePeer(http,json,port,b)) {
-                JsonNode first = fresh.phase("RUNNING");
-                assertThat(first.required("roomId").asText()).isEqualTo(room);
-                assertThat(first.required("matchId").asText()).isEqualTo(match);
-                fresh.send("DASH","matchId","previous");
-                assertThat(control(fresh,"ERROR").required("code").asText()).isEqualTo("INVALID_STATE");
-                fresh.send("DASH","matchId",match,"playerId","other");
-                assertThat(control(fresh,"ERROR").required("code").asText()).isEqualTo("INVALID_INPUT");
-                fresh.send("MOVE","matchId",match,"axisX",0.5,"axisY",0);
-                fresh.send("DASH","matchId",match);
-                double originalX = first.required("players").get(1).required("x").doubleValue();
-                for (var client : List.of(fresh, host)) {
-                    JsonNode player;
-                    do {
-                        player = client.phase("RUNNING").required("players").get(1);
-                    } while (player.required("dashTicks").intValue() == 0);
-                    assertThat(player.required("x").doubleValue()).isGreaterThan(originalX);
-                    assertThat(player.required("playerId")).isEqualTo(first.get("players").get(1).get("playerId"));
-                }
-                fresh.send("LEAVE","matchId",match);
-                assertThat(control(fresh,"ENDED").required("outcome").asText()).isEqualTo("ABORTED");
-                assertThat(count("match_score")).isZero();
+    @Test void bothPlayersMoveDuplicateIsRejectedAndDisconnectEndsOnlyThisMatch() throws Exception {
+        String a = value(createGuest("甲"), "guestToken"), b = value(createGuest("乙"), "guestToken");
+        try (var host = new BattlePeer(http, json, port, a); var peer = new BattlePeer(http, json, port, b)) {
+            host.phase("IDLE");
+            peer.phase("IDLE");
+            String room = host.startWith(peer, "EASY");
+            var first = host.phase("RUNNING");
+            assertThat(peer.phase("RUNNING")).isEqualTo(first);
+            String match = value(first, "matchId");
+            try (var duplicate = new BattlePeer(http, json, port, b)) {
+                assertThat(duplicate.awaitClose()).isEqualTo(1008);
             }
+
+            peer.send("DASH", "matchId", "previous");
+            assertThat(value(control(peer, "ERROR"), "code")).isEqualTo("INVALID_STATE");
+            peer.send("DASH", "matchId", match, "playerId", "other");
+            assertThat(value(control(peer, "ERROR"), "code")).isEqualTo("INVALID_INPUT");
+            peer.send("MOVE", "matchId", match, "axisX", "0.8", "axisY", 0);
+            assertThat(value(control(peer, "ERROR"), "code")).isEqualTo("INVALID_INPUT");
+            host.send("MOVE", "matchId", match, "axisX", -1, "axisY", 0);
+            peer.send("MOVE", "matchId", match, "axisX", 1, "axisY", 0);
+            peer.send("DASH", "matchId", match);
+            for (var client : List.of(host, peer)) {
+                JsonNode pilots;
+                do {
+                    pilots = client.phase("RUNNING").required("players");
+                } while (pilots.get(1).required("dashTicks").intValue() == 0 || pilots.get(0).get("x").asDouble() >= 170);
+                assertThat(pilots.get(1).get("x").asDouble()).isGreaterThan(341);
+                assertThat(pilots.findValuesAsText("playerId")).isEqualTo(first.get("players").findValuesAsText("playerId"));
+            }
+
+            peer.close();
+            var end = control(host, "ENDED");
+            assertThat(value(end, "reason")).isEqualTo("DISCONNECTED");
+            assertThat(value(end, "outcome")).isEqualTo("ABORTED");
+            assertThat(value(end, "matchId")).isEqualTo(match);
+            assertThat(end.required("leaderboardEligible").booleanValue()).isFalse();
+            verify(scores, never()).saveCoop(any());
+            try (var fresh = new BattlePeer(http, json, port, b)) {
+                fresh.phase("IDLE");
+                fresh.send("JOIN", "roomId", room);
+                assertThat(value(fresh.next(), "code")).isEqualTo("ROOM_NOT_FOUND");
+                host.startWith(fresh, "HARD");
+                var restarted = host.phase("RUNNING");
+                assertThat(fresh.phase("RUNNING")).isEqualTo(restarted);
+                assertThat(value(restarted, "matchId")).isNotEqualTo(match);
+                assertThat(value(restarted, "difficulty")).isEqualTo("HARD");
+                assertThat(restarted.get("players").findValuesAsText("score")).containsExactly("0", "0");
+                fresh.send("LEAVE", "matchId", value(restarted, "matchId"));
+                var left = control(fresh, "ENDED");
+                assertThat(control(host, "ENDED")).isEqualTo(left);
+                assertThat(value(left, "reason")).isEqualTo("LEFT");
+                assertThat(value(left, "outcome")).isEqualTo("ABORTED");
+            }
+            assertThat(count("match_score")).isZero();
         }
     }
 
