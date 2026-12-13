@@ -288,6 +288,21 @@ class SharedBattleTest {
         assertEquals(1190, world.playerView(A).getAircraft().getHp());
     }
 
+    @Test void lastDashStepAndOneMoreStepCanRamBeforeOnlyImmunityRemains() throws Exception {
+        SharedWorld world = world(Difficulty.MEDIUM);
+        world.step(Map.of(), Map.of(A, UP));
+        steps(world, 4);
+        // 第 6 步到达 y=535。前两架小怪被撞毁，第 8 步玩家免伤且第三架小怪仍在。
+        for (int tick = 6; tick <= 8; tick++) {
+            place(world, new MobEnemy(170, 535, 0, 0, 30), false);
+            step(world);
+            assertEquals(12 - tick, world.playerView(A).getInvincibleTicks());
+            assertEquals(tick == 6 ? 10 : 20, world.playerView(A).getScore());
+            assertTrue(world.playerView(A).getAircraft().isValid());
+        }
+        assertEquals(1, world.snapshot().getEnemies().size());
+    }
+
     @Test void dashCanKillOrdinaryEnemyButBossBodyRemainsLethal() throws Exception {
         SharedWorld world = world(Difficulty.MEDIUM);
         place(world, new MobEnemy(195, 685, 0, 0, 30), false);
@@ -316,14 +331,26 @@ class SharedBattleTest {
 
     @ParameterizedTest @EnumSource(Difficulty.class)
     void actualDifficultyControlsHpSpawnAndBoss(Difficulty difficulty) {
-        SharedWorld world = SharedWorld.create("m", List.of(A, B), difficulty, 7, 40, 60);
+        // 两人向两侧移动。这组种子使玩家能撑到正式时限，且不会靠得分提前引出 Boss。
+        long seed = difficulty == Difficulty.HARD ? 42 : 41;
+        SharedWorld world = SharedWorld.create("m", List.of(A, B), difficulty, seed);
         SharedBattleRules rules = new SharedBattleRules(difficulty);
         assertEquals(rules.heroHp(), world.playerView(A).getAircraft().getMaxHp());
-        steps(world, 40);
+        world.step(Map.of(A, JoystickDirection.fromAxes(-1, 0), B, RIGHT), Map.of());
+        steps(world, 39);
         assertFalse(world.snapshot().getEnemies().isEmpty());
-        assertEquals(rules.hasBoss(), world.snapshot().getBoss() != null);
-        if (rules.hasBoss()) assertEquals(rules.bossHp(), world.snapshot().getBoss().getEntity().getMaxHp());
-        else { steps(world, 20); assertEquals(SharedWorldView.EndReason.TIME_LIMIT, world.snapshot().getEndReason()); }
+        int deadline = difficulty == Difficulty.EASY ? 1500 : 500;
+        steps(world, deadline - 1 - (int) world.snapshot().getTick());
+        assertNull(world.snapshot().getBoss());
+        assertNull(world.snapshot().getEndReason());
+        step(world);
+        assertEquals(deadline, world.snapshot().getTick());
+        if (rules.hasBoss()) {
+            assertEquals(rules.bossHp(), world.snapshot().getBoss().getEntity().getMaxHp());
+        } else {
+            assertNull(world.snapshot().getBoss());
+            assertEquals(SharedWorldView.EndReason.TIME_LIMIT, world.snapshot().getEndReason());
+        }
     }
 
     @Test void hardReusesHigherHpFasterSpawnAndLegacyProgression() {

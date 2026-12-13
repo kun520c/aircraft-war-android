@@ -5,7 +5,8 @@ import edu.hitsz.aircraftwar.server.battle.MatchResult;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.PlayerResult;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.List;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** HTTP 只补传单机成绩。联机两席只能由 CoopScoreWriter 用服务端终局写入。 */
 @Service
 public class ScoreService {
     private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
@@ -54,32 +56,25 @@ public class ScoreService {
         return new Receipt(saved.id(), created);
     }
 
-    /** 固定席位和插入顺序。同一事务内，第二次插入的任何失败均回滚第一条。 */
+    /** 两个玩家同一事务。只有第一条已存在才核对整局，第二条插入失败必须回滚第一条。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, timeout = 5)
     public void saveCoop(MatchResult result) {
         if (!result.leaderboardEligible()) return;
-        PlayerResult first = result.players().getFirst();
-        PlayerResult second = result.players().getLast();
-        // 与旧库按 Java UUID 比较的固定席位保持一致。
-        if (first.playerId().compareTo(second.playerId()) > 0) {
-            PlayerResult swap = first;
-            first = second;
-            second = swap;
-        }
-        // 并发重放在写唯一索引前排队。两局有重叠成员时也按同一顺序拿行锁。
-        mapper.lockGuest(first.playerId().toString());
-        mapper.lockGuest(second.playerId().toString());
+        // 仅为数据库排序，保留 ENDED 里的房主顺序。所有对局按 Java UUID 顺序加锁，避免交叉等待。
+        var seats = new ArrayList<>(result.players());
+        seats.sort(Comparator.comparing(PlayerResult::playerId));
+        for (var seat : seats) mapper.lockGuest(seat.playerId().toString());
         try {
-            insertMember(result, first, 1);
+            insertMember(result, seats.getFirst(), 1);
         } catch (DuplicateKeyException replay) {
             var saved = mapper.coop(result.matchId());
-            if (saved.size() != 2 || !sameMember(result, first, saved.get(0))
-                    || !sameMember(result, second, saved.get(1))) {
+            if (saved.size() != 2 || !sameMember(result, seats.getFirst(), saved.getFirst())
+                    || !sameMember(result, seats.getLast(), saved.getLast())) {
                 throw new ApiException(ApiException.Code.SCORE_CONFLICT);
             }
             return;
         }
-        insertMember(result, second, 2);
+        insertMember(result, seats.getLast(), 2);
     }
 
     private void insertMember(MatchResult result, PlayerResult member, int slot) {
@@ -91,13 +86,5 @@ public class ScoreService {
                 && row.difficulty().equals(result.difficulty()) && row.finishedAtMs() == result.endedAtMs()
                 && row.leaderboardEligible() == result.leaderboardEligible() && row.outcome().equals(result.outcome())
                 && row.reason().equals(result.reason().name()) && row.finalTick() == result.finalTick();
-    }
-
-    public List<ScoreView> leaderboard(String mode, String difficulty, int offset, int size) {
-        return mapper.leaderboard(mode, difficulty, offset, size);
-    }
-
-    public List<ScoreView> history(UUID playerId, String mode, String difficulty, int offset, int size) {
-        return mapper.history(playerId.toString(), mode, difficulty, offset, size);
     }
 }

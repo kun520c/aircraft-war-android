@@ -1,14 +1,22 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import edu.hitsz.aircraftwar.core.Difficulty;
+import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 
-/** 已解析的上行 JSON，只在收到这一条消息时使用。 */
+/** WebSocket 已解析 JSON。RoomService 先检查类型和序号，登记序号后再按指令检查字段和房间状态。 */
 record BattleCommand(JsonNode json) {
     long seq() {
-        var n = json == null ? null : json.path("seq");
-        check(n != null && json.isObject() && json.path("type").isTextual() && n.isIntegralNumber()
-                && n.canConvertToLong() && n.longValue() >= 1 && n.longValue() <= 9_007_199_254_740_991L, "INVALID_INPUT");
-        return n.longValue();
+        check(json != null && json.isObject() && type() != null, "INVALID_INPUT");
+        var number = json.path("seq");
+        check(number.isIntegralNumber() && number.canConvertToLong(), "INVALID_INPUT");
+        long seq = number.longValue();
+        check(seq >= 1 && seq <= 9_007_199_254_740_991L, "INVALID_INPUT");
+        return seq;
+    }
+
+    String type() {
+        return json.path("type").textValue();
     }
 
     void fields(String... names) {
@@ -17,15 +25,35 @@ record BattleCommand(JsonNode json) {
     }
 
     String text(String key) {
-        check(json.path(key).isTextual(), "INVALID_INPUT");
-        return json.get(key).textValue();
+        String value = json.path(key).textValue();
+        check(value != null, "INVALID_INPUT");
+        return value;
     }
 
-    double axis(String key) {
-        var n = json.path(key);
-        double value = n.doubleValue();
-        check(n.isNumber() && Double.isFinite(value) && Math.abs(value) <= 1, "INVALID_INPUT");
-        return value;
+    Difficulty difficulty() {
+        try {
+            return Difficulty.valueOf(text("difficulty"));
+        } catch (IllegalArgumentException invalid) {
+            throw new Rejected("INVALID_INPUT");
+        }
+    }
+
+    boolean ready() {
+        var ready = json.path("ready");
+        check(ready.isBoolean(), "INVALID_INPUT");
+        return ready.booleanValue();
+    }
+
+    JoystickDirection direction() {
+        var x = json.path("axisX");
+        var y = json.path("axisY");
+        check(x.isNumber() && y.isNumber(), "INVALID_INPUT");
+        try {
+            // 协议只认数字。有限性、取值范围、摇杆死区和归一化统一由 Core 判断。
+            return JoystickDirection.fromAxes(x.doubleValue(), y.doubleValue());
+        } catch (IllegalArgumentException invalid) {
+            throw new Rejected("INVALID_INPUT");
+        }
     }
 
     static void check(boolean ok, String code) {

@@ -14,7 +14,9 @@
 
 ## 3. 一条 MOVE 如何出现在两块屏幕
 
-`GameTicker.advance → RoomService.tick → GameRoom.step → SharedWorld.step`。在 GameRoom 的输入出队处观察 connection 与 current 中的实例、接收时间、MOVE 到 DASH 的顺序。然后看 Core 的 tick++、碰撞和 snapshot。服务端在 `BattleMessages.running` 将浮点玩家中心、稳定实体 ID、HP 与分数复制一次，向双方入队。两个 `PlayerConnection.writeUntilClosed` 各自编码并发给各自的 socket。建议给某个 tick 打条件断点，比较两个玩家收到的同一 tick。[输入队列](../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java) · [共享战场](../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) · [双端实战与历史](../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
+`RoomService.dispatch → GameRoom.enqueue` 先把操作排队。Spring 每轮调用 `RoomService.tick → advanceRooms → GameRoom.step → SharedWorld.step`。例如同一帧先向右移动，再冲刺，最后松手，飞机仍向右冲刺，冲刺结束后才停。过期或来自旧连接的操作会被丢弃。
+
+在 `SharedWorld.hit` 看击杀分记给哪颗子弹的主人。只剩一人存活时战斗继续，两席已发出的子弹仍能得分。服务端从 `snapshot` 取出双方位置、血量、分数和共享实体，`BattleMessages.running` 生成一份完整消息，`RoomService.broadcast` 给两端入队。两个 `PlayerConnection.writeUntilClosed` 各自在锁外编码和发送。对照两端同一 tick 的 `players` 即可检查同步。[输入队列](../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/GameRoom.java) · [共享战场](../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/SharedWorld.java) · [双端实战与历史](../game-server/src/test/java/edu/hitsz/aircraftwar/server/battle/CoopBattleNetworkIntegrationTest.java)
 
 ## 4. 新连接为何能续战，旧连接为何不能夺回控制
 
@@ -24,6 +26,8 @@
 
 在 `RoomService.finish` 检查用于 `MatchResult.freeze` 的最后完整快照。reason 决定 outcome 与保存资格。从 rooms 移除活动房后写入短期 results，并沿原 members 发送 ENDED。RoomService.tick 释放房间锁后将自然结果交给 `CoopScoreWriter.submit`。在写线程的 `ScoreService.saveCoop` 断住，观察两名玩家按 UUID 排定席位并取得 MySQL 主键行锁，然后执行两次 INSERT。同键重放比较已存的两席。不一致返回冲突。让测试的第二次 INSERT 违反 CHECK，事务结束后在独立查询中应看到零行。SOLO 的入口则只取请求凭据的 UUID。[结果](../game-server/src/main/java/edu/hitsz/aircraftwar/server/battle/MatchResult.java) · [写线程](../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/CoopScoreWriter.java) · [事务服务](../game-server/src/main/java/edu/hitsz/aircraftwar/server/score/ScoreService.java) · [MySQL 回滚与重放测试](../game-server/src/test/java/edu/hitsz/aircraftwar/server/score/CoopScoreTransactionTest.java)
 
+
+`ScoreController.leaderboard` 校验模式、难度与分页后直接调用 `ScoreMapper.leaderboard`。个人历史由 `ScoreController.history` 先通过游客凭据取得玩家编号，再调用 `ScoreMapper.history`。公开榜按分数排，个人历史按完成时间排。两条查询共用 [ScoreMapper.xml](../game-server/src/main/resources/mapper/score/ScoreMapper.xml) 中的展示字段。收到 ENDED 时可以显示最终分数，是否写入成功要查本人历史中的 matchId。
 
 在 `game-server/` 运行上面涉及的定向用例。MySQL 使用测试创建的临时容器。
 

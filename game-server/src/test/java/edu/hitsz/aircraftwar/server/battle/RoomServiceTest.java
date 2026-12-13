@@ -225,6 +225,28 @@ class RoomServiceTest {
         assertThat(((BattleMessages.Running)fresh.next()).players().getLast().dashTicks()).isZero();
     }
 
+    @Test void dashUsesLastAcceptedDirectionAtItsQueuePositionAndDropsExpiredMoves() throws Exception {
+        Peer host = new Peer(), peer = new Peer();
+        GameRoom room = start(host, peer);
+        String match = room.latest.getMatchId();
+        host.send("MOVE", "matchId", match, "axisX", 1, "axisY", 0);
+        rooms.tick();
+        var previous = ((BattleMessages.Running) host.next()).players().getFirst();
+        host.send("MOVE", "matchId", match, "axisX", -1, "axisY", 0);
+        time.addAndGet(1000);
+        host.send("DASH", "matchId", match);
+        host.send("MOVE", "matchId", match, "axisX", 0, "axisY", 1);
+        host.send("DASH", "matchId", match);
+        rooms.tick();
+        var dash = ((BattleMessages.Running) host.next()).players().getFirst();
+        assertThat(dash.x()).isEqualTo(previous.x() + 25);
+        assertThat(dash.y()).isEqualTo(previous.y());
+        for (int i = 0; i < SharedWorld.DASH_DURATION; i++) rooms.tick();
+        var after = ((BattleMessages.Running) host.next()).players().getFirst();
+        assertThat(after.x()).isEqualTo(previous.x() + 25 * SharedWorld.DASH_DURATION);
+        assertThat(after.y()).isEqualTo(previous.y() + 9.6);
+    }
+
     @Test void heartbeatRecoveryFirstFrameResetsGraceAndExpiryPrecedesArrival() throws Exception {
         Peer host = new Peer(), peer = new Peer();
         GameRoom room = start(host,peer);
@@ -309,11 +331,14 @@ class RoomServiceTest {
         GameRoom room = start(host,peer);
         String match = room.latest.getMatchId();
         host.send("MOVE","matchId",match,"axisX",2,"axisY",0); host.error("INVALID_INPUT");
+        host.send("MOVE","matchId",match,"axisX","0.8","axisY",0); host.error("INVALID_INPUT");
+        host.send("MOVE","matchId",match,"axisX",0,"axisY",Double.POSITIVE_INFINITY); host.error("INVALID_INPUT");
+        assertThat(room.inputs).isEmpty();
         command(host.c,host.seq,"PING"); host.error("STALE_SEQ");
         command(host.c,Long.MAX_VALUE,"PING"); host.error("INVALID_INPUT");
-        for (int i=0;i<RoomService.MAX_INPUTS;i++) host.send("DASH","matchId",match);
+        for (int i=0;i<GameRoom.MAX_INPUTS;i++) host.send("DASH","matchId",match);
         host.send("DASH","matchId",match); host.error("INPUT_QUEUE_FULL");
-        assertThat(room.inputs).hasSize(RoomService.MAX_INPUTS);
+        assertThat(room.inputs).hasSize(GameRoom.MAX_INPUTS);
     }
 
     @Test void membershipSurvivesDisconnectAndGuestCanLeaveForAnotherRoom() throws Exception {
@@ -349,6 +374,10 @@ class RoomServiceTest {
     @Test void lobbyFieldErrorsPrecedeRoomChecksAndRejectedCommandsConsumeSeq() throws Exception {
         Peer peer = new Peer();
         peer.idle();
+        peer.send("CREATE", "difficulty", "medium");
+        peer.error("INVALID_INPUT");
+        peer.send("CREATE", "difficulty", 1);
+        peer.error("INVALID_INPUT");
         peer.send("READY", "roomId", "missing");
         peer.error("INVALID_INPUT");
         command(peer.c, peer.seq, "PING");

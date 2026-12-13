@@ -149,6 +149,9 @@ class ScoreHttpIntegrationTest extends MySqlIntegrationTest {
         String valid = body("x", "MEDIUM", 0, TIME);
         error(send(SOLO, "POST", BodyPublishers.ofString(valid)), 401, "UNAUTHENTICATED");
         error(get("invalid", HISTORY), 401, "UNAUTHENTICATED");
+        // 不能只读取第一个 Authorization，随后忽略同名请求头。
+        error(send(HISTORY, "GET", BodyPublishers.noBody(),
+                "Authorization", "Bearer " + token, "Authorization", "Bearer " + token), 401, "UNAUTHENTICATED");
         assertThat(send(BOARD + "?mode=SOLO&difficulty=MEDIUM", "GET", BodyPublishers.noBody()).statusCode()).isEqualTo(200);
         for (String invalid : List.of(body("", "EASY", 0, TIME), body("x".repeat(65), "EASY", 0, TIME),
                 body(" x", "EASY", 0, TIME), body("x", "easy", 0, TIME), body("x", "EASY", -1, TIME),

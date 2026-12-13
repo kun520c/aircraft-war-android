@@ -1,8 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import static edu.hitsz.aircraftwar.server.battle.BattleCommand.check;
-import edu.hitsz.aircraftwar.core.Difficulty;
-import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.world.SharedWorldView;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
@@ -14,13 +12,17 @@ import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.socket.CloseStatus;
 
+/**
+ * WebSocket 回调和定时推进共用这把锁。members 决定谁占席，current 决定哪条连接能操作。
+ * 锁内只改变房间、推进战场和入队，发消息与写成绩各自在锁外完成。
+ */
 @Service
 public class RoomService {
     static final int MAX_ROOMS = 4;
-    static final int MAX_INPUTS = 32;
     static final long TIMEOUT_MS = 30_000;
     private static final int MAX_RESULTS = 32;
     private static final Logger log = LoggerFactory.getLogger(RoomService.class);
@@ -47,6 +49,7 @@ public class RoomService {
         this.elapsed = elapsed;
     }
 
+    /** 先构造并尝试入队新连接的首帧。失败时原连接的准备、输入或离线截止时间不变。 */
     synchronized void open(PlayerConnection c) {
         if (stopping) {
             c.stop(CloseStatus.GOING_AWAY);
@@ -59,9 +62,7 @@ public class RoomService {
         Object first;
         try {
             if (room != null) {
-                var online = new HashSet<>(current.keySet());
-                online.add(id);
-                first = state(room, online, id);
+                first = BattleMessages.state(room, current.keySet(), id);
             } else {
                 Retained retained = results.get(id);
                 first = retained == null ? BattleMessages.IDLE : retained.message();
@@ -80,25 +81,20 @@ public class RoomService {
         c.lastSeen = now;
         if (old != null) old.stop(new CloseStatus(1008, "Replaced"));
         if (room != null) {
-            var member = room.members.get(id);
-            member.ready = false;
-            member.reconnectUntil = 0;
-            room.inputs.removeIf(input -> input.connection().id().equals(id));
+            room.resetSeat(id, 0);
             broadcast(room, first, null, c);
         }
     }
 
     synchronized void disconnect(PlayerConnection c, CloseStatus status) {
         c.stop(status);
+        // 同一条连接可能收到多个关闭回调。只有当前连接能注销一次并开始计时。
         if (!current.remove(c.id(), c)) return;
         GameRoom room = roomOf(c.id());
         if (room == null) return;
-        room.inputs.removeIf(input -> input.connection() == c);
-        var member = room.members.get(c.id());
-        member.ready = false;
-        if (member.reconnectUntil == 0) member.reconnectUntil = elapsed.getAsLong() + TIMEOUT_MS;
+        room.resetSeat(c.id(), elapsed.getAsLong() + TIMEOUT_MS);
         try {
-            broadcast(room, state(room));
+            broadcastState(room);
         } catch (RuntimeException failure) {
             log.warn("Presence snapshot failed room={}", room.id, failure);
         }
@@ -122,9 +118,8 @@ public class RoomService {
     }
 
     private void dispatch(PlayerConnection c, BattleCommand cmd, long now) {
-        String type = cmd.text("type");
         GameRoom room = roomOf(c.id());
-        switch (type) {
+        switch (cmd.type()) {
             case "PING" -> {
                 cmd.fields();
                 send(c, new BattleMessages.Pong("PONG", c.lastSeq, wall.millis()));
@@ -133,19 +128,9 @@ public class RoomService {
                 cmd.fields("difficulty");
                 check(room == null, "ALREADY_IN_ROOM");
                 check(rooms.size() < MAX_ROOMS, "ROOM_LIMIT");
-                Difficulty difficulty;
-                try {
-                    difficulty = Difficulty.valueOf(cmd.text("difficulty"));
-                } catch (IllegalArgumentException invalid) {
-                    throw new BattleCommand.Rejected("INVALID_INPUT");
-                }
-                String id;
-                do {
-                    id = Integer.toString(ThreadLocalRandom.current().nextInt(100000, 1000000));
-                } while (rooms.containsKey(id));
-                room = new GameRoom(id, c.guest, difficulty);
-                rooms.put(id, room);
-                enter(c, room);
+                var created = new GameRoom(nextRoomId(), c.guest, cmd.difficulty());
+                rooms.put(created.id, created);
+                enter(c, created);
             }
             case "JOIN" -> {
                 cmd.fields("roomId");
@@ -159,24 +144,23 @@ public class RoomService {
             case "READY" -> {
                 cmd.fields("roomId", "ready");
                 requireLobby(room, cmd);
-                var ready = cmd.json().get("ready");
-                check(ready.isBoolean(), "INVALID_INPUT");
-                room.members.get(c.id()).ready = ready.booleanValue();
-                broadcast(room, state(room));
+                room.members.get(c.id()).ready = cmd.ready();
+                broadcastState(room);
             }
             case "START" -> {
                 cmd.fields("roomId");
                 requireLobby(room, cmd);
                 start(room, c);
             }
-            case "MOVE", "DASH" -> {
-                boolean move = type.equals("MOVE");
-                if (move) cmd.fields("matchId", "axisX", "axisY");
-                else cmd.fields("matchId");
+            case "MOVE" -> {
+                cmd.fields("matchId", "axisX", "axisY");
                 requireMatch(room, cmd);
-                JoystickDirection direction = move ? JoystickDirection.fromAxes(cmd.axis("axisX"), cmd.axis("axisY")) : null;
-                check(room.inputs.size() < MAX_INPUTS, "INPUT_QUEUE_FULL");
-                room.inputs.addLast(new PlayerInput(c, now, move ? PlayerInput.Type.MOVE : PlayerInput.Type.DASH, direction));
+                room.enqueue(c, now, cmd.direction());
+            }
+            case "DASH" -> {
+                cmd.fields("matchId");
+                requireMatch(room, cmd);
+                room.enqueue(c, now, null);
             }
             case "LEAVE" -> {
                 if (cmd.json().has("matchId")) {
@@ -191,6 +175,14 @@ public class RoomService {
             }
             default -> throw new BattleCommand.Rejected("INVALID_INPUT");
         }
+    }
+
+    private String nextRoomId() {
+        String id;
+        do {
+            id = Integer.toString(ThreadLocalRandom.current().nextInt(100000, 1000000));
+        } while (rooms.containsKey(id));
+        return id;
     }
 
     /** 由持有房间锁的调用方查询。离线成员仍然占席。 */
@@ -211,11 +203,11 @@ public class RoomService {
 
     private void enter(PlayerConnection c, GameRoom room) {
         results.remove(c.id());
-        broadcast(room, state(room));
+        broadcastState(room);
     }
 
     private void start(GameRoom room, PlayerConnection c) {
-        check(room.host.equals(c.id()) && room.members.size() == 2, "INVALID_STATE");
+        check(room.hostId().equals(c.id()) && room.members.size() == 2, "INVALID_STATE");
         for (var member : room.members.values()) {
             check(member.ready && current.containsKey(member.guest.playerId()), "INVALID_STATE");
         }
@@ -239,17 +231,17 @@ public class RoomService {
         return room.createWorld(ThreadLocalRandom.current().nextLong());
     }
 
+    /** Spring 在上一轮完成 40 ms 后再调用。advanceRooms 返回时已经释放房间锁。 */
+    @Scheduled(fixedDelay = SharedWorld.STEP_MILLIS)
     void tick() {
-        List<MatchResult> settled = new ArrayList<>();
-        synchronized (this) {
-            advance(settled);
-        }
-        for (var result : settled) scores.submit(result);
+        for (var result : advanceRooms()) scores.submit(result);
     }
 
-    private void advance(List<MatchResult> settled) {
+    private synchronized List<MatchResult> advanceRooms() {
+        List<MatchResult> settled = new ArrayList<>();
         long now = elapsed.getAsLong();
         expire(now);
+        // 结算会移除房间。遍历副本并逐房处理异常，避免一房失败影响其他对局。
         for (GameRoom room : List.copyOf(rooms.values())) {
             if (room.world == null) continue;
             try {
@@ -265,6 +257,7 @@ public class RoomService {
                 abortBroken(room, now, failure);
             }
         }
+        return settled;
     }
 
     private void expire(long now) {
@@ -291,7 +284,7 @@ public class RoomService {
         if (!rooms.containsKey(room.id)) return;
         try {
             if (room.latest != null) finish(room, room.latest, EndReason.STEP_FAILED, now);
-            else leaveLobby(room, room.host);
+            else leaveLobby(room, room.hostId());
         } catch (RuntimeException cleanup) {
             remove(room);
             log.error("Room cleanup failed room={}", room.id, cleanup);
@@ -299,17 +292,18 @@ public class RoomService {
     }
 
     private void leaveLobby(GameRoom room, UUID id) {
-        if (room.host.equals(id)) {
+        if (room.hostId().equals(id)) {
             remove(room);
             broadcast(room, BattleMessages.IDLE);
         } else {
             room.members.remove(id);
-            room.members.get(room.host).ready = false;
+            room.members.get(room.hostId()).ready = false;
             send(current.get(id), BattleMessages.IDLE);
-            broadcast(room, state(room));
+            broadcastState(room);
         }
     }
 
+    /** 先移除活动房，队满掉线时就不会再次结算。自然终局由 tick 交给成绩线程。 */
     private MatchResult finish(GameRoom room, SharedWorldView complete, EndReason reason, long now) {
         MatchResult result = MatchResult.freeze(complete, reason, wall.millis());
         var ended = BattleMessages.ended(room.id, result);
@@ -325,13 +319,8 @@ public class RoomService {
         room.inputs.clear();
     }
 
-    private Object state(GameRoom room) {
-        return state(room, current.keySet(), null);
-    }
-
-    private Object state(GameRoom room, Set<UUID> online, UUID connecting) {
-        if (room.world == null) return BattleMessages.waiting(room, online, connecting);
-        return BattleMessages.running(room.id, room.latest, online);
+    private void broadcastState(GameRoom room) {
+        broadcast(room, BattleMessages.state(room, current.keySet(), null));
     }
 
     private void broadcast(GameRoom room, Object message) {

@@ -1,7 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import edu.hitsz.aircraftwar.core.world.SharedWorldView;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -16,6 +15,7 @@ public record MatchResult(String matchId, String difficulty, EndReason reason, l
     }
 
     public enum EndReason { BOSS_DEFEATED, ALL_PLAYERS_DOWN, TIME_LIMIT, LEFT, RECONNECT_TIMEOUT, STEP_FAILED, SHUTDOWN }
+    /** 同时是 ENDED.players 的公开字段。数据库席位、游客凭据等不属于这个值。 */
     public record PlayerResult(UUID playerId, int score) { }
 
     public String outcome() {
@@ -32,10 +32,9 @@ public record MatchResult(String matchId, String difficulty, EndReason reason, l
     }
 
     static MatchResult freeze(SharedWorldView view, EndReason reason, long endedAtMs) {
-        var players = new ArrayList<PlayerResult>(2);
-        for (var player : view.getPlayers()) {
-            players.add(new PlayerResult(player.getPlayerId(), player.getScore()));
-        }
+        var players = view.getPlayers().stream()
+                .map(player -> new PlayerResult(player.getPlayerId(), player.getScore()))
+                .toList();
         return new MatchResult(view.getMatchId(), view.getDifficulty().name(), reason, view.getTick(), endedAtMs, players);
     }
 }

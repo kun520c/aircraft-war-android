@@ -22,13 +22,20 @@ final class BattleMessages {
             Integer hp, Integer maxHp, boolean valid) { }
     record Running(String type, String phase, String roomId, String matchId, long tick, String difficulty,
             Field field, int tickMs, List<Player> players, List<Entity> enemies, List<Entity> bullets, Entity boss) { }
-    record Score(UUID playerId, int score) { }
     record Ended(String type, String phase, String roomId, String matchId, long finalTick, String reason,
-            String difficulty, String outcome, long endedAtMs, boolean leaderboardEligible, List<Score> players) { }
+            String difficulty, String outcome, long endedAtMs, boolean leaderboardEligible,
+            List<MatchResult.PlayerResult> players) { }
     record Error(String type, String code, String message, Long requestSeq) { }
     record Pong(String type, long requestSeq, long serverTimeMs) { }
 
-    static Waiting waiting(GameRoom room, Set<UUID> online, UUID connecting) {
+    /** 连接变化时也要发完整状态。先在首帧中预览接入者上线，成功入队后 RoomService 才改变连接表。 */
+    static Object state(GameRoom room, Set<UUID> online, UUID connecting) {
+        if (connecting != null && !online.contains(connecting)) {
+            online = new HashSet<>(online);
+            online.add(connecting);
+        }
+        if (room.world != null) return running(room.id, room.latest, online);
+
         var members = new ArrayList<Member>(2);
         for (var member : room.members.values()) {
             var guest = member.guest;
@@ -36,7 +43,7 @@ final class BattleMessages {
             boolean ready = member.ready && !id.equals(connecting);
             members.add(new Member(id, guest.nickname(), ready, online.contains(id)));
         }
-        return new Waiting("STATE", "WAITING", room.id, room.difficulty.name(), room.host, List.copyOf(members));
+        return new Waiting("STATE", "WAITING", room.id, room.difficulty.name(), room.hostId(), List.copyOf(members));
     }
 
     static Running running(String roomId, SharedWorldView world, Set<UUID> online) {
@@ -53,9 +60,7 @@ final class BattleMessages {
     }
 
     private static List<Entity> entities(List<SharedEntityView> tracked) {
-        var entities = new ArrayList<Entity>(tracked.size());
-        for (var item : tracked) entities.add(entity(item));
-        return List.copyOf(entities);
+        return tracked.stream().map(BattleMessages::entity).toList();
     }
 
     private static Entity entity(SharedEntityView tracked) {
@@ -66,9 +71,8 @@ final class BattleMessages {
     }
 
     static Ended ended(String roomId, MatchResult result) {
-        var scores = new ArrayList<Score>(2);
-        for (var p : result.players()) scores.add(new Score(p.playerId(), p.score()));
+        // freeze 已按房间顺序冻结两席。双方的 ENDED 和写库线程读取同一份分数。
         return new Ended("STATE", "ENDED", roomId, result.matchId(), result.finalTick(), result.reason().name(),
-                result.difficulty(), result.outcome(), result.endedAtMs(), result.leaderboardEligible(), List.copyOf(scores));
+                result.difficulty(), result.outcome(), result.endedAtMs(), result.leaderboardEligible(), result.players());
     }
 }

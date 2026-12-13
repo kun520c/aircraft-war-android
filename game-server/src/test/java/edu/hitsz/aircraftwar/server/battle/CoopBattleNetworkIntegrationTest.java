@@ -116,6 +116,72 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
         }
     }
 
+    @Test void bothClientsSeeScoreChangesUntilTheSecondDeathAndCanQueryTheFinalRanking() throws Exception {
+        // 只固定种子，两席静止自动射击。第 141 步房主先阵亡，第 225 步队友阵亡。
+        doAnswer(call -> call.<GameRoom>getArgument(0).createWorld(4)).when(rooms).newWorld(any());
+        var a = createGuest("房主");
+        var b = createGuest("队友");
+        try (var host = new BattlePeer(http, json, port, value(a, "guestToken"));
+             var peer = new BattlePeer(http, json, port, value(b, "guestToken"))) {
+            host.phase("IDLE");
+            peer.phase("IDLE");
+            host.startWith(peer, "MEDIUM");
+            JsonNode end = followDefeat(host);
+            assertThat(followDefeat(peer)).isEqualTo(end);
+            assertThat(value(end, "reason")).isEqualTo("ALL_PLAYERS_DOWN");
+            assertThat(value(end, "outcome")).isEqualTo("DEFEAT");
+            assertThat(end.required("finalTick").longValue()).isEqualTo(225);
+            assertThat(end.required("leaderboardEligible").booleanValue()).isTrue();
+            var players = end.required("players");
+            assertThat(players.get(0).required("playerId")).isEqualTo(a.required("playerId"));
+            assertThat(players.get(1).required("playerId")).isEqualTo(b.required("playerId"));
+            assertThat(players.findValuesAsText("score")).containsExactly("20", "40");
+
+            // 收到 ENDED 不保证已经入库。等写线程提交后，再检查榜单顺序和玩家归属。
+            await().atMost(Duration.ofSeconds(6)).untilAsserted(() -> {
+                var response = send("/api/v2/leaderboards?mode=COOP&difficulty=MEDIUM", "GET", BodyPublishers.noBody());
+                assertThat(response.statusCode()).isEqualTo(200);
+                var board = json.readTree(response.body());
+                assertThat(board).hasSize(2);
+                for (int rank = 0; rank < 2; rank++) {
+                    var row = board.get(rank);
+                    var player = players.get(1 - rank);
+                    assertThat(row.required("matchId")).isEqualTo(end.required("matchId"));
+                    assertThat(row.required("playerId")).isEqualTo(player.required("playerId"));
+                    assertThat(row.required("score")).isEqualTo(player.required("score"));
+                    assertThat(row.required("finalTick")).isEqualTo(end.required("finalTick"));
+                }
+            });
+        }
+    }
+
+    private JsonNode followDefeat(BattlePeer client) throws Exception {
+        var start = client.phase("RUNNING");
+        assertThat(start.required("players").findValuesAsText("score")).containsExactly("0", "0");
+        boolean bothScored = false;
+        boolean teammateScoredAgain = false;
+        int scoreAtFirstDeath = -1;
+        while (true) {
+            var frame = client.next();
+            if ("ENDED".equals(value(frame, "phase"))) {
+                assertThat(bothScored).isTrue();
+                assertThat(teammateScoredAgain).isTrue();
+                return frame;
+            }
+            assertThat(value(frame, "phase")).isEqualTo("RUNNING");
+            var players = frame.required("players");
+            var host = players.get(0);
+            var peer = players.get(1);
+            int score = peer.required("score").intValue();
+            if (host.required("valid").booleanValue()) {
+                bothScored |= host.required("score").intValue() > 0 && score > 0;
+            } else if (peer.required("valid").booleanValue()) {
+                if (scoreAtFirstDeath < 0) scoreAtFirstDeath = score;
+                teammateScoredAgain |= score > scoreAtFirstDeath;
+            }
+        }
+    }
+
     @Test void socketTakeoverStartsWithSameWorldAndRejectsForeignControl() throws Exception {
         String a = value(createGuest("甲"),"guestToken"), b = value(createGuest("乙"),"guestToken");
         try (var host = new BattlePeer(http,json,port,a); var old = new BattlePeer(http,json,port,b)) {
@@ -133,6 +199,15 @@ class CoopBattleNetworkIntegrationTest extends MySqlIntegrationTest {
                 assertThat(control(fresh,"ERROR").required("code").asText()).isEqualTo("INVALID_INPUT");
                 fresh.send("MOVE","matchId",match,"axisX",0.5,"axisY",0);
                 fresh.send("DASH","matchId",match);
+                double originalX = first.required("players").get(1).required("x").doubleValue();
+                for (var client : List.of(fresh, host)) {
+                    JsonNode player;
+                    do {
+                        player = client.phase("RUNNING").required("players").get(1);
+                    } while (player.required("dashTicks").intValue() == 0);
+                    assertThat(player.required("x").doubleValue()).isGreaterThan(originalX);
+                    assertThat(player.required("playerId")).isEqualTo(first.get("players").get(1).get("playerId"));
+                }
                 fresh.send("LEAVE","matchId",match);
                 assertThat(control(fresh,"ENDED").required("outcome").asText()).isEqualTo("ABORTED");
                 assertThat(count("match_score")).isZero();

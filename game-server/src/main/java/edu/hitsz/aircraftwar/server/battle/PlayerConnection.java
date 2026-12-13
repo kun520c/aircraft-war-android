@@ -7,7 +7,10 @@ import java.util.ArrayDeque;
 import java.util.UUID;
 import org.springframework.web.socket.*;
 
-/** 每条物理连接有一个串行 writer。队列锁只保护出队、入队和停止标记。 */
+/**
+ * 每条物理连接一个写线程，慢手机不会卡住房间。RoomService 只入队，
+ * writeUntilClosed 取出消息后释放队列锁，再编码、发送或回报掉线。
+ */
 final class PlayerConnection {
     static final int CAPACITY = 16;
     final Guest guest;
@@ -30,6 +33,7 @@ final class PlayerConnection {
         return socket.isOpen() && offer(state, null);
     }
 
+    /** 只替换队尾同局的普通运行帧。首帧、在线状态变化、控制消息和终局都不能被覆盖。 */
     synchronized boolean offer(Object message, String ordinaryMatch) {
         if (closing != null) return false;
         var tail = pending.peekLast();

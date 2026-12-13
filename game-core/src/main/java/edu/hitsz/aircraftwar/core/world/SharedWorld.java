@@ -21,8 +21,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 一个对局的唯一战场。所有修改和快照复制由 调用方的同一把房间业务锁保护。
- * 本类不持有连接、锁、调度器或网络引用；所有实体和 Random 都属于本局。
+ * 每局只有一个战场。GameRoom 持房间锁调用 step 和 snapshot，双方看到同一批敌机、子弹和 Boss。
+ * 这里只处理玩家操作和战斗规则，所有实体和随机数都属于这一局。
  */
 public final class SharedWorld {
     public static final int STEP_MILLIS = LogicField.STEP_MILLIS;
@@ -44,8 +44,6 @@ public final class SharedWorld {
     private final SharedBattleRules rules;
     private final EnemySpawnProfile spawnProfile;
     private final Random random;
-    private final int bossDeadline;
-    private final int easyDuration;
     private final List<TrackedEntity<AbstractAircraft>> enemies = new ArrayList<>();
     private final List<TrackedEntity<Bullet>> bullets = new ArrayList<>();
     private TrackedEntity<AbstractAircraft> boss;
@@ -55,61 +53,49 @@ public final class SharedWorld {
     private int enemyShootCounter;
     private SharedWorldView.EndReason endReason;
 
-    private SharedWorld(String matchId, List<UUID> ids, int initialHp, SharedBattleRules rules,
-            long seed, int bossDeadline, int easyDuration) {
-        if (matchId == null || matchId.codePoints().allMatch(Character::isWhitespace) || ids == null || initialHp <= 0
-                || bossDeadline <= 0 || easyDuration <= 0) {
-            throw new IllegalArgumentException("match, players, positive hp and durations required");
+    private SharedWorld(String matchId, List<UUID> ids, int initialHp, SharedBattleRules rules, long seed) {
+        if (matchId == null || matchId.codePoints().allMatch(Character::isWhitespace) || initialHp <= 0) {
+            throw new IllegalArgumentException("match and positive hp required");
         }
-        ids = new ArrayList<>(ids);
-        if (ids.size() != 2 || ids.get(0) == null || ids.get(1) == null || ids.get(0).equals(ids.get(1))) {
+        if (ids == null || ids.size() != 2) throw new IllegalArgumentException("two players required");
+        UUID first = ids.get(0);
+        UUID second = ids.get(1);
+        if (first == null || second == null || first.equals(second)) {
             throw new IllegalArgumentException("exactly two distinct player ids required");
         }
         this.matchId = matchId;
         this.rules = rules;
         this.spawnProfile = rules.enemies();
         this.random = new Random(seed);
-        this.bossDeadline = bossDeadline;
-        this.easyDuration = easyDuration;
         this.players = new LinkedHashMap<>();
         int y = LogicField.HEIGHT - EntityKind.HERO_AIRCRAFT.height();
-        players.put(ids.get(0), new PlayerAircraft(1, new HeroAircraft(LogicField.WIDTH / 3, y, initialHp)));
-        players.put(ids.get(1), new PlayerAircraft(2, new HeroAircraft(LogicField.WIDTH * 2 / 3, y, initialHp)));
+        players.put(first, new PlayerAircraft(1, new HeroAircraft(LogicField.WIDTH / 3, y, initialHp)));
+        players.put(second, new PlayerAircraft(2, new HeroAircraft(LogicField.WIDTH * 2 / 3, y, initialHp)));
     }
 
-    /** 包内领域测试使用指定初始生命，其他规则沿用普通档。 */
+    /** 包内测试固定种子并指定初始生命，其他规则沿用普通档。 */
     static SharedWorld create(String matchId, List<UUID> playerIds, int initialHp) {
-        return new SharedWorld(matchId, playerIds, initialHp, new SharedBattleRules(Difficulty.MEDIUM),
-                new Random().nextLong(), BOSS_DEADLINE_TICKS, EASY_DURATION_TICKS);
+        return new SharedWorld(matchId, playerIds, initialHp, new SharedBattleRules(Difficulty.MEDIUM), 0L);
     }
 
     public static SharedWorld create(String matchId, List<UUID> playerIds, Difficulty difficulty, long seed) {
-        return create(matchId, playerIds, difficulty, seed, BOSS_DEADLINE_TICKS, EASY_DURATION_TICKS);
-    }
-
-    /** 可信构造参数：测试可以缩短出场/时限；不修改伤害、HP、碰撞或伪造结算。网络不开放此入口。 */
-    static SharedWorld create(String matchId, List<UUID> playerIds, Difficulty difficulty,
-            long seed, int bossDeadline, int easyDuration) {
         SharedBattleRules rules = new SharedBattleRules(difficulty);
-        return new SharedWorld(matchId, playerIds, rules.heroHp(), rules, seed, bossDeadline, easyDuration);
+        return new SharedWorld(matchId, playerIds, rules.heroHp(), rules, seed);
     }
-
 
     /** 该玩家上一游戏步采纳的普通方向，供本步第一条操作就是 DASH 时使用。 */
     public JoystickDirection moveDirection(UUID playerId) {
         return requirePlayer(playerId).moveDirection;
     }
 
-    /**
-     * 一次固定步。moves 只含本步新采纳的方向，缺项沿用飞机原方向，CENTER 显式停车。
-     * DASH 为动作 FIFO 位置的前序方向。
-     * DASH 覆盖本步普通位移，6 步内方向固定；后续 MOVE 留待冲刺结束后生效。
-     */
     void step(Map<UUID, JoystickDirection> moves, Map<UUID, JoystickDirection> dashes) {
         step(moves, dashes, players.keySet());
     }
 
-    /** 本步已获服务端控制资格的玩家；离线不改变伤害、在途子弹或已有冷却。 */
+    /**
+     * 每次只推进 40 ms。moves 缺项时沿用上一方向，回中才停车。dashes 是冲刺按下时的方向。
+     * 离线停止接收新操作和自动射击，已有移动、冲刺、冷却和在途子弹继续推进。
+     */
     public void step(Map<UUID, JoystickDirection> moves, Map<UUID, JoystickDirection> dashes,
             Set<UUID> connectedPlayers) {
         Objects.requireNonNull(moves, "moves");
@@ -123,9 +109,9 @@ public final class SharedWorld {
             if (player.hero.notValid()) continue;
             if (connectedPlayers.contains(id)) {
                 player.moveDirection = moves.getOrDefault(id, player.moveDirection);
-                if (dashes.containsKey(id)) startDash(player, dashes.get(id));
+                if (dashes.containsKey(id)) player.startDash(dashes.get(id));
             }
-            advancePlayer(player);
+            player.advance();
         }
         spawnEnemiesAndBoss();
         for (TrackedEntity<AbstractAircraft> enemy : enemies) enemy.entity.forward();
@@ -135,63 +121,37 @@ public final class SharedWorld {
             bullet.entity.forward();
             if (tick - bullet.bornAt >= BULLET_LIFETIME) bullet.entity.vanish();
         }
-        // 子弹 ID/生成顺序，敌机生成顺序，玩家成员顺序：每次回放的最后一击确定。
+        // 玩家弹按发射顺序结算最后一击，然后处理敌弹和机身碰撞。
         resolvePlayerBullets();
         resolveEnemyBullets();
         resolveAircraftCollisions();
         enemies.removeIf(enemy -> enemy.entity.notValid());
         bullets.removeIf(bullet -> bullet.entity.notValid());
-        // 同步击败 Boss 与阵亡时，已完成的击毁目标优先；结果只生成一次。
-        if (boss != null && boss.entity.getHp() == 0) endReason = SharedWorldView.EndReason.BOSS_DEFEATED;
-        else if (players.values().stream().allMatch(player -> player.hero.notValid())) {
+        // 一人阵亡时队友继续。同一步击败 Boss 并全灭，仍按协作胜利结算。
+        if (boss != null && boss.entity.getHp() == 0) {
+            endReason = SharedWorldView.EndReason.BOSS_DEFEATED;
+        } else if (players.values().stream().allMatch(player -> player.hero.notValid())) {
             endReason = SharedWorldView.EndReason.ALL_PLAYERS_DOWN;
-        } else if (!rules.hasBoss() && tick >= easyDuration) endReason = SharedWorldView.EndReason.TIME_LIMIT;
+        } else if (!rules.hasBoss() && tick >= EASY_DURATION_TICKS) {
+            endReason = SharedWorldView.EndReason.TIME_LIMIT;
+        }
     }
 
+    /** 包内测试可单独移动一席，沿用正式战斗的位移与边界计算。 */
     void movePlayer(UUID playerId, JoystickDirection direction) {
         PlayerAircraft player = requirePlayer(playerId);
         Objects.requireNonNull(direction, "direction");
-        if (endReason != null || direction.isCentered() || player.hero.notValid()) return;
-        displace(player, direction, DISTANCE_PER_STEP);
-    }
-
-    private void startDash(PlayerAircraft player, JoystickDirection direction) {
-        Objects.requireNonNull(direction, "dash direction");
-        if (player.dashTicks > 0 || player.invincibleTicks > 0 || player.cooldownTicks > 0) return;
-        player.dashDirection = direction.isCentered() ? UP : direction;
-        player.dashTicks = DASH_DURATION;
-    }
-
-    private void advancePlayer(PlayerAircraft player) {
-        if (player.dashTicks > 0) {
-            displace(player, player.dashDirection, DASH_DISTANCE);
-            if (--player.dashTicks == 0) player.invincibleTicks = DASH_INVINCIBLE_TICKS;
-            return;
-        }
-        if (!player.moveDirection.isCentered()) {
-            displace(player, player.moveDirection, DISTANCE_PER_STEP);
-        }
-        if (player.invincibleTicks > 0) {
-            if (--player.invincibleTicks == 0) player.cooldownTicks = DASH_COOLDOWN;
-        } else if (player.cooldownTicks > 0) player.cooldownTicks--;
-    }
-
-    private static void displace(PlayerAircraft player, JoystickDirection direction, double distance) {
-        double halfWidth = player.hero.getWidth() / 2.0;
-        double halfHeight = player.hero.getHeight() / 2.0;
-        player.x = clamp(player.x + direction.getX() * distance, halfWidth, LogicField.WIDTH - halfWidth);
-        player.y = clamp(player.y + direction.getY() * distance, halfHeight, LogicField.HEIGHT - halfHeight);
-        // 碰撞继续使用旧整数命中盒；积分永远从 double 中心继续，不从投影坐标倒算。
-        player.hero.setLocation(projectCenter(player.x, halfWidth, LogicField.WIDTH),
-                projectCenter(player.y, halfHeight, LogicField.HEIGHT));
+        if (endReason == null && !player.hero.notValid()) player.move(direction, DISTANCE_PER_STEP);
     }
 
     private void spawnEnemiesAndBoss() {
-        long teamScore = players.values().stream().mapToLong(player -> player.score).sum();
-        if (rules.hasBoss() && boss == null && (tick >= bossDeadline || teamScore >= rules.bossScore())) {
-            boss = track(new BossEnemyFactory(rules.bossHp(), random).createAircraft(LogicField.WIDTH / 2, 100), null);
+        if (rules.hasBoss() && boss == null) {
+            long teamScore = players.values().stream().mapToLong(player -> player.score).sum();
+            if (tick >= BOSS_DEADLINE_TICKS || teamScore >= rules.bossScore()) {
+                boss = track(new BossEnemyFactory(rules.bossHp(), random).createAircraft(LogicField.WIDTH / 2, 100), null);
+            }
         }
-        // B07 只选普通/精英，保留旧总可攻击概率；不复制完整单机生成器。
+        // 联机只生成普通、精英两种小怪，数量上限不包含 Boss。
         if (++spawnCounter < rules.spawnCycle(tick) || enemies.size() >= spawnProfile.getMaxAlive()) return;
         spawnCounter = 0;
         boolean elite = random.nextDouble() < spawnProfile.getEliteThreshold();
@@ -207,10 +167,12 @@ public final class SharedWorld {
     }
 
     private void shoot(Set<UUID> connectedPlayers) {
+        // 射击周期相同，累计步数各自独立。一方掉线，不影响另一方开火。
+        int heroCycle = rules.heroShootCycle(tick);
         for (Map.Entry<UUID, PlayerAircraft> entry : players.entrySet()) {
             PlayerAircraft player = entry.getValue();
-            if (connectedPlayers.contains(entry.getKey()) && !player.hero.notValid()
-                    && ++player.shootCounter >= rules.heroShootCycle(tick)) {
+            if (!connectedPlayers.contains(entry.getKey()) || player.hero.notValid()) continue;
+            if (++player.shootCounter >= heroCycle) {
                 player.shootCounter = 0;
                 addBullets(player.hero.shoot(), entry.getKey());
             }
@@ -244,15 +206,14 @@ public final class SharedWorld {
     private boolean hit(TrackedEntity<Bullet> shot, TrackedEntity<AbstractAircraft> target) {
         AbstractAircraft enemy = target.entity;
         if (enemy.notValid() || !enemy.crash(shot.entity)) return false;
-        int effectiveDamage = Math.min(enemy.getHp(), shot.entity.getPower());
-        enemy.decreaseHp(effectiveDamage);
+        // decreaseHp 已保证血量最低为零。击杀记给子弹发射者，即使该玩家此时已掉线。
+        enemy.decreaseHp(shot.entity.getPower());
         shot.entity.vanish();
-        if (enemy.notValid()) awardKill(shot.owner, target);
+        if (enemy.notValid()) awardKill(requirePlayer(shot.owner), target);
         return true;
     }
 
-    private void awardKill(UUID playerId, TrackedEntity<AbstractAircraft> target) {
-        PlayerAircraft player = requirePlayer(playerId);
+    private void awardKill(PlayerAircraft player, TrackedEntity<AbstractAircraft> target) {
         player.score = (int) Math.min(Integer.MAX_VALUE, (long) player.score + (target == boss ? 100 : 10));
     }
 
@@ -269,14 +230,14 @@ public final class SharedWorld {
     }
 
     private void resolveAircraftCollisions() {
-        for (Map.Entry<UUID, PlayerAircraft> entry : players.entrySet()) {
-            PlayerAircraft player = entry.getValue();
+        for (PlayerAircraft player : players.values()) {
             if (player.hero.notValid()) continue;
             for (TrackedEntity<AbstractAircraft> enemy : enemies) {
                 if (enemy.entity.notValid() || !player.hero.crash(enemy.entity)) continue;
+                // 先移动再碰撞。最后一次冲刺位移时无敌计数已是 6，下一步是 5，降至 4 后只免伤。
                 if (player.dashTicks > 0 || player.invincibleTicks > 4) {
                     enemy.entity.decreaseHp(enemy.entity.getHp());
-                    awardKill(entry.getKey(), enemy);
+                    awardKill(player, enemy);
                 } else if (!player.invincible()) {
                     enemy.entity.vanish(); // 普通撞毁不算击杀奖励。
                     player.hero.decreaseHp(player.hero.getHp());
@@ -339,6 +300,7 @@ public final class SharedWorld {
         SharedEntityView view() { return new SharedEntityView(id, owner, EntityView.of(entity)); }
     }
 
+    /** 一席的飞机和计时。联机沿摇杆方向冲刺，结束后停在新位置，不能调用单机的回位逻辑。 */
     private static final class PlayerAircraft {
         final long entityId;
         final HeroAircraft hero;
@@ -351,10 +313,49 @@ public final class SharedWorld {
         int cooldownTicks;
         JoystickDirection moveDirection = CENTER;
         JoystickDirection dashDirection = UP;
+
         PlayerAircraft(long entityId, HeroAircraft hero) {
-            this.entityId = entityId; this.hero = hero; this.x = hero.getLocationX(); this.y = hero.getLocationY();
+            this.entityId = entityId;
+            this.hero = hero;
+            this.x = hero.getLocationX();
+            this.y = hero.getLocationY();
         }
+
         boolean invincible() { return dashTicks > 0 || invincibleTicks > 0; }
+
+        void startDash(JoystickDirection direction) {
+            Objects.requireNonNull(direction, "dash direction");
+            if (invincible() || cooldownTicks > 0) return;
+            dashDirection = direction.isCentered() ? UP : direction;
+            dashTicks = DASH_DURATION;
+        }
+
+        /** 冲刺代替普通移动。冲刺结束后进入无敌期，无敌期结束才开始冷却。 */
+        void advance() {
+            if (dashTicks > 0) {
+                move(dashDirection, DASH_DISTANCE);
+                if (--dashTicks == 0) invincibleTicks = DASH_INVINCIBLE_TICKS;
+                return;
+            }
+            move(moveDirection, DISTANCE_PER_STEP);
+            if (invincibleTicks > 0) {
+                if (--invincibleTicks == 0) cooldownTicks = DASH_COOLDOWN;
+            } else if (cooldownTicks > 0) {
+                cooldownTicks--;
+            }
+        }
+
+        void move(JoystickDirection direction, double distance) {
+            if (direction.isCentered()) return;
+            double halfWidth = hero.getWidth() / 2.0;
+            double halfHeight = hero.getHeight() / 2.0;
+            x = clamp(x + direction.getX() * distance, halfWidth, LogicField.WIDTH - halfWidth);
+            y = clamp(y + direction.getY() * distance, halfHeight, LogicField.HEIGHT - halfHeight);
+            // 碰撞用整数中心，下一步移动要保留小数，避免每帧取整造成漂移。
+            hero.setLocation(projectCenter(x, halfWidth, LogicField.WIDTH),
+                    projectCenter(y, halfHeight, LogicField.HEIGHT));
+        }
+
         PlayerAircraftView view(UUID playerId) {
             return new PlayerAircraftView(playerId, entityId, EntityView.of(hero), x, y,
                     score, dashTicks, invincibleTicks, cooldownTicks);

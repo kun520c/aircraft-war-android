@@ -1,7 +1,5 @@
 package edu.hitsz.aircraftwar.core.world;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import edu.hitsz.aircraftwar.core.Difficulty;
 
@@ -23,7 +21,7 @@ public final class SharedWorldView {
             List<SharedEntityView> bullets, SharedEntityView boss, Difficulty difficulty, long tick,
             EndReason endReason) {
         this.matchId = matchId;
-        this.players = Collections.unmodifiableList(new ArrayList<>(players));
+        this.players = WorldView.immutableCopy(players, "players");
         this.enemies = WorldView.immutableCopy(enemies, "enemies");
         this.bullets = WorldView.immutableCopy(bullets, "bullets");
         this.boss = boss;
