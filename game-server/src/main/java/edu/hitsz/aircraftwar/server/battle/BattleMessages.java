@@ -3,6 +3,8 @@ package edu.hitsz.aircraftwar.server.battle;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.LogicField;
+import edu.hitsz.aircraftwar.core.world.EntityView;
+import edu.hitsz.aircraftwar.core.world.PlayerAircraftView;
 import edu.hitsz.aircraftwar.core.world.SharedEntityView;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
 import edu.hitsz.aircraftwar.core.world.SharedWorldView;
@@ -37,13 +39,14 @@ final class BattleMessages {
         return new Waiting("STATE", "WAITING", room.id, room.difficulty.name(), room.players.getFirst().id(), members);
     }
 
+    /** 开局和对局进行中，从同一帧取出两人的位置、生命和分数，交给 GameRoom.broadcast。 */
     static Running running(String roomId, SharedWorldView world) {
-        var players = new ArrayList<Player>(2);
-        for (var p : world.getPlayers()) {
-            var plane = p.getAircraft();
-            players.add(new Player(p.getPlayerId(), p.getEntityId(), p.getX(), p.getY(), plane.getWidth(), plane.getHeight(),
-                    plane.getHp(), plane.getMaxHp(), plane.isValid(), p.getScore(), p.getDashTicks(),
-                    p.getInvincibleTicks(), p.getCooldownTicks(), true));
+        List<Player> players = new ArrayList<>(2);
+        for (PlayerAircraftView player : world.getPlayers()) {
+            EntityView plane = player.getAircraft();
+            players.add(new Player(player.getPlayerId(), player.getEntityId(), player.getX(), player.getY(),
+                    plane.getWidth(), plane.getHeight(), plane.getHp(), plane.getMaxHp(), plane.isValid(),
+                    player.getScore(), player.getDashTicks(), player.getInvincibleTicks(), player.getCooldownTicks(), true));
         }
         return new Running("STATE", "RUNNING", roomId, world.getMatchId(), world.getTick(), world.getDifficulty().name(),
                 FIELD, SharedWorld.STEP_MILLIS, players, entities(world.getEnemies()),
@@ -58,8 +61,9 @@ final class BattleMessages {
 
     private static Entity entity(SharedEntityView tracked) {
         if (tracked == null) return null;
-        var e = tracked.getEntity();
-        return new Entity(tracked.getEntityId(), tracked.getOwnerPlayerId(), e.getKind().name(), e.getLocationX(),
-                e.getLocationY(), e.getWidth(), e.getHeight(), e.getHp(), e.getMaxHp(), e.isValid());
+        EntityView entity = tracked.getEntity();
+        return new Entity(tracked.getEntityId(), tracked.getOwnerPlayerId(), entity.getKind().name(),
+                entity.getLocationX(), entity.getLocationY(), entity.getWidth(), entity.getHeight(),
+                entity.getHp(), entity.getMaxHp(), entity.isValid());
     }
 }

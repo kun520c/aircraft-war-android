@@ -29,10 +29,11 @@ public final class SharedWorld {
     public static final int EASY_DURATION_TICKS = 1500; // 60 个逻辑秒。
     public static final int DASH_DURATION = 6;
     public static final int DASH_INVINCIBLE_TICKS = 6;
-    public static final int DASH_COOLDOWN = 125;
+    public static final int DASH_COOLDOWN = 125; // 125 步 × 40 ms = 5 秒。
     public static final int MAX_BULLETS = 512;
+    private static final int DASH_PROTECTION_ONLY_TICKS = 4; // 无敌计数为 4～1 时，碰到小怪只免伤，不再撞毁它。
     private static final double DISTANCE_PER_STEP = BASE_SPEED_PER_SECOND * STEP_MILLIS / 1_000.0;
-    private static final double DASH_DISTANCE = 25;
+    private static final double DASH_DISTANCE_PER_STEP = 25;
     private static final JoystickDirection CENTER = JoystickDirection.fromAxes(0, 0);
     private static final JoystickDirection UP = JoystickDirection.fromAxes(0, -1);
 
@@ -46,7 +47,7 @@ public final class SharedWorld {
     private final List<Shot> bullets = new ArrayList<>();
     private AbstractAircraft boss;
     private long bossId;
-    private long nextEntityId = 3;
+    private long nextEntityId = 3; // 1、2 已分给两名玩家的飞机。
     private long tick;
     private int spawnCounter;
     private int heroShootCounter;
@@ -93,10 +94,10 @@ public final class SharedWorld {
         return requirePlayer(playerId).score;
     }
 
-    /** MOVE 修改持续方向，松手时传回中方向。每次移动的距离只由 step 决定。 */
+    /** MOVE 只记录方向，松手时传 (0, 0)。实际位移由 step 统一计算。 */
     public void setDirection(UUID playerId, JoystickDirection direction) {
         PlayerAircraft player = requirePlayer(playerId);
-        if (endReason == null && !player.hero.notValid()) {
+        if (endReason == null && player.isAlive()) {
             player.moveDirection = Objects.requireNonNull(direction, "direction");
         }
     }
@@ -104,7 +105,7 @@ public final class SharedWorld {
     /** DASH 记住按下瞬间的方向。随后的 MOVE 只改变冲刺结束后的普通移动。 */
     public void dash(UUID playerId) {
         PlayerAircraft player = requirePlayer(playerId);
-        if (endReason != null || player.hero.notValid() || player.invincible() || player.cooldownTicks > 0) return;
+        if (endReason != null || !player.isAlive() || player.isInvincible() || player.cooldownTicks > 0) return;
         player.dashDirection = player.moveDirection.isCentered() ? UP : player.moveDirection;
         player.dashTicks = DASH_DURATION;
     }
@@ -113,15 +114,20 @@ public final class SharedWorld {
     public SharedWorldView.EndReason step() {
         if (endReason != null) return endReason;
         tick++;
+
+        // 先移动玩家，再生成和移动敌机。
         for (PlayerAircraft player : players) {
-            if (!player.hero.notValid()) player.advance();
+            if (player.isAlive()) player.advance();
         }
         spawnEnemiesAndBoss();
         for (AbstractAircraft enemy : enemies.values()) enemy.forward();
         if (boss != null) boss.forward();
+
+        // 新发射的子弹本步就移动，Bullet.forward 同时判断是否出界。
         shoot();
-        // Bullet.forward 已处理出界，命中和出界的子弹在本步末尾统一清理。
         for (Shot shot : bullets) shot.bullet.forward();
+
+        // 按玩家子弹、敌机子弹、机身的顺序处理碰撞，最后统一清理。
         resolvePlayerBullets();
         resolveEnemyBullets();
         resolveAircraftCollisions();
@@ -131,7 +137,7 @@ public final class SharedWorld {
         // 一人阵亡时队友继续。同一步击败 Boss 并全灭，仍按协作胜利结算。
         if (boss != null && boss.getHp() == 0) {
             endReason = SharedWorldView.EndReason.BOSS_DEFEATED;
-        } else if (players.get(0).hero.notValid() && players.get(1).hero.notValid()) {
+        } else if (!players.get(0).isAlive() && !players.get(1).isAlive()) {
             endReason = SharedWorldView.EndReason.ALL_PLAYERS_DOWN;
         } else if (!rules.hasBoss() && tick >= EASY_DURATION_TICKS) {
             endReason = SharedWorldView.EndReason.TIME_LIMIT;
@@ -143,7 +149,7 @@ public final class SharedWorld {
     void movePlayer(UUID playerId, JoystickDirection direction) {
         PlayerAircraft player = requirePlayer(playerId);
         Objects.requireNonNull(direction, "direction");
-        if (endReason == null && !player.hero.notValid()) player.move(direction, DISTANCE_PER_STEP);
+        if (endReason == null && player.isAlive()) player.move(direction, DISTANCE_PER_STEP);
     }
 
     private void spawnEnemiesAndBoss() {
@@ -154,12 +160,13 @@ public final class SharedWorld {
             }
         }
         // 联机只生成普通、精英两种小怪，数量上限不包含 Boss。
-        if (++spawnCounter < rules.spawnCycle(tick) || enemies.size() >= spawnProfile.getMaxAlive()) return;
+        spawnCounter++;
+        if (spawnCounter < rules.spawnCycle(tick) || enemies.size() >= spawnProfile.getMaxAlive()) return;
         spawnCounter = 0;
         boolean elite = random.nextDouble() < spawnProfile.getEliteThreshold();
         EntityKind kind = elite ? EntityKind.ELITE_ENEMY : EntityKind.MOB_ENEMY;
         int x = kind.width() / 2 + random.nextInt(LogicField.WIDTH - kind.width() + 1);
-        int y = random.nextInt(39);
+        int y = random.nextInt(39); // 小怪从战场顶部约 5% 的区域出现，纵坐标为 0～38。
         AbstractAircraft enemy = elite
                 ? new EliteEnemyFactory(spawnProfile.getEliteHp()).createAircraft(x, y)
                 : new MobEnemyFactory(spawnProfile.getMobHp()).createAircraft(x, y);
@@ -179,13 +186,16 @@ public final class SharedWorld {
 
     /** 两人同时开局，使用同一射击周期。阵亡者停止发射，在途子弹仍归原玩家。 */
     private void shoot() {
-        if (++heroShootCounter >= rules.heroShootCycle(tick)) {
+        heroShootCounter++;
+        if (heroShootCounter >= rules.heroShootCycle(tick)) {
             heroShootCounter = 0;
             for (PlayerAircraft player : players) {
-                if (!player.hero.notValid()) addBullets(player.hero.shoot(), player.id);
+                if (player.isAlive()) addBullets(player.hero.shoot(), player.id);
             }
         }
-        if (++enemyShootCounter >= rules.enemyShootCycle(tick)) {
+
+        enemyShootCounter++;
+        if (enemyShootCounter >= rules.enemyShootCycle(tick)) {
             enemyShootCounter = 0;
             for (AbstractAircraft enemy : enemies.values()) {
                 if (!enemy.notValid()) addBullets(enemy.shoot(), null);
@@ -232,8 +242,8 @@ public final class SharedWorld {
         for (Shot shot : bullets) {
             if (shot.owner != null || shot.bullet.notValid()) continue;
             for (PlayerAircraft player : players) {
-                if (player.hero.notValid() || !player.hero.crash(shot.bullet)) continue;
-                if (!player.invincible()) player.hero.decreaseHp(shot.bullet.getPower());
+                if (!player.isAlive() || !player.hero.crash(shot.bullet)) continue;
+                if (!player.isInvincible()) player.hero.decreaseHp(shot.bullet.getPower());
                 shot.bullet.vanish();
                 break; // 一发敌弹只能命中一个玩家，重叠时成员顺序优先。
             }
@@ -242,21 +252,23 @@ public final class SharedWorld {
 
     private void resolveAircraftCollisions() {
         for (PlayerAircraft player : players) {
-            if (player.hero.notValid()) continue;
+            if (!player.isAlive()) continue;
+            // 先移动再碰撞。冲刺最后一步和紧接的下一步，无敌计数为 6、5，仍能撞毁小怪。
+            boolean canRam = player.dashTicks > 0 || player.invincibleTicks > DASH_PROTECTION_ONLY_TICKS;
             for (AbstractAircraft enemy : enemies.values()) {
                 if (enemy.notValid() || !player.hero.crash(enemy)) continue;
-                // 先移动再碰撞。最后一次冲刺位移时无敌计数已是 6，下一步是 5，降至 4 后只免伤。
-                if (player.dashTicks > 0 || player.invincibleTicks > 4) {
+                if (canRam) {
                     damageEnemy(enemy, enemy.getHp(), player.id);
-                } else if (!player.invincible()) {
+                } else if (!player.isInvincible()) {
                     enemy.vanish(); // 普通撞毁不算击杀奖励。
                     player.hero.decreaseHp(player.hero.getHp());
                     break;
                 }
             }
             // 撞到 Boss 只会让当前玩家阵亡，队友仍能继续攻击。
-            if (!player.hero.notValid() && boss != null && !boss.notValid()
-                    && player.hero.crash(boss)) player.hero.decreaseHp(player.hero.getHp());
+            if (player.isAlive() && boss != null && !boss.notValid() && player.hero.crash(boss)) {
+                player.hero.decreaseHp(player.hero.getHp());
+            }
         }
     }
 
@@ -290,7 +302,7 @@ public final class SharedWorld {
     void applyDamage(UUID playerId, int damage) {
         PlayerAircraft player = requirePlayer(playerId);
         if (damage < 0) throw new IllegalArgumentException("negative damage");
-        if (endReason == null && !player.hero.notValid() && !player.invincible()) player.hero.decreaseHp(damage);
+        if (endReason == null && player.isAlive() && !player.isInvincible()) player.hero.decreaseHp(damage);
     }
 
     private PlayerAircraft requirePlayer(UUID playerId) {
@@ -336,18 +348,21 @@ public final class SharedWorld {
             this.y = hero.getLocationY();
         }
 
-        boolean invincible() { return dashTicks > 0 || invincibleTicks > 0; }
+        boolean isAlive() { return !hero.notValid(); }
+        boolean isInvincible() { return dashTicks > 0 || invincibleTicks > 0; }
 
         /** 冲刺代替普通移动。冲刺结束后进入无敌期，无敌期结束才开始冷却。 */
         void advance() {
             if (dashTicks > 0) {
-                move(dashDirection, DASH_DISTANCE);
-                if (--dashTicks == 0) invincibleTicks = DASH_INVINCIBLE_TICKS;
+                move(dashDirection, DASH_DISTANCE_PER_STEP);
+                dashTicks--;
+                if (dashTicks == 0) invincibleTicks = DASH_INVINCIBLE_TICKS;
                 return;
             }
             move(moveDirection, DISTANCE_PER_STEP);
             if (invincibleTicks > 0) {
-                if (--invincibleTicks == 0) cooldownTicks = DASH_COOLDOWN;
+                invincibleTicks--;
+                if (invincibleTicks == 0) cooldownTicks = DASH_COOLDOWN;
             } else if (cooldownTicks > 0) {
                 cooldownTicks--;
             }
