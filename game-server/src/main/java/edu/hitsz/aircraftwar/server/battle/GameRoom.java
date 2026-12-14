@@ -1,61 +1,42 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import edu.hitsz.aircraftwar.core.Difficulty;
-import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
-import edu.hitsz.aircraftwar.core.world.SharedWorldView;
-import edu.hitsz.aircraftwar.server.guest.Guest;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
-/** 只由持有 RoomService 锁的线程访问。world 为空时在大厅，终局后整间房移出索引。 */
+/** 一间房最多两人，第一人是房主。只有 RoomService 持锁时才会修改房间。 */
 final class GameRoom {
     final String id;
-    final UUID host;
     final Difficulty difficulty;
-    final Map<UUID, Member> members = new LinkedHashMap<>();
-    final ArrayDeque<PlayerInput> inputs = new ArrayDeque<>();
-    SharedWorld world;
-    SharedWorldView latest;
+    final List<PlayerConnection> players = new ArrayList<>(2);
+    final Set<PlayerConnection> ready = new HashSet<>();
+    SharedWorld world; // 等待时为空，开始后两人共用这一局。
 
-    GameRoom(String id, Guest host, Difficulty difficulty) {
+    GameRoom(String id, PlayerConnection host, Difficulty difficulty) {
         this.id = id;
-        this.host = host.playerId();
         this.difficulty = difficulty;
-        add(host);
+        players.add(host);
     }
 
-    void add(Guest guest) {
-        members.put(guest.playerId(), new Member(guest));
+    void setReady(PlayerConnection player, boolean value) {
+        if (value) ready.add(player);
+        else ready.remove(player);
+        broadcast(BattleMessages.waiting(this));
     }
 
-    static final class Member {
-        final Guest guest;
-        boolean ready;
-        long reconnectUntil;
-
-        Member(Guest guest) {
-            this.guest = guest;
-        }
+    /** 房主和队友按加入顺序成为战场里的两名玩家，第一帧的 tick 为 0。 */
+    void start(long seed) {
+        List<UUID> ids = List.of(players.getFirst().id(), players.getLast().id());
+        world = SharedWorld.create(UUID.randomUUID().toString(), ids, difficulty, seed);
+        broadcast(BattleMessages.running(id, world.snapshot()));
     }
 
-    SharedWorld createWorld(long seed) {
-        return SharedWorld.create(UUID.randomUUID().toString(), List.copyOf(members.keySet()), difficulty, seed);
-    }
-
-    SharedWorldView step(Map<UUID, PlayerConnection> current, long now) {
-        Map<UUID, JoystickDirection> moves = new HashMap<>();
-        Map<UUID, JoystickDirection> dashes = new HashMap<>();
-        while (!inputs.isEmpty()) {
-            var input = inputs.removeFirst();
-            UUID id = input.connection().id();
-            if (current.get(id) != input.connection() || now - input.receivedAt() >= 1000) continue;
-            if (input.type() == PlayerInput.Type.MOVE) {
-                moves.put(id, input.direction());
-            } else {
-                dashes.putIfAbsent(id, moves.getOrDefault(id, world.moveDirection(id)));
-            }
-        }
-        world.step(moves, dashes, current.keySet());
-        return world.snapshot();
+    /** 同一份快照按顺序交给两条连接，慢手机只影响它自己的发送。 */
+    void broadcast(Object message) {
+        for (PlayerConnection player : players) player.send(message);
     }
 }

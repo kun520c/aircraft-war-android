@@ -1,9 +1,7 @@
 package edu.hitsz.aircraftwar.server.score;
 
-import edu.hitsz.aircraftwar.server.http.ApiException;
 import edu.hitsz.aircraftwar.server.support.MySqlIntegrationTest;
 import edu.hitsz.aircraftwar.server.battle.MatchResult;
-import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
 import edu.hitsz.aircraftwar.server.battle.MatchResult.PlayerResult;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,12 +13,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 
 import static org.assertj.core.api.Assertions.*;
 
 class CoopScoreTransactionTest extends MySqlIntegrationTest {
     @Autowired ScoreService scores;
-    @Autowired ScoreMapper mapper;
 
     private UUID player(String name) throws Exception {
         return UUID.fromString(value(createGuest(name), "playerId"));
@@ -29,8 +27,12 @@ class CoopScoreTransactionTest extends MySqlIntegrationTest {
     private MatchResult result() throws Exception {
         var a = new PlayerResult(player("transaction_a"), 40);
         var b = new PlayerResult(player("transaction_b"), 110);
-        return new MatchResult(UUID.randomUUID().toString(), "MEDIUM", EndReason.BOSS_DEFEATED,
+        return new MatchResult("123456", UUID.randomUUID().toString(), "MEDIUM", "BOSS_DEFEATED",
                 158, clock.millis(), List.of(a, b));
+    }
+
+    private List<java.util.Map<String, Object>> saved(MatchResult match) {
+        return jdbc.queryForList("SELECT * FROM match_score WHERE match_id=? ORDER BY coop_slot", match.matchId());
     }
 
     @Test
@@ -45,55 +47,58 @@ class CoopScoreTransactionTest extends MySqlIntegrationTest {
             jdbc.execute("ALTER TABLE match_score DROP CHECK ck_test_second");
         }
         scores.saveCoop(match);
-        List<ScoreView> rows = mapper.coop(match.matchId());
+        var rows = saved(match);
         assertThat(rows).hasSize(2);
-        scores.saveCoop(match);
-        assertThat(mapper.coop(match.matchId())).isEqualTo(rows);
-        System.out.println("B10 second INSERT rejected: rollback rows=0, retry rows=2, replay ids=" +
-                rows.stream().map(ScoreView::id).toList());
+        for (int i = 0; i < 2; i++) {
+            assertThat(rows.get(i).get("player_id")).isEqualTo(match.players().get(i).playerId().toString());
+            assertThat(rows.get(i).get("score")).isEqualTo(match.players().get(i).score());
+        }
+        assertThatThrownBy(() -> scores.saveCoop(match)).isInstanceOf(DuplicateKeyException.class);
+        assertThat(saved(match)).isEqualTo(rows);
     }
 
     @Test
     void concurrentTransactionsDeduplicateAndChangedResultOrRosterCannotReplaceEitherSeat() throws Exception {
         var match = result();
         var gate = new CountDownLatch(1);
-        var jobs = new ArrayList<Future<?>>();
+        var jobs = new ArrayList<Future<Boolean>>();
         try (var pool = Executors.newFixedThreadPool(4)) {
             for (int i = 0; i < 4; i++) jobs.add(pool.submit(() -> {
                 gate.await();
-                scores.saveCoop(match);
-                return null;
+                try {
+                    scores.saveCoop(match);
+                    return true;
+                } catch (DuplicateKeyException duplicate) {
+                    return false;
+                }
             }));
             gate.countDown();
-            for (var job : jobs) job.get(12, TimeUnit.SECONDS);
+            int inserted = 0;
+            for (var job : jobs) if (job.get(12, TimeUnit.SECONDS)) inserted++;
+            assertThat(inserted).isOne();
         }
-        var original = mapper.coop(match.matchId());
+        var original = saved(match);
         assertThat(original).hasSize(2);
         var a = match.players().getFirst();
         var b = match.players().getLast();
-        // 玩家排列顺序不影响同一份成绩，替换两人也不能给同场增加第三个席位。
-        scores.saveCoop(copy(match, List.of(b, a), match.finalTick()));
-        // 历史贡献可以保留，重放只比较现行成绩内容。
-        jdbc.update("UPDATE match_score SET boss_damage=60, boss_killer=FALSE WHERE match_id=?", match.matchId());
-        scores.saveCoop(match);
+        // 两个唯一键分别约束玩家和席位，换人或换顺序都不能写入第三条。
         var c = new PlayerResult(player("transaction_c"), 40);
         var d = new PlayerResult(player("transaction_d"), 110);
-        for (var changed : List.of(copy(match, List.of(c, d), 158), copy(match, List.of(c, b), 158),
+        for (var changed : List.of(copy(match, List.of(b, a), 158), copy(match, List.of(c, d), 158), copy(match, List.of(c, b), 158),
                 copy(match, List.of(a, b), 159), copy(match, List.of(new PlayerResult(a.playerId(), 41), b), 158),
-                new MatchResult(match.matchId(), "HARD", match.reason(), 158, match.endedAtMs(), match.players()),
-                new MatchResult(match.matchId(), "MEDIUM", EndReason.ALL_PLAYERS_DOWN, 158, match.endedAtMs(), match.players()),
-                new MatchResult(match.matchId(), "MEDIUM", match.reason(), 158, match.endedAtMs()+1, match.players()))) {
-            assertThatThrownBy(() -> scores.saveCoop(changed)).isInstanceOfSatisfying(ApiException.class,
-                    failure -> assertThat(failure.code).isEqualTo(ApiException.Code.SCORE_CONFLICT));
+                new MatchResult(match.roomId(), match.matchId(), "HARD", match.reason(), 158, match.endedAtMs(), match.players()),
+                new MatchResult(match.roomId(), match.matchId(), "MEDIUM", "ALL_PLAYERS_DOWN", 158, match.endedAtMs(), match.players()),
+                new MatchResult(match.roomId(), match.matchId(), "MEDIUM", match.reason(), 158, match.endedAtMs()+1, match.players()))) {
+            assertThatThrownBy(() -> scores.saveCoop(changed)).isInstanceOf(DuplicateKeyException.class);
         }
-        var aborted = new MatchResult(UUID.randomUUID().toString(), "MEDIUM", EndReason.LEFT,
+        var aborted = new MatchResult("123456", UUID.randomUUID().toString(), "MEDIUM", "LEFT",
                 158, match.endedAtMs(), match.players());
         scores.saveCoop(aborted);
-        assertThat(mapper.coop(match.matchId())).isEqualTo(original);
+        assertThat(saved(match)).isEqualTo(original);
         assertThat(count("match_score")).isEqualTo(2);
     }
 
     private MatchResult copy(MatchResult match, List<PlayerResult> players, long tick) {
-        return new MatchResult(match.matchId(), match.difficulty(), match.reason(), tick, match.endedAtMs(), players);
+        return new MatchResult(match.roomId(), match.matchId(), match.difficulty(), match.reason(), tick, match.endedAtMs(), players);
     }
 }

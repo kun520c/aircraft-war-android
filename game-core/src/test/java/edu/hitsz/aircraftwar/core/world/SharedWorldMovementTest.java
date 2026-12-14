@@ -6,8 +6,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -74,11 +72,13 @@ class SharedWorldMovementTest {
     }
 
     @Test
-    void offlineDirectionClampsAtTheEdgeAndAdoptedCenterStaysStill() {
+    void directionPersistsUntilRecenteredAndClampsAtTheEdge() {
         JoystickDirection left = JoystickDirection.fromAxes(-1, 0);
-        world.step(Map.of(A, left, B, left), Map.of());
-        world.step(Map.of(B, JoystickDirection.fromAxes(0, 0)), Map.of());
-        for (int i = 0; i < 16; i++) world.step(Map.of(), Map.of(), Set.of());
+        world.setDirection(A, left);
+        world.setDirection(B, left);
+        world.step();
+        world.setDirection(B, JoystickDirection.fromAxes(0, 0));
+        for (int i = 0; i < 17; i++) world.step();
         assertCenter(A, 50, 685);
         assertCenter(B, 331.4, 685);
         assertEquals(50, world.playerView(A).getAircraft().getLocationX());
@@ -87,23 +87,26 @@ class SharedWorldMovementTest {
     @Test
     void centeredPlayerFinishesInvincibilityAndStartsCooldownWithoutRestoringPosition() {
         JoystickDirection center = JoystickDirection.fromAxes(0, 0);
-        world.step(Map.of(A, center), Map.of(A, center));
-        for (int i = 1; i < SharedWorld.DASH_DURATION; i++) world.step(Map.of(), Map.of());
+        world.setDirection(A, center);
+        world.dash(A);
+        world.step();
+        for (int i = 1; i < SharedWorld.DASH_DURATION; i++) world.step();
         double y = world.playerView(A).getY();
         assertTrue(y < 685);
         assertEquals(SharedWorld.DASH_INVINCIBLE_TICKS, world.playerView(A).getInvincibleTicks());
-        for (int i = 0; i < SharedWorld.DASH_INVINCIBLE_TICKS; i++) world.step(Map.of(), Map.of());
+        for (int i = 0; i < SharedWorld.DASH_INVINCIBLE_TICKS; i++) world.step();
         assertEquals(y, world.playerView(A).getY(), EPSILON);
         assertEquals(SharedWorld.DASH_COOLDOWN, world.playerView(A).getCooldownTicks());
-        world.step(Map.of(), Map.of());
+        world.step();
         assertEquals(SharedWorld.DASH_COOLDOWN - 1, world.playerView(A).getCooldownTicks());
     }
 
     @Test
     void deadAndUnknownPlayersCannotMove() {
-        world.step(Map.of(A, JoystickDirection.fromAxes(1, 0)), Map.of());
+        world.setDirection(A, JoystickDirection.fromAxes(1, 0));
+        world.step();
         world.applyDamage(A, 1000);
-        world.step(Map.of(), Map.of(), Set.of(B));
+        world.step();
         move(A, -1, -1);
         assertCenter(A, 179.6, 685);
         assertThrows(IllegalArgumentException.class, () -> move(UUID.randomUUID(), 1, 0));

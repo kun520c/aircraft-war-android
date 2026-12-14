@@ -14,7 +14,7 @@ public final class BattlePeer implements WebSocket.Listener, AutoCloseable {
     private final StringBuilder partial = new StringBuilder();
     private final ObjectMapper json;
     private final WebSocket socket;
-    private long seq;
+    private final CompletableFuture<Integer> closeCode = new CompletableFuture<>();
 
     public BattlePeer(HttpClient http, ObjectMapper json, int port, String token) {
         this.json = json;
@@ -32,8 +32,17 @@ public final class BattlePeer implements WebSocket.Listener, AutoCloseable {
         return null;
     }
 
+    @Override public CompletionStage<?> onClose(WebSocket socket, int statusCode, String reason) {
+        closeCode.complete(statusCode);
+        return null;
+    }
+
+    public int awaitClose() throws Exception {
+        return closeCode.get(5, TimeUnit.SECONDS);
+    }
+
     public void send(String type, Object... fields) {
-        ObjectNode cmd = json.createObjectNode().put("type", type).put("seq", ++seq);
+        ObjectNode cmd = json.createObjectNode().put("type", type);
         for (int i = 0; i < fields.length; i += 2) cmd.set((String) fields[i], json.valueToTree(fields[i + 1]));
         socket.sendText(cmd.toString(), true).join();
     }

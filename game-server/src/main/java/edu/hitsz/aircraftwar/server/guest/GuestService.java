@@ -41,6 +41,7 @@ public class GuestService {
         return new Created(id, nickname, token);
     }
 
+    /** 服务端按凭据摘要确定玩家，昵称和客户端提供的玩家编号都不能用来认领席位或成绩。 */
     public Guest require(List<String> authorization) {
         if (authorization == null || authorization.size() != 1) throw unauthorized();
         var bearer = BEARER.matcher(authorization.getFirst());

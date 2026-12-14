@@ -3,78 +3,54 @@ package edu.hitsz.aircraftwar.server.battle;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.hitsz.aircraftwar.server.guest.Guest;
 import java.io.IOException;
-import java.util.ArrayDeque;
 import java.util.UUID;
-import org.springframework.web.socket.*;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
 
-/** 每条物理连接有一个串行 writer。队列锁只保护出队、入队和停止标记。 */
+/** 一条连接一个串行发送器，避免定时器和请求线程同时写同一个 socket。 */
 final class PlayerConnection {
-    static final int CAPACITY = 16;
     final Guest guest;
     private final WebSocketSession socket;
-    private final ArrayDeque<Outgoing> pending = new ArrayDeque<>();
-    private CloseStatus closing;
-    long lastSeq;     // 下面两个字段只在 RoomService 锁内访问
-    long lastSeen;
+    private final ObjectMapper json;
+    private final RoomService rooms;
+    private final ThreadPoolExecutor sender = new ThreadPoolExecutor(
+            1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
 
-    record Outgoing(Object message, String ordinaryMatch) { }
-
-    PlayerConnection(Guest guest, WebSocketSession socket) {
+    PlayerConnection(Guest guest, WebSocketSession socket, ObjectMapper json, RoomService rooms) {
         this.guest = guest;
         this.socket = socket;
+        this.json = json;
+        this.rooms = rooms;
     }
 
     UUID id() { return guest.playerId(); }
 
-    synchronized boolean offerFirst(Object state) {
-        return socket.isOpen() && offer(state, null);
-    }
-
-    synchronized boolean offer(Object message, String ordinaryMatch) {
-        if (closing != null) return false;
-        var tail = pending.peekLast();
-        if (ordinaryMatch != null && tail != null && ordinaryMatch.equals(tail.ordinaryMatch())) {
-            pending.removeLast();
+    /** 房间只提交发送任务。编码、网络等待和关闭连接都在发送线程中完成。 */
+    void send(Object message) {
+        if (sender.isShutdown()) return;
+        // 完整画面不依赖前一帧。已有任务等着发时跳过中间画面，开局第 0 帧和终局照常排队。
+        if (message instanceof BattleMessages.Running frame && frame.tick() > 0 && !sender.getQueue().isEmpty()) {
+            return;
         }
-        if (pending.size() >= CAPACITY) return false;
-        pending.addLast(new Outgoing(message, ordinaryMatch));
-        notifyAll();
-        return true;
-    }
-
-    synchronized void stop(CloseStatus status) {
-        if (closing == null) closing = status;
-        pending.clear();
-        notifyAll();
-    }
-
-    synchronized Outgoing take() throws InterruptedException {
-        while (closing == null && pending.isEmpty()) wait();
-        return pending.pollFirst();
-    }
-
-    void writeUntilClosed(ObjectMapper json, RoomService rooms) {
-        CloseStatus status = CloseStatus.NORMAL;
-        try {
-            Outgoing item;
-            while ((item = take()) != null) {
-                socket.sendMessage(new TextMessage(json.writeValueAsString(item.message())));
-            }
-        } catch (IOException | RuntimeException failure) {
-            status = CloseStatus.SERVER_ERROR;
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            status = CloseStatus.GOING_AWAY;
-        } finally {
+        sender.execute(() -> {
             try {
-                rooms.disconnect(this, status);
-            } finally {
+                socket.sendMessage(new TextMessage(json.writeValueAsString(message)));
+            } catch (IOException | RuntimeException failure) {
+                rooms.disconnect(this);
                 try {
-                    socket.close(closing);
-                } catch (IOException | RuntimeException alreadyClosed) {
-                    // 容器也可能先关闭这条固定 socket。
+                    socket.close(CloseStatus.SERVER_ERROR);
+                } catch (IOException alreadyClosed) {
+                    // 连接已不可用，房间已清理。
                 }
             }
-        }
+        });
+    }
+
+    void stop() {
+        sender.shutdownNow();
     }
 }

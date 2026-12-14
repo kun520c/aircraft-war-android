@@ -1,365 +1,211 @@
 package edu.hitsz.aircraftwar.server.battle;
 
-import static edu.hitsz.aircraftwar.server.battle.BattleCommand.check;
-import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
-import edu.hitsz.aircraftwar.core.world.SharedWorldView;
-import edu.hitsz.aircraftwar.server.battle.MatchResult.EndReason;
-import edu.hitsz.aircraftwar.server.score.CoopScoreWriter;
+import edu.hitsz.aircraftwar.core.world.SharedWorldView.EndReason;
+import edu.hitsz.aircraftwar.server.battle.BattleMessages.Command;
+import edu.hitsz.aircraftwar.server.score.ScoreService;
+import jakarta.annotation.PreDestroy;
 import java.time.Clock;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.web.socket.CloseStatus;
 
+/**
+ * WebSocket 回调和定时器共用一把锁，保证操作、推进和结算不会同时改同一间房。
+ * 课堂演示最多四间房。锁内只处理游戏和提交任务，网络发送与写库由各自的线程执行。
+ */
 @Service
 public class RoomService {
-    static final int MAX_ROOMS = 4;
-    static final int MAX_INPUTS = 32;
-    static final long TIMEOUT_MS = 30_000;
-    private static final int MAX_RESULTS = 32;
     private static final Logger log = LoggerFactory.getLogger(RoomService.class);
-    private static final CloseStatus OVERLOAD = new CloseStatus(1013, "Send queue full");
+    private static final int MAX_ROOMS = 4;
 
-    private final Map<String, GameRoom> rooms = new LinkedHashMap<>();
-    private final Map<UUID, PlayerConnection> current = new HashMap<>();
-    private final LinkedHashMap<UUID, Retained> results = new LinkedHashMap<>();
-    private final CoopScoreWriter scores;
-    private final Clock wall;
-    private final LongSupplier elapsed;
-    private boolean stopping;
+    private final Map<UUID, PlayerConnection> online = new HashMap<>();
+    private final Map<String, GameRoom> rooms = new HashMap<>();
+    private final ScoreService scores;
+    private final TaskExecutor executor;
+    private final Clock clock;
+    private final Random random;
 
-    private record Retained(BattleMessages.Ended message, long until) { }
-
-    @Autowired
-    RoomService(CoopScoreWriter scores, Clock wall) {
-        this(scores, wall, () -> System.nanoTime() / 1_000_000);
-    }
-
-    RoomService(CoopScoreWriter scores, Clock wall, LongSupplier elapsed) {
+    RoomService(ScoreService scores, @Qualifier("applicationTaskExecutor") TaskExecutor executor, Clock clock, Random random) {
         this.scores = scores;
-        this.wall = wall;
-        this.elapsed = elapsed;
+        this.executor = executor;
+        this.clock = clock;
+        this.random = random;
     }
 
-    synchronized void open(PlayerConnection c) {
-        if (stopping) {
-            c.stop(CloseStatus.GOING_AWAY);
-            return;
-        }
-        long now = elapsed.getAsLong();
-        expire(now);
-        UUID id = c.id();
-        GameRoom room = roomOf(id);
-        Object first;
-        try {
-            if (room != null) {
-                var online = new HashSet<>(current.keySet());
-                online.add(id);
-                first = state(room, online, id);
-            } else {
-                Retained retained = results.get(id);
-                first = retained == null ? BattleMessages.IDLE : retained.message();
-            }
-            if (!c.offerFirst(first)) {
-                c.stop(new CloseStatus(1013, "First state unavailable"));
-                return;
-            }
-        } catch (RuntimeException failure) {
-            c.stop(CloseStatus.SERVER_ERROR);
-            return;
-        }
-
-        // 首帧已入队。到这里才转移控制权，并提交首帧所描述的成员状态。
-        var old = current.put(id, c);
-        c.lastSeen = now;
-        if (old != null) old.stop(new CloseStatus(1008, "Replaced"));
-        if (room != null) {
-            var member = room.members.get(id);
-            member.ready = false;
-            member.reconnectUntil = 0;
-            room.inputs.removeIf(input -> input.connection().id().equals(id));
-            broadcast(room, first, null, c);
-        }
+    /** 建连后由 afterConnectionEstablished 调用。拒绝重复连接，登记成功后调用 player.send 发送 IDLE。 */
+    synchronized boolean open(PlayerConnection player) {
+        if (online.putIfAbsent(player.id(), player) != null) return false;
+        player.send(BattleMessages.IDLE);
+        return true;
     }
 
-    synchronized void disconnect(PlayerConnection c, CloseStatus status) {
-        c.stop(status);
-        if (!current.remove(c.id(), c)) return;
-        GameRoom room = roomOf(c.id());
-        if (room == null) return;
-        room.inputs.removeIf(input -> input.connection() == c);
-        var member = room.members.get(c.id());
-        member.ready = false;
-        if (member.reconnectUntil == 0) member.reconnectUntil = elapsed.getAsLong() + TIMEOUT_MS;
-        try {
-            broadcast(room, state(room));
-        } catch (RuntimeException failure) {
-            log.warn("Presence snapshot failed room={}", room.id, failure);
-        }
+    /** WebSocket 断开或 PlayerConnection 发送失败时调用。移除连接，有房间就交给 finish 解散。 */
+    synchronized void disconnect(PlayerConnection player) {
+        // 发送失败和容器关闭可能先后到达，只有第一次需要清理。
+        if (player == null || !online.remove(player.id(), player)) return;
+        player.stop();
+        GameRoom room = roomOf(player);
+        if (room != null) finish(room, "DISCONNECTED");
     }
 
-    synchronized void command(PlayerConnection c, BattleCommand cmd) {
-        long now = elapsed.getAsLong();
-        expire(now);
-        if (current.get(c.id()) != c) return;
-        Long seq = null;
-        try {
-            seq = cmd.seq();
-            check(seq > c.lastSeq, "STALE_SEQ");
-            check(c.lastSeq != 0 || seq == 1, "INVALID_INPUT");
-            c.lastSeq = seq;
-            dispatch(c, cmd, now);
-            c.lastSeen = now;
-        } catch (BattleCommand.Rejected rejected) {
-            send(c, new BattleMessages.Error("ERROR", rejected.getMessage(), rejected.description(), seq));
-        }
-    }
-
-    private void dispatch(PlayerConnection c, BattleCommand cmd, long now) {
-        String type = cmd.text("type");
-        GameRoom room = roomOf(c.id());
-        switch (type) {
-            case "PING" -> {
-                cmd.fields();
-                send(c, new BattleMessages.Pong("PONG", c.lastSeq, wall.millis()));
-            }
-            case "CREATE" -> {
-                cmd.fields("difficulty");
-                check(room == null, "ALREADY_IN_ROOM");
-                check(rooms.size() < MAX_ROOMS, "ROOM_LIMIT");
-                Difficulty difficulty;
-                try {
-                    difficulty = Difficulty.valueOf(cmd.text("difficulty"));
-                } catch (IllegalArgumentException invalid) {
-                    throw new BattleCommand.Rejected("INVALID_INPUT");
-                }
-                String id;
-                do {
-                    id = Integer.toString(ThreadLocalRandom.current().nextInt(100000, 1000000));
-                } while (rooms.containsKey(id));
-                room = new GameRoom(id, c.guest, difficulty);
-                rooms.put(id, room);
-                enter(c, room);
-            }
-            case "JOIN" -> {
-                cmd.fields("roomId");
-                check(room == null, "ALREADY_IN_ROOM");
-                room = rooms.get(cmd.text("roomId"));
-                check(room != null, "ROOM_NOT_FOUND");
-                check(room.world == null && room.members.size() < 2, "ROOM_FULL");
-                room.add(c.guest);
-                enter(c, room);
-            }
-            case "READY" -> {
-                cmd.fields("roomId", "ready");
-                requireLobby(room, cmd);
-                var ready = cmd.json().get("ready");
-                check(ready.isBoolean(), "INVALID_INPUT");
-                room.members.get(c.id()).ready = ready.booleanValue();
-                broadcast(room, state(room));
-            }
-            case "START" -> {
-                cmd.fields("roomId");
-                requireLobby(room, cmd);
-                start(room, c);
-            }
-            case "MOVE", "DASH" -> {
-                boolean move = type.equals("MOVE");
-                if (move) cmd.fields("matchId", "axisX", "axisY");
-                else cmd.fields("matchId");
-                requireMatch(room, cmd);
-                JoystickDirection direction = move ? JoystickDirection.fromAxes(cmd.axis("axisX"), cmd.axis("axisY")) : null;
-                check(room.inputs.size() < MAX_INPUTS, "INPUT_QUEUE_FULL");
-                room.inputs.addLast(new PlayerInput(c, now, move ? PlayerInput.Type.MOVE : PlayerInput.Type.DASH, direction));
-            }
-            case "LEAVE" -> {
-                if (cmd.json().has("matchId")) {
-                    cmd.fields("matchId");
-                    requireMatch(room, cmd);
-                    finish(room, room.latest, EndReason.LEFT, now);
-                } else {
-                    cmd.fields("roomId");
-                    requireLobby(room, cmd);
-                    leaveLobby(room, c.id());
-                }
-            }
-            default -> throw new BattleCommand.Rejected("INVALID_INPUT");
-        }
-    }
-
-    /** 由持有房间锁的调用方查询。离线成员仍然占席。 */
-    private GameRoom roomOf(UUID player) {
+    /** 锁内最多查四间房，连接上无需再保存房号。 */
+    GameRoom roomOf(PlayerConnection player) {
         for (GameRoom room : rooms.values()) {
-            if (room.members.containsKey(player)) return room;
+            if (room.players.contains(player)) return room;
         }
         return null;
     }
 
-    private static void requireLobby(GameRoom room, BattleCommand cmd) {
-        check(room != null && room.id.equals(cmd.text("roomId")) && room.world == null, "INVALID_STATE");
-    }
-
-    private static void requireMatch(GameRoom room, BattleCommand cmd) {
-        check(room != null && room.world != null && room.latest.getMatchId().equals(cmd.text("matchId")), "INVALID_STATE");
-    }
-
-    private void enter(PlayerConnection c, GameRoom room) {
-        results.remove(c.id());
-        broadcast(room, state(room));
-    }
-
-    private void start(GameRoom room, PlayerConnection c) {
-        check(room.host.equals(c.id()) && room.members.size() == 2, "INVALID_STATE");
-        for (var member : room.members.values()) {
-            check(member.ready && current.containsKey(member.guest.playerId()), "INVALID_STATE");
+    /**
+     * BattleWebSocketHandler.handleTextMessage 解析指令后调用。只允许操作当前连接的玩家。
+     * 建房、加入后广播候场状态。准备和开始调用 GameRoom 的 setReady、start，
+     * 移动和冲刺调用 SharedWorld 的 setDirection、dash，退出调用 finish。
+     */
+    synchronized void command(PlayerConnection player, Command cmd) {
+        if (online.get(player.id()) != player) return;
+        if (cmd == null || cmd.type() == null) {
+            error(player, cmd, "INVALID_INPUT");
+            return;
         }
-        SharedWorld world;
-        SharedWorldView initial;
-        BattleMessages.Running first;
-        try {
-            world = newWorld(room);
-            initial = world.snapshot();
-            first = BattleMessages.running(room.id, initial, current.keySet());
-        } catch (RuntimeException failure) {
-            log.error("World creation failed room={}", room.id, failure);
-            throw new BattleCommand.Rejected("START_FAILED");
+        GameRoom room = roomOf(player);
+        // 候场核对房号，开局后核对对局号，防止旧消息影响新一局。
+        boolean waiting = room != null && room.world == null && room.id.equals(cmd.roomId());
+        boolean playing = room != null && room.world != null && room.world.getMatchId().equals(cmd.matchId());
+        switch (cmd.type()) {
+            case "PING" -> player.send(new BattleMessages.Pong("PONG", cmd.seq(), clock.millis()));
+            case "CREATE" -> {
+                if (room != null) error(player, cmd, "ALREADY_IN_ROOM");
+                else if (cmd.difficulty() == null) error(player, cmd, "INVALID_INPUT");
+                else if (rooms.size() >= MAX_ROOMS) error(player, cmd, "ROOM_LIMIT");
+                else {
+                    GameRoom created = new GameRoom(nextRoomId(), player, cmd.difficulty());
+                    rooms.put(created.id, created);
+                    created.broadcast(BattleMessages.waiting(created));
+                }
+            }
+            case "JOIN" -> {
+                GameRoom target = rooms.get(cmd.roomId());
+                if (room != null) error(player, cmd, "ALREADY_IN_ROOM");
+                else if (target == null) error(player, cmd, "ROOM_NOT_FOUND");
+                else if (target.players.size() == 2) error(player, cmd, "ROOM_FULL");
+                else {
+                    target.players.add(player);
+                    target.broadcast(BattleMessages.waiting(target));
+                }
+            }
+            case "READY" -> {
+                if (!waiting) error(player, cmd, "INVALID_STATE");
+                else if (cmd.ready() == null) error(player, cmd, "INVALID_INPUT");
+                else room.setReady(player, cmd.ready());
+            }
+            case "START" -> {
+                if (waiting && room.players.getFirst() == player && room.ready.size() == 2) {
+                    room.start(random.nextLong());
+                } else {
+                    error(player, cmd, "INVALID_STATE");
+                }
+            }
+            case "MOVE" -> {
+                if (!playing) error(player, cmd, "INVALID_STATE");
+                else if (cmd.axisX() == null || cmd.axisY() == null) error(player, cmd, "INVALID_INPUT");
+                else {
+                    try {
+                        JoystickDirection direction = JoystickDirection.fromAxes(cmd.axisX(), cmd.axisY());
+                        room.world.setDirection(player.id(), direction);
+                    } catch (IllegalArgumentException invalidAxis) {
+                        error(player, cmd, "INVALID_INPUT");
+                    }
+                }
+            }
+            case "DASH" -> {
+                if (playing) room.world.dash(player.id());
+                else error(player, cmd, "INVALID_STATE");
+            }
+            case "LEAVE" -> {
+                if (waiting || playing) finish(room, "LEFT");
+                else error(player, cmd, "INVALID_STATE");
+            }
+            default -> error(player, cmd, "INVALID_INPUT");
         }
-        room.world = world;
-        room.latest = initial;
-        broadcast(room, first);
     }
 
-    SharedWorld newWorld(GameRoom room) {
-        return room.createWorld(ThreadLocalRandom.current().nextLong());
+    private void error(PlayerConnection player, Command cmd, String code) {
+        String message = switch (code) {
+            case "INVALID_INPUT" -> "消息字段或数值无效";
+            case "ALREADY_IN_ROOM" -> "已经在房间内";
+            case "ROOM_LIMIT" -> "房间数量已达上限";
+            case "ROOM_NOT_FOUND" -> "房间不存在";
+            case "ROOM_FULL" -> "房间已满";
+            default -> "当前状态不允许此操作";
+        };
+        player.send(new BattleMessages.Error("ERROR", code, message, cmd == null ? null : cmd.seq()));
     }
 
-    void tick() {
-        List<MatchResult> settled = new ArrayList<>();
-        synchronized (this) {
-            advance(settled);
-        }
-        for (var result : settled) scores.submit(result);
+    private String nextRoomId() {
+        String id;
+        do {
+            id = Integer.toString(100000 + random.nextInt(900000));
+        } while (rooms.containsKey(id));
+        return id;
     }
 
-    private void advance(List<MatchResult> settled) {
-        long now = elapsed.getAsLong();
-        expire(now);
+    /**
+     * Spring 在上一轮结束 40 ms 后调用。对每个已开局的房间调用 world.step 推进一步。
+     * 返回 null 就用 room.broadcast 同步双方状态，返回结束原因就调用 finish。
+     */
+    @Scheduled(fixedDelay = SharedWorld.STEP_MILLIS)
+    synchronized void tick() {
+        // finish 会移除房间，所以遍历房间列表的副本。
         for (GameRoom room : List.copyOf(rooms.values())) {
             if (room.world == null) continue;
             try {
-                var next = room.step(current, now);
-                if (next.getEndReason() != null) {
-                    settled.add(finish(room, next, EndReason.valueOf(next.getEndReason().name()), now));
+                EndReason reason = room.world.step();
+                if (reason == null) {
+                    room.broadcast(BattleMessages.running(room.id, room.world.snapshot()));
                 } else {
-                    var frame = BattleMessages.running(room.id, next, current.keySet());
-                    room.latest = next;
-                    broadcast(room, frame, next.getMatchId(), null);
+                    finish(room, reason.name());
                 }
             } catch (RuntimeException failure) {
-                abortBroken(room, now, failure);
+                log.error("对局异常 room={}", room.id, failure);
+                if (rooms.containsKey(room.id)) finish(room, "STEP_FAILED");
             }
         }
     }
 
-    private void expire(long now) {
-        results.values().removeIf(result -> now >= result.until());
-        for (var c : List.copyOf(current.values())) {
-            if (now - c.lastSeen >= TIMEOUT_MS) disconnect(c, new CloseStatus(1008, "Heartbeat timeout"));
+    /**
+     * command 退房、disconnect 掉线或 tick 结束对局时调用。移除房间后，候场发 IDLE，已开局发 ENDED。
+     * 只有正常终局才把同一份结果交给 ScoreService.saveCoop 异步保存。
+     */
+    private void finish(GameRoom room, String reason) {
+        rooms.remove(room.id);
+        if (room.world == null) {
+            room.broadcast(BattleMessages.IDLE);
+            return;
         }
-        for (GameRoom room : List.copyOf(rooms.values())) {
+        MatchResult result = MatchResult.from(room, reason, clock.millis());
+        room.broadcast(result);
+        if (!result.isLeaderboardEligible()) return;
+
+        // Spring 的线程池负责等待数据库。事务失败只记日志，已显示的终局不变。
+        executor.execute(() -> {
             try {
-                for (var member : List.copyOf(room.members.values())) {
-                    if (member.reconnectUntil == 0 || now < member.reconnectUntil) continue;
-                    if (room.world != null) finish(room, room.latest, EndReason.RECONNECT_TIMEOUT, now);
-                    else leaveLobby(room, member.guest.playerId());
-                    if (!rooms.containsKey(room.id)) break;
-                }
+                scores.saveCoop(result);
             } catch (RuntimeException failure) {
-                abortBroken(room, now, failure);
+                log.warn("联机成绩未保存 matchId={}", result.matchId(), failure);
             }
-        }
+        });
     }
 
-    private void abortBroken(GameRoom room, long now, RuntimeException failure) {
-        log.error("Room failed room={}", room.id, failure);
-        if (!rooms.containsKey(room.id)) return;
-        try {
-            if (room.latest != null) finish(room, room.latest, EndReason.STEP_FAILED, now);
-            else leaveLobby(room, room.host);
-        } catch (RuntimeException cleanup) {
-            remove(room);
-            log.error("Room cleanup failed room={}", room.id, cleanup);
-        }
-    }
-
-    private void leaveLobby(GameRoom room, UUID id) {
-        if (room.host.equals(id)) {
-            remove(room);
-            broadcast(room, BattleMessages.IDLE);
-        } else {
-            room.members.remove(id);
-            room.members.get(room.host).ready = false;
-            send(current.get(id), BattleMessages.IDLE);
-            broadcast(room, state(room));
-        }
-    }
-
-    private MatchResult finish(GameRoom room, SharedWorldView complete, EndReason reason, long now) {
-        MatchResult result = MatchResult.freeze(complete, reason, wall.millis());
-        var ended = BattleMessages.ended(room.id, result);
-        remove(room);
-        for (UUID id : room.members.keySet()) results.put(id, new Retained(ended, now + TIMEOUT_MS));
-        while (results.size() > MAX_RESULTS) results.pollFirstEntry();
-        broadcast(room, ended);
-        return result;
-    }
-
-    private void remove(GameRoom room) {
-        rooms.remove(room.id, room);
-        room.inputs.clear();
-    }
-
-    private Object state(GameRoom room) {
-        return state(room, current.keySet(), null);
-    }
-
-    private Object state(GameRoom room, Set<UUID> online, UUID connecting) {
-        if (room.world == null) return BattleMessages.waiting(room, online, connecting);
-        return BattleMessages.running(room.id, room.latest, online);
-    }
-
-    private void broadcast(GameRoom room, Object message) {
-        broadcast(room, message, null, null);
-    }
-
-    private void broadcast(GameRoom room, Object message, String ordinaryMatch, PlayerConnection except) {
-        // 先完成本次广播，再告知队友某个队列已满、对方已离线。
-        List<PlayerConnection> failed = new ArrayList<>(2);
-        for (UUID id : room.members.keySet()) {
-            var c = current.get(id);
-            if (c != null && c != except && !c.offer(message, ordinaryMatch)) failed.add(c);
-        }
-        for (var c : failed) disconnect(c, OVERLOAD);
-    }
-
-    private void send(PlayerConnection c, Object message) {
-        if (c != null && !c.offer(message, null)) disconnect(c, OVERLOAD);
-    }
-
+    @PreDestroy
     synchronized void close() {
-        stopping = true;
-        for (var room : List.copyOf(rooms.values())) {
-            if (room.world != null) finish(room, room.latest, EndReason.SHUTDOWN, elapsed.getAsLong());
-            else remove(room);
-        }
-        for (var c : current.values()) c.stop(CloseStatus.GOING_AWAY);
-        current.clear();
-        results.clear();
+        for (PlayerConnection player : online.values()) player.stop();
+        online.clear();
+        rooms.clear();
     }
 }

@@ -8,76 +8,39 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.UUID;
 
-/** Independent, test-side screen model for one persistent guest. No server DTOs or Core types. */
+/** 独立解码客户端实际收到的对局帧，检查字段、对局编号和先后顺序。 */
 final class BattleStateClient {
     private final ObjectMapper json = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES, DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
-    private Result lastEnd;
-    private long socket;
-    private boolean first;
-    private String phase;
-    private String roomId;
-    World world;
-    Result result;
+    private World world;
 
-    long open() { first = true; return ++socket; }
-
-    boolean accept(long source, JsonNode frame) throws IOException {
-        if (source != socket || !frame.required("type").asText().equals("STATE")) return false;
-        String incoming = frame.required("phase").asText();
-        switch (incoming) {
-            case "IDLE", "WAITING" -> {
-                if (!first && "RUNNING".equals(phase)) return false;
-                if (incoming.equals("WAITING")) {
-                    roomId = json.treeToValue(frame, Lobby.class).roomId();
-                } else {
-                    json.treeToValue(frame, Idle.class);
-                    roomId = null;
-                }
-                world = null;
-                result = null;
-            }
+    boolean accept(JsonNode frame) throws IOException {
+        if (!frame.required("type").asText().equals("STATE")) return false;
+        switch (frame.required("phase").asText()) {
             case "RUNNING" -> {
-                // 敌方子弹省略 ownerPlayerId；其他必填字段仍由严格 record 解码检查。
+                // 敌弹省略发射者，其他必填字段仍由严格解码检查。
                 JsonNode wire = frame.deepCopy();
                 for (var bullet : wire.required("bullets")) {
                     if (!bullet.has("ownerPlayerId")) ((ObjectNode) bullet).putNull("ownerPlayerId");
                 }
                 var next = json.treeToValue(wire, World.class);
-                if (lastEnd != null && lastEnd.matchId().equals(next.matchId())) return false;
-                if (world != null && world.matchId().equals(next.matchId())) {
-                    if (!world.roomId().equals(next.roomId()) || next.tick() < world.tick()
-                            || (!first && next.equals(world))) return false;
-                } else if (!first && !("WAITING".equals(phase) && next.roomId().equals(roomId))) return false;
-                roomId = next.roomId();
+                if (world != null && (!world.matchId().equals(next.matchId())
+                        || !world.roomId().equals(next.roomId()) || next.tick() <= world.tick())) return false;
                 world = next;
-                result = null;
+                return true;
             }
             case "ENDED" -> {
                 var end = json.treeToValue(frame, Result.class);
-                if (lastEnd != null && lastEnd.matchId().equals(end.matchId()) && !lastEnd.equals(end)) {
-                    throw new IOException("Conflicting final result");
-                }
-                if (!first && (world == null || !world.matchId().equals(end.matchId()))) return false;
-                if (world != null && world.matchId().equals(end.matchId()) &&
-                        (!world.roomId().equals(end.roomId()) || end.finalTick() < world.tick())) {
-                    throw new IOException("Final result precedes accepted world");
-                }
-                lastEnd = end;
-                roomId = end.roomId();
-                result = end;
-                world = null;
+                if (world == null || !world.matchId().equals(end.matchId())
+                        || !world.roomId().equals(end.roomId())) return false;
+                // 自然终局由下一步触发。主动退出或掉线可能发生在两次推进之间。
+                return end.finalTick() > world.tick()
+                        || (end.finalTick() == world.tick() && "ABORTED".equals(end.outcome()));
             }
-            default -> throw new IOException("Unknown phase " + incoming);
+            default -> throw new IOException("非对局消息");
         }
-        first = false;
-        phase = incoming;
-        return true;
     }
 
-    record Idle(String type, String phase) { }
-    record Member(UUID playerId, String nickname, boolean ready, boolean online) { }
-    record Lobby(String type, String phase, String roomId, String difficulty, UUID hostPlayerId, List<Member> members) { }
     record Field(int width, int height) { }
     record Pilot(UUID playerId, long entityId, double x, double y, int width, int height, int hp, int maxHp,
             boolean valid, int score, int dashTicks, int invincibleTicks, int cooldownTicks, boolean online) { }

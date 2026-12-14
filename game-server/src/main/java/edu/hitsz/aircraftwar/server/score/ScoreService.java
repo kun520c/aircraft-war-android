@@ -1,25 +1,21 @@
 package edu.hitsz.aircraftwar.server.score;
 
-import edu.hitsz.aircraftwar.server.http.ApiException;
+import edu.hitsz.aircraftwar.core.Difficulty;
 import edu.hitsz.aircraftwar.server.battle.MatchResult;
-import edu.hitsz.aircraftwar.server.battle.MatchResult.PlayerResult;
+import edu.hitsz.aircraftwar.server.http.ApiException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 单机成绩来自本人上传，联机成绩只取服务端的终局。两种模式共用榜单和历史查询。 */
 @Service
 public class ScoreService {
-    private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
-    static final Set<String> DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
-
-    public record SoloUpload(String clientMatchId, String difficulty, int score, long finishedAtMs) { }
+    public enum Mode { SOLO, COOP }
+    public record SoloUpload(String clientMatchId, Difficulty difficulty, Integer score, Long finishedAtMs) { }
     public record Receipt(long recordId, boolean created) { }
 
     private final ScoreMapper mapper;
@@ -30,15 +26,16 @@ public class ScoreService {
         this.clock = clock;
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    /** 手机可能重复补传。同一玩家同一局只插入一次，重复请求返回原记录编号。 */
+    @Transactional
     public Receipt saveSolo(UUID playerId, SoloUpload upload) {
-        if (!CLIENT_ID.matcher(upload.clientMatchId()).matches() || !DIFFICULTIES.contains(upload.difficulty())
-                || upload.score() < 0 || upload.finishedAtMs() <= 0
-                || upload.finishedAtMs() > clock.instant().plus(Duration.ofMinutes(5)).toEpochMilli()) {
+        if (upload.clientMatchId() == null || !upload.clientMatchId().matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+                || upload.difficulty() == null || upload.score() == null || upload.score() < 0
+                || upload.finishedAtMs() == null || upload.finishedAtMs() <= 0
+                || upload.finishedAtMs() > clock.millis() + Duration.ofMinutes(5).toMillis()) {
             throw new ApiException(ApiException.Code.INVALID_REQUEST);
         }
         String player = playerId.toString();
-        mapper.lockGuest(player);
         boolean created = true;
         try {
             mapper.insertSolo(player, upload);
@@ -46,58 +43,38 @@ public class ScoreService {
             created = false;
         }
         ScoreView saved = mapper.solo(player, upload.clientMatchId());
-        if (saved == null) throw new IllegalStateException("Missing saved SOLO score");
-        if (!saved.difficulty().equals(upload.difficulty()) || saved.score() != upload.score()
+        if (!saved.difficulty().equals(upload.difficulty().name()) || saved.score() != upload.score()
                 || saved.finishedAtMs() != upload.finishedAtMs()) {
             throw new ApiException(ApiException.Code.SCORE_CONFLICT);
         }
         return new Receipt(saved.id(), created);
     }
 
-    /** 固定席位和插入顺序。同一事务内，第二次插入的任何失败均回滚第一条。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED, timeout = 5)
+    /** RoomService 在后台调用。按房主、队友顺序各插一行，任何一行失败都会回滚整局。 */
+    @Transactional
     public void saveCoop(MatchResult result) {
-        if (!result.leaderboardEligible()) return;
-        PlayerResult first = result.players().getFirst();
-        PlayerResult second = result.players().getLast();
-        // 与旧库按 Java UUID 比较的固定席位保持一致。
-        if (first.playerId().compareTo(second.playerId()) > 0) {
-            PlayerResult swap = first;
-            first = second;
-            second = swap;
+        if (!result.isLeaderboardEligible()) return;
+        // 同一局并发写入时先按固定顺序锁住两个游客，避免插入两席时互相等待。
+        var players = result.players();
+        mapper.lockPlayers(players.getFirst().playerId().toString(), players.getLast().playerId().toString());
+        int slot = 1;
+        for (var player : players) {
+            mapper.insertCoop(result, player.playerId().toString(), player.score(), slot++);
         }
-        // 并发重放在写唯一索引前排队。两局有重叠成员时也按同一顺序拿行锁。
-        mapper.lockGuest(first.playerId().toString());
-        mapper.lockGuest(second.playerId().toString());
-        try {
-            insertMember(result, first, 1);
-        } catch (DuplicateKeyException replay) {
-            var saved = mapper.coop(result.matchId());
-            if (saved.size() != 2 || !sameMember(result, first, saved.get(0))
-                    || !sameMember(result, second, saved.get(1))) {
-                throw new ApiException(ApiException.Code.SCORE_CONFLICT);
-            }
-            return;
+    }
+
+    public List<ScoreView> leaderboard(Mode mode, Difficulty difficulty, int page, int size) {
+        return mapper.leaderboard(mode, difficulty, offset(page, size), size);
+    }
+
+    public List<ScoreView> history(UUID player, Mode mode, Difficulty difficulty, int page, int size) {
+        return mapper.history(player.toString(), mode, difficulty, offset(page, size), size);
+    }
+
+    private int offset(int page, int size) {
+        if (page < 0 || page > 10_000 || size < 1 || size > 100) {
+            throw new ApiException(ApiException.Code.INVALID_REQUEST);
         }
-        insertMember(result, second, 2);
-    }
-
-    private void insertMember(MatchResult result, PlayerResult member, int slot) {
-        mapper.insertCoop(result, member.playerId().toString(), member.score(), slot, result.outcome());
-    }
-
-    private boolean sameMember(MatchResult result, PlayerResult member, ScoreView row) {
-        return row.playerId().equals(member.playerId().toString()) && row.score() == member.score()
-                && row.difficulty().equals(result.difficulty()) && row.finishedAtMs() == result.endedAtMs()
-                && row.leaderboardEligible() == result.leaderboardEligible() && row.outcome().equals(result.outcome())
-                && row.reason().equals(result.reason().name()) && row.finalTick() == result.finalTick();
-    }
-
-    public List<ScoreView> leaderboard(String mode, String difficulty, int offset, int size) {
-        return mapper.leaderboard(mode, difficulty, offset, size);
-    }
-
-    public List<ScoreView> history(UUID playerId, String mode, String difficulty, int offset, int size) {
-        return mapper.history(playerId.toString(), mode, difficulty, offset, size);
+        return page * size;
     }
 }

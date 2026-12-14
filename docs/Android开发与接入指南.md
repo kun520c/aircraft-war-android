@@ -326,12 +326,18 @@ git log --all --graph --decorate --oneline
 
 按课堂要求在 Gitee 保留过程分支、合入课程指定分支并截全日志。每次求助 AI，当次记日期、任务、原本方案、提问、采纳或舍弃、本人修改、实测及提交号。已有工程的起点可引用原提交，已完成动作按真实作者和日期记录。
 
-## 实验五、六再接联网
+## 实验五联网接入
 
-服务端与数据库由后端负责人维护。先按运行指南启动隔离服务，客户端 debug 构建设置 `aircraftServerBaseUrl`，模拟器用 `http://10.0.2.2:8080`，真机用可达的局域网源站，release 使用 HTTPS/WSS。Windows 可以直接用已启动的团队开发服务；本机隔离服务的 Shell 命令可在具备 Docker 的 Bash 环境运行。网络请求放工作线程。[运行指南](开发环境与运行指南.md) · [HTTP v2 / WS v3 权威报文与错误码](通信协议与成绩接口.md)
+按[运行指南](开发环境与运行指南.md)启动隔离服务。debug 构建的 `aircraftServerBaseUrl` 填 HTTP 根地址，模拟器通常用 `http://10.0.2.2:8080`，真机用设备可达的局域网地址。HTTP 请求放在工作线程。原有单机游戏和 SQLite 排行榜可以继续离线使用。
 
-1. **游客。** 在工作线程调用 `GuestAccess.open(context, baseUrl, nickname)`，使用其私有持久化凭据，`me()` 核对同一游客。公开榜单可匿名查。换服务地址、401 或数据损坏时，明确提示并保留原归属。[GuestAccess](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/GuestAccess.java)
-2. **房间。** `new BattleLink(guest, listener, context.getMainExecutor())` 串行交付页面回调。`reconnect()` 先调用 `close()` 取消这个实例的旧 socket，再建立新连接。新握手失败时该客户端已经断开。服务端 `RoomService.open` 的保护针对另一条仍健康的连接，只有新连接首帧入队成功才交出控制权。首份 STATE 到达后再允许操作，按 CREATE、JOIN、READY、START 的下行确认推进。[BattleLink](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/BattleLink.java) · [服务端接管时序](Java后端源码指南.md)
-3. **共享战场。** RUNNING 完整帧整份替换，按 `playerId` 着色，普通敌机和独立 `boss` 分别绘制。客户端只交 `move(x,y)` 方向和 `dash()`，松手 `move(0,0)`；同一 matchId 的权威 tick、HP、得分和结算来自服务端。掉线后按首帧重建，WAITING 重新准备，自愿退出发送 LEAVE 后再关闭。每个页面只持有一个活动连接。[双客户端实连样例](../tools/android-query-test/BattleLinkIntegrationTest.java)
-4. **在线榜与个人历史。** `GuestAccess.leaderboard(baseUrl, "COOP", "MEDIUM", 0, 20)` 查公开榜，`guest.history("COOP", null, 0, 20)` 分页查本人。同一自然终局双方历史均找到该 `matchId` 后才确认落库。中止只展示原因。[查询样例](../tools/android-query-test/GuestQueryIntegrationTest.java)
-5. **离线补传。** 本地未绑定的 SOLO 用 `row.bind(guest.playerId)` 返回值先入 DAO 事务，再 `guest.upload(bound)`。超时、503 或回执未存时复用原游客、原键和原内容。首次 201、重放 200 取得同一 `recordId`，409 保留冲突。COOP 由服务端入库。最终用两台设备核对同一 Boss、断线恢复和两条本人历史，再断网打一局验证本地榜、重启与幂等补传。[网络样例源码](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network) · [协议](通信协议与成绩接口.md)
+1. **游客和连接**　在工作线程调用 [GuestAccess.open(context, baseUrl, nickname)](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/GuestAccess.java)，每台设备保留自己的游客凭据。用 `new BattleLink(guest, listener, context.getMainExecutor())` 串行接收回调，调用 `connect()`，等 `IDLE` 再操作。重复连接同一游客时新连接关闭，关闭码为 `1008`。
+2. **房间**　使用 [BattleLink.send](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/BattleLink.java) 发送 `CREATE` 或 `JOIN`。两端按 `WAITING.members` 更新名单，分别发 `READY`。房主看到两人都准备后发 `START`。房间号按字符串传递。
+3. **战场**　用 `RUNNING` 整帧替换画面，发送较慢时 `tick` 可以跳步。按 `playerId` 区分双方并显示两份分数。敌机和 `boss` 分开绘制。摇杆用 `move(x, y)`，松手 `move(0, 0)`，冲刺用 `dash()`。开火、碰撞、记分和结束都由服务端计算。一人阵亡后继续展示队友的操作和分数。
+4. **结果**　收到 `ENDED` 展示两人成绩。`ABORTED` 提示中断，不上榜。正常结束可直接再建房或加入。`GuestAccess.leaderboard(baseUrl, "COOP", "MEDIUM", 0, 20)` 查公开榜，`guest.history("COOP", null, 0, 20)` 查本人。写库是异步的，刚结束时可以稍后刷新。
+5. **掉线和返回**　候场退出或掉线会解散房间。对局中退出发 `LEAVE`，掉线时队友收到 `DISCONNECTED / ABORTED`。中断时的 `finalTick` 可能和上一帧相同，仍要处理 `ENDED`。本机收到 `disconnected` 后清除旧房间、对局和操作状态，再次 `connect()` 从大厅开始。离开页面时调用 `close()` 释放连接。
+
+原来的 `reconnect()` 改为 `connect()`。无需维护消息序号、定期发送 `PING` 或等待旧对局恢复。两种 POST 使用 OkHttp 字符串请求体，它会自动提供长度。单机补传继续用 `row.bind(guest.playerId)` 和 `guest.upload(bound)`，重复补传复用原游客、原键和原内容。联机成绩由服务端保存。
+
+[HTTP 和 WS 协议](通信协议与成绩接口.md) · [双客户端示例](../tools/android-query-test/BattleLinkIntegrationTest.java) · [成绩请求示例](../tools/android-query-test/GuestQueryIntegrationTest.java)
+
+双设备验收时核对同一 Boss、双方实时分数、单人阵亡后另一人继续、终局成绩和在线榜。另开一局中途断开一端，检查另一端显示中断，榜单没有新增这一局。

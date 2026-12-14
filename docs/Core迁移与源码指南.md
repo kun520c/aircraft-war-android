@@ -41,7 +41,7 @@
 
 Android 页面创建并安装难度后，通过 `moveHero/startDash` 输入、`setPaused` 暂停或恢复、`step/view` 读取帧。`add* / place* / setHeroHitPoints` 提供测试布景，数值钩子供难度模板安装，客户端无需逐个配置。WorldView 的列表按步复制，单机没有实体 ID。事件由 `step()` 返回，`view()` 只取状态。与原版相比，敌弹命中英雄也生成 BULLET_HIT，致命命中先交付命中再交付 GAME_OVER。PROP_COLLECTED 附带具体道具类型以选择音效。手工构造期望事件做值比较时，使用 `WorldEvent.propCollected(id, tick, kind)`。[事件与拾取类型](../game-core/src/main/java/edu/hitsz/aircraftwar/core/world/WorldEvent.java)
 
-普通 SOLO 和 COOP 都从 `MediumDifficultyRules` 取值。静止单机英雄在第 740 步发射，第 749、750、760 步分别累计 9、10、20，第 761 步发射一轮并在当步由 y=683 移至 678。共享战场两席各自计数。共享测试用场外静止敌机占满生成名额，在第 500 步观察默认 Boss 出场，再错开两席的射击资格，观察到 A 在第 740、761 步发射，B 在第 751 步发射。这是直接推进 `SharedWorld.step` 的领域测试。真实双 WebSocket 自然终局由 Server 测试另行验证。[单机时序](../game-core/src/test/java/edu/hitsz/aircraftwar/core/difficulty/DynamicShootCycleIntegrationTest.java) · [共享两席时序](../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedBattleTest.java)
+普通 SOLO 和 COOP 都从 `MediumDifficultyRules` 取值。静止单机英雄在第 740 步发射，第 749、750、760 步分别累计 9、10、20，第 761 步发射一轮并在当步由 y=683 移至 678。共享战场的两名玩家同时开始射击，共用计时，只有存活玩家会发射新子弹。共享测试让敌机和 Boss 位于场外，验证两人在普通档第 740、761 步同时发射，跨过第 750 步时保留已累计的步数。真实双 WebSocket 自然终局由 Server 测试另行验证。[单机时序](../game-core/src/test/java/edu/hitsz/aircraftwar/core/difficulty/DynamicShootCycleIntegrationTest.java) · [共享两席时序](../game-core/src/test/java/edu/hitsz/aircraftwar/core/world/SharedBattleTest.java)
 
 在 `game-core/` 运行以下命令，可调试首次安装失败重试、逐帧射击与真实碰撞。
 

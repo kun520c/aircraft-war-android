@@ -1,11 +1,9 @@
 package edu.hitsz.aircraftwar.core.world;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import edu.hitsz.aircraftwar.core.Difficulty;
 
-/** 同一次串行读取形成的整局不可变数据，不是网络协议或存档格式。 */
+/** SharedWorld.snapshot 复制的一帧。实体和列表都是只读值，下一步的移动不会改写已经发出的画面。 */
 public final class SharedWorldView {
     private final String matchId;
     private final List<PlayerAircraftView> players;
@@ -23,7 +21,7 @@ public final class SharedWorldView {
             List<SharedEntityView> bullets, SharedEntityView boss, Difficulty difficulty, long tick,
             EndReason endReason) {
         this.matchId = matchId;
-        this.players = Collections.unmodifiableList(new ArrayList<>(players));
+        this.players = WorldView.immutableCopy(players, "players");
         this.enemies = WorldView.immutableCopy(enemies, "enemies");
         this.bullets = WorldView.immutableCopy(bullets, "bullets");
         this.boss = boss;

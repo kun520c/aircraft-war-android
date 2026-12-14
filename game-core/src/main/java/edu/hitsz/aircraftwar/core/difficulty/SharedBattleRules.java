@@ -1,10 +1,12 @@
 package edu.hitsz.aircraftwar.core.difficulty;
 
 import edu.hitsz.aircraftwar.core.Difficulty;
-import edu.hitsz.aircraftwar.core.LogicField;
 import edu.hitsz.aircraftwar.core.world.EnemySpawnProfile;
 
-/** 读取与单机相同的难度数值钩子，不创建单英雄世界、不绑定 CoreWorld。每局独占。 */
+/**
+ * 三档数值由同包的难度类定义，具体规则方法是 protected。
+ * SharedWorld 通过这里取值，既能沿用单机规则，也不用创建单机世界。
+ */
 public final class SharedBattleRules {
     private final AbstractDifficultyRules rules;
 
@@ -25,7 +27,8 @@ public final class SharedBattleRules {
     public double enemySpeedMultiplier(long tick) { return rules.enemySpeedMultiplier(progression(tick)); }
 
     private int progression(long tick) {
-        // 饱和逻辑秒数，避免长局计时转 int 回绕；不使用墙钟或静态随机源。
-        return rules.difficultyStep((int) Math.min(Integer.MAX_VALUE, tick / (1000 / LogicField.STEP_MILLIS)));
+        // 联机步数是 long，复用按 int 步数计算的单机逻辑秒，超长局仍保持最高难度。
+        int ticks = (int) Math.min(tick, Integer.MAX_VALUE);
+        return rules.difficultyStep(AbstractDifficultyRules.elapsedSeconds(ticks));
     }
 }
