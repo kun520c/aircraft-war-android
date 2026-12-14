@@ -332,9 +332,9 @@ git log --all --graph --decorate --oneline
 
 1. **游客和连接**　在工作线程调用 [GuestAccess.open(context, baseUrl, nickname)](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/GuestAccess.java)，每台设备保留自己的游客凭据。用 `new BattleLink(guest, listener, context.getMainExecutor())` 串行接收回调，调用 `connect()`，等 `IDLE` 再操作。重复连接同一游客时新连接关闭，关闭码为 `1008`。
 2. **房间**　使用 [BattleLink.send](../android-app/app/src/main/java/edu/hitsz/aircraftwar/android/network/BattleLink.java) 发送 `CREATE` 或 `JOIN`。两端按 `WAITING.members` 更新名单，分别发 `READY`。房主看到两人都准备后发 `START`。房间号按字符串传递。
-3. **战场**　用 `RUNNING` 整帧替换画面，按 `playerId` 区分双方并显示两份分数。敌机和 `boss` 分开绘制。摇杆用 `move(x, y)`，松手 `move(0, 0)`，冲刺用 `dash()`。开火、碰撞、记分和结束都由服务端计算。一人阵亡后继续展示队友的操作和分数。
+3. **战场**　用 `RUNNING` 整帧替换画面，发送较慢时 `tick` 可以跳步。按 `playerId` 区分双方并显示两份分数。敌机和 `boss` 分开绘制。摇杆用 `move(x, y)`，松手 `move(0, 0)`，冲刺用 `dash()`。开火、碰撞、记分和结束都由服务端计算。一人阵亡后继续展示队友的操作和分数。
 4. **结果**　收到 `ENDED` 展示两人成绩。`ABORTED` 提示中断，不上榜。正常结束可直接再建房或加入。`GuestAccess.leaderboard(baseUrl, "COOP", "MEDIUM", 0, 20)` 查公开榜，`guest.history("COOP", null, 0, 20)` 查本人。写库是异步的，刚结束时可以稍后刷新。
-5. **掉线和返回**　候场退出或掉线会解散房间。对局中退出发 `LEAVE`，掉线时队友收到 `DISCONNECTED / ABORTED`。本机收到 `disconnected` 后清除旧房间、对局和操作状态，再次 `connect()` 从大厅开始。离开页面时调用 `close()` 释放连接。
+5. **掉线和返回**　候场退出或掉线会解散房间。对局中退出发 `LEAVE`，掉线时队友收到 `DISCONNECTED / ABORTED`。中断时的 `finalTick` 可能和上一帧相同，仍要处理 `ENDED`。本机收到 `disconnected` 后清除旧房间、对局和操作状态，再次 `connect()` 从大厅开始。离开页面时调用 `close()` 释放连接。
 
 原来的 `reconnect()` 改为 `connect()`。无需维护消息序号、定期发送 `PING` 或等待旧对局恢复。两种 POST 使用 OkHttp 字符串请求体，它会自动提供长度。单机补传继续用 `row.bind(guest.playerId)` 和 `guest.upload(bound)`，重复补传复用原游客、原键和原内容。联机成绩由服务端保存。
 

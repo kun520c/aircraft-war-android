@@ -25,14 +25,17 @@ final class BattleStateClient {
                 }
                 var next = json.treeToValue(wire, World.class);
                 if (world != null && (!world.matchId().equals(next.matchId())
-                        || !world.roomId().equals(next.roomId()) || next.tick() != world.tick() + 1)) return false;
+                        || !world.roomId().equals(next.roomId()) || next.tick() <= world.tick())) return false;
                 world = next;
                 return true;
             }
             case "ENDED" -> {
                 var end = json.treeToValue(frame, Result.class);
-                return world != null && world.matchId().equals(end.matchId())
-                        && world.roomId().equals(end.roomId()) && end.finalTick() == world.tick() + 1;
+                if (world == null || !world.matchId().equals(end.matchId())
+                        || !world.roomId().equals(end.roomId())) return false;
+                // 自然终局由下一步触发。主动退出或掉线可能发生在两次推进之间。
+                return end.finalTick() > world.tick()
+                        || (end.finalTick() == world.tick() && "ABORTED".equals(end.outcome()));
             }
             default -> throw new IOException("非对局消息");
         }

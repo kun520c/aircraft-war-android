@@ -59,14 +59,28 @@ class TransportIsolationTest {
 
     Guest guest() { return new Guest(UUID.randomUUID(),"飞行员"); }
 
-    void start(Socket owner, Socket peer) throws Exception {
+    JsonNode start(Socket owner, Socket peer) throws Exception {
         owner.phase("IDLE");
         owner.send("CREATE","difficulty","MEDIUM");
         String room = owner.phase("WAITING").get("roomId").asText();
         peer.send("JOIN","roomId",room); owner.phase("WAITING");
         owner.send("READY","roomId",room,"ready",true); owner.phase("WAITING");
         peer.send("READY","roomId",room,"ready",true); owner.phase("WAITING");
-        owner.send("START","roomId",room); owner.phase("RUNNING");
+        owner.send("START", "roomId", room);
+        return owner.phase("RUNNING");
+    }
+
+    @Test void leavingBeforeFirstStepDeliversAnAbortedResultAtTickZero() throws Exception {
+        var host = new Socket(guest(), false);
+        var start = start(host, new Socket(guest(), false));
+        var client = new BattleStateClient();
+        assertThat(client.accept(start)).isTrue();
+        host.send("LEAVE", "matchId", start.required("matchId").asText());
+        var end = host.phase("ENDED");
+        assertThat(end.required("finalTick").asLong()).isZero();
+        assertThat(end.required("outcome").asText()).isEqualTo("ABORTED");
+        assertThat(end.required("leaderboardEligible").asBoolean()).isFalse();
+        assertThat(client.accept(end)).isTrue();
     }
 
     @Test void blockedSendCannotBlockOtherPlayersOrStartASecondWrite() throws Exception {
@@ -94,6 +108,38 @@ class TransportIsolationTest {
         replacement.phase("WAITING");
         rooms.tick();
         assertThat(other.phase("RUNNING").get("tick").asInt()).isEqualTo(21);
+    }
+
+    @Test void slowSuccessfulWritesCannotBuildUpStaleFramesBeforeTheResult() throws Exception {
+        var host = new Socket(guest(), false);
+        var slow = new Socket(guest(), false);
+        start(host, slow);
+        slow.phase("IDLE");
+        for (int i = 0; i < 3; i++) slow.phase("WAITING");
+        var start = slow.phase("RUNNING");
+        assertThat(start.required("tick").asInt()).isZero();
+
+        CountDownLatch firstStep = new CountDownLatch(1);
+        doAnswer(call -> {
+            firstStep.countDown();
+            release.await();
+            slow.sent.add(json.readTree(call.<TextMessage>getArgument(0).getPayload()));
+            return null;
+        }).when(slow.session).sendMessage(any());
+
+        rooms.tick();
+        assertThat(firstStep.await(2, TimeUnit.SECONDS)).isTrue();
+        for (int step = 2; step <= 40; step++) rooms.tick();
+        slow.send("PING");
+        host.send("LEAVE", "matchId", start.required("matchId").asText());
+        release.countDown();
+        // 一帧正在写，一帧等待。后续中间画面可跳过，控制消息和终局都必须交付。
+        assertThat(slow.phase("RUNNING").required("tick").asInt()).isOne();
+        assertThat(slow.phase("RUNNING").required("tick").asInt()).isEqualTo(2);
+        assertThat(slow.sent.poll(2, TimeUnit.SECONDS).required("type").asText()).isEqualTo("PONG");
+        var end = slow.phase("ENDED");
+        assertThat(end.get("finalTick").asInt()).isEqualTo(40);
+        assertThat(end.get("reason").asText()).isEqualTo("LEFT");
     }
 
     @Test void malformedMessagesDoNotBreakTheConnectionAndSequenceIsOptional() throws Exception {

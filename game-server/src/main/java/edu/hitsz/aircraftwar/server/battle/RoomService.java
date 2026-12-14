@@ -2,7 +2,6 @@ package edu.hitsz.aircraftwar.server.battle;
 
 import edu.hitsz.aircraftwar.core.world.JoystickDirection;
 import edu.hitsz.aircraftwar.core.world.SharedWorld;
-import edu.hitsz.aircraftwar.core.world.SharedWorldView;
 import edu.hitsz.aircraftwar.server.battle.BattleMessages.Command;
 import edu.hitsz.aircraftwar.server.score.ScoreService;
 import jakarta.annotation.PreDestroy;
@@ -50,9 +49,10 @@ public class RoomService {
         if (player == null || !online.remove(player.id(), player)) return;
         player.stop();
         GameRoom room = roomOf(player);
-        if (room != null) leave(room, "DISCONNECTED");
+        if (room != null) finish(room, "DISCONNECTED");
     }
 
+    /** 锁内最多查四间房，连接上无需再保存房号。 */
     GameRoom roomOf(PlayerConnection player) {
         for (GameRoom room : rooms.values()) {
             if (room.players.contains(player)) return room;
@@ -121,7 +121,7 @@ public class RoomService {
                 else error(player, cmd, "INVALID_STATE");
             }
             case "LEAVE" -> {
-                if (waiting || playing) leave(room, "LEFT");
+                if (waiting || playing) finish(room, "LEFT");
                 else error(player, cmd, "INVALID_STATE");
             }
             default -> error(player, cmd, "INVALID_INPUT");
@@ -154,36 +154,38 @@ public class RoomService {
         for (GameRoom room : List.copyOf(rooms.values())) {
             if (room.world == null) continue;
             try {
-                room.world.step();
-                SharedWorldView view = room.world.snapshot();
-                if (view.getEndReason() == null) {
-                    room.broadcast(BattleMessages.running(room.id, view));
+                var reason = room.world.step();
+                if (reason == null) {
+                    room.broadcast(BattleMessages.running(room.id, room.world.snapshot()));
                 } else {
-                    MatchResult result = finish(room, view, view.getEndReason().name());
-                    executor.execute(() -> scores.saveCoop(result));
+                    finish(room, reason.name());
                 }
             } catch (RuntimeException failure) {
                 log.error("对局异常 room={}", room.id, failure);
-                if (rooms.containsKey(room.id)) leave(room, "STEP_FAILED");
+                if (rooms.containsKey(room.id)) finish(room, "STEP_FAILED");
             }
         }
     }
 
-    /** 候场时解散回大厅。对局中退出或掉线也通知队友，但不提交成绩。 */
-    private void leave(GameRoom room, String reason) {
-        if (room.world == null) {
-            rooms.remove(room.id);
-            room.broadcast(BattleMessages.IDLE);
-        } else {
-            finish(room, room.world.snapshot(), reason);
-        }
-    }
-
-    private MatchResult finish(GameRoom room, SharedWorldView view, String reason) {
-        var result = MatchResult.from(room.id, view, reason, clock.millis());
+    /** 退房、掉线、自然终局都移除房间。候场回大厅，游戏中发终局，只有正常结果写库。 */
+    private void finish(GameRoom room, String reason) {
         rooms.remove(room.id);
+        if (room.world == null) {
+            room.broadcast(BattleMessages.IDLE);
+            return;
+        }
+        var result = MatchResult.from(room, reason, clock.millis());
         room.broadcast(result);
-        return result;
+        if (!result.isLeaderboardEligible()) return;
+
+        // Spring 的线程池负责等待数据库。事务失败只记日志，已显示的终局不变。
+        executor.execute(() -> {
+            try {
+                scores.saveCoop(result);
+            } catch (RuntimeException failure) {
+                log.warn("联机成绩未保存 matchId={}", result.matchId(), failure);
+            }
+        });
     }
 
     @PreDestroy

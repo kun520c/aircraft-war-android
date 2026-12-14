@@ -7,6 +7,8 @@ import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.socket.WebSocketSession;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -74,8 +76,14 @@ class RoomServiceTest {
         String room = lobby(host, peer);
         third.send("JOIN", "roomId", room);
         third.error("ROOM_FULL");
+        third.send("CREATE", "difficulty", "EASY");
+        String otherRoom = ((BattleMessages.Waiting) third.next()).roomId();
+        peer.send("JOIN", "roomId", otherRoom);
+        peer.error("ALREADY_IN_ROOM");
         host.send("CREATE", "difficulty", "EASY");
         host.error("ALREADY_IN_ROOM");
+        host.send("READY", "roomId", room);
+        host.error("INVALID_INPUT");
         host.send("READY", "roomId", "wrong", "ready", true);
         host.error("INVALID_STATE");
         host.send("START", "roomId", room);
@@ -161,18 +169,24 @@ class RoomServiceTest {
         verifyNoInteractions(scores);
     }
 
-    @Test void failedStepAbortsOnlyItsOwnRoom() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedStepOrSnapshotAbortsOnlyItsOwnRoom(boolean snapshotFails) {
         Peer a = new Peer(), b = new Peer(), c = new Peer(), d = new Peer();
         GameRoom broken = start(a, b);
         start(c, d);
         rooms.tick();
         for (Peer peer : List.of(a, b, c, d)) assertThat(peer.frame().tick()).isOne();
         broken.world = spy(broken.world);
-        doThrow(new IllegalStateException("controlled step failure")).when(broken.world).step();
+        var failure = new IllegalStateException("controlled room failure");
+        if (snapshotFails) doThrow(failure).when(broken.world).snapshot();
+        else doThrow(failure).when(broken.world).step();
         rooms.tick();
         var ended = (MatchResult) a.next();
         assertThat(b.next()).isEqualTo(ended);
         assertThat(ended.reason()).isEqualTo("STEP_FAILED");
+        assertThat(ended.finalTick()).isEqualTo(snapshotFails ? 2 : 1);
+        assertThat(rooms.roomOf(a.player)).isNull();
         assertThat(ended.isLeaderboardEligible()).isFalse();
         assertThat(c.frame().tick()).isEqualTo(2);
         rooms.tick();

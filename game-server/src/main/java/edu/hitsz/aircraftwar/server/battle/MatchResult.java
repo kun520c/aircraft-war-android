@@ -1,7 +1,6 @@
 package edu.hitsz.aircraftwar.server.battle;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import edu.hitsz.aircraftwar.core.world.SharedWorldView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -18,13 +17,14 @@ public record MatchResult(String roomId, String matchId, String difficulty, Stri
         }
     }
 
-    static MatchResult from(String roomId, SharedWorldView view, String reason, long endedAtMs) {
+    /** 结算只读取两人的分数，不必再复制整屏敌机和子弹。 */
+    static MatchResult from(GameRoom room, String reason, long endedAtMs) {
         var scores = new ArrayList<PlayerResult>(2);
-        for (var player : view.getPlayers()) {
-            scores.add(new PlayerResult(player.getPlayerId(), player.getScore()));
+        for (var player : room.players) {
+            scores.add(new PlayerResult(player.id(), room.world.getScore(player.id())));
         }
-        return new MatchResult(roomId, view.getMatchId(), view.getDifficulty().name(), reason,
-                view.getTick(), endedAtMs, scores);
+        return new MatchResult(room.id, room.world.getMatchId(), room.difficulty.name(), reason,
+                room.world.getTick(), endedAtMs, scores);
     }
 
     // Jackson 把这几个只读属性和成绩一起发给客户端。
