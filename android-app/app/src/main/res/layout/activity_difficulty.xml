@@ -15,16 +15,12 @@
         android:textColor="#FFFFFFFF"
         android:textSize="32sp" />
 
-    <EditText
-        android:id="@+id/edit_name"
-        android:layout_width="220dp"
+    <TextView
+        android:id="@+id/tv_player_name"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="28dp"
-        android:hint="输入昵称"
-        android:inputType="text"
-        android:maxLength="12"
-        android:textColor="#FFFFFFFF"
-        android:textColorHint="#FF757575"
+        android:layout_marginBottom="24dp"
+        android:textColor="#FFFFD54F"
         android:textSize="16sp" />
 
     <Button

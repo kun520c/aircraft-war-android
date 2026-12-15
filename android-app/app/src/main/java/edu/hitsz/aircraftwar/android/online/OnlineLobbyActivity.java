@@ -24,6 +24,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import edu.hitsz.aircraftwar.android.BuildConfig;
+import edu.hitsz.aircraftwar.android.NameStore;
 import edu.hitsz.aircraftwar.android.R;
 import edu.hitsz.aircraftwar.android.network.BattleLink;
 import edu.hitsz.aircraftwar.android.network.GuestAccess;
@@ -164,10 +165,16 @@ public final class OnlineLobbyActivity extends Activity implements BattleLink.Li
             return;
         }
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        final String nickname = prefs.getString(KEY_NICKNAME, DEFAULT_NICKNAME);
+        final String nickname = NameStore.get(this);
         io.execute(() -> {
             try {
                 final GuestAccess opened = GuestAccess.open(getApplicationContext(), baseUrl, nickname);
+                try {
+                    // 名称系统：进大厅时把本地昵称同步到服务端（改名页没联网时在这里补一次，幂等）
+                    opened.updateNickname(nickname);
+                } catch (Exception ignored) {
+                    // 同步失败不阻塞连接；下次进大厅还会再试
+                }
                 runOnUiThread(() -> onGuestReady(opened));
             } catch (Exception failure) {
                 runOnUiThread(() -> statusView.setText("连接失败：" + failure.getMessage()));

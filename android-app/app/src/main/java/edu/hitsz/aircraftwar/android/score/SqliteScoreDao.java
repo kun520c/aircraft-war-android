@@ -155,6 +155,15 @@ public final class SqliteScoreDao implements ScoreDao {
                 new String[]{clientMatchId}) > 0;
     }
 
+    @Override
+    public int renameAll(String displayName) {
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put(ScoreDbHelper.COL_NAME, displayName);
+        return db.update(ScoreDbHelper.TABLE, values,
+                ScoreDbHelper.COL_NAME + "<>?", new String[]{displayName});
+    }
+
     /** Cursor → 对象。列索引从 0 按 {@link #COLUMNS} 的顺序取值。 */
     private static ScoreRecord read(Cursor cursor) {
         return new ScoreRecord(
