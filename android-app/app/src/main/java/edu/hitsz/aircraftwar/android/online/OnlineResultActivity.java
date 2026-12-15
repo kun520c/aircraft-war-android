@@ -46,12 +46,16 @@ public final class OnlineResultActivity extends Activity {
         String me = getIntent().getStringExtra(EXTRA_ME);
         String outcome = "";
         String why = "";
+        String difficulty = "";
+        String matchId = "";
         boolean listed = false;
         try {
             JSONObject state = new JSONObject(raw == null ? "{}" : raw);
             outcome = state.optString("outcome");
             why = state.optString("reason");
             listed = state.optBoolean("leaderboardEligible");
+            difficulty = state.optString("difficulty", "");
+            matchId = state.optString("matchId", "");
             StringBuilder sb = new StringBuilder();
             JSONArray players = state.optJSONArray("players");
             if (players != null) {
@@ -75,12 +79,31 @@ public final class OnlineResultActivity extends Activity {
                 : "DEFEAT".equals(outcome) ? 0xFFFF5252 : Color.WHITE);
         eligible.setText(listed ? "本局已计入在线排行榜" : "本局为中止/不计入排行榜");
 
+        // 记住刚打的难度：下次从主菜单进「在线排行榜」默认就是它
+        final String playedDifficulty = difficulty;
+        final String playedMatchId = matchId;
+        if (!playedDifficulty.isEmpty()) {
+            getSharedPreferences(OnlineRankActivity.PREFS, MODE_PRIVATE).edit()
+                    .putString(OnlineRankActivity.KEY_LAST_MODE, "COOP")
+                    .putString(OnlineRankActivity.KEY_LAST_DIFFICULTY, playedDifficulty)
+                    .apply();
+        }
+
         ((Button) findViewById(R.id.btn_result_lobby)).setOnClickListener(v -> {
             startActivity(new Intent(this, OnlineLobbyActivity.class));
             finish();
         });
         ((Button) findViewById(R.id.btn_result_rank)).setOnClickListener(v -> {
-            startActivity(new Intent(this, OnlineRankActivity.class));
+            // 带着刚打完的难度/本局 matchId 去排行榜：自动选中对应榜单并等待异步成绩落库
+            Intent rank = new Intent(this, OnlineRankActivity.class);
+            rank.putExtra(OnlineRankActivity.EXTRA_MODE, "COOP");
+            if (!playedDifficulty.isEmpty()) {
+                rank.putExtra(OnlineRankActivity.EXTRA_DIFFICULTY, playedDifficulty);
+            }
+            if (!playedMatchId.isEmpty()) {
+                rank.putExtra(OnlineRankActivity.EXTRA_MATCH_ID, playedMatchId);
+            }
+            startActivity(rank);
             finish();
         });
         ((Button) findViewById(R.id.btn_result_home)).setOnClickListener(v -> {

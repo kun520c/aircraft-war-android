@@ -278,10 +278,22 @@ public final class OnlineBattleView extends SurfaceView implements SurfaceHolder
             }
         }
         int line = 42;
+        boolean dashReady = false;
         if (mine != null) {
             canvas.drawText("我  " + mine.score + " 分  HP " + mine.hp + "/" + mine.maxHp, 12f, line, textPaint);
             line += 22;
-            canvas.drawText(mine.cooldownTicks > 0 ? "冲刺冷却 " + mine.cooldownTicks : "冲刺就绪", 12f, line, textPaint);
+            dashReady = mine.dashTicks == 0 && mine.invincibleTicks == 0 && mine.cooldownTicks == 0;
+            String dashText;
+            if (mine.dashTicks > 0) {
+                dashText = "冲刺中…";
+            } else if (mine.invincibleTicks > 0) {
+                dashText = "冲刺无敌 " + mine.invincibleTicks;
+            } else if (mine.cooldownTicks > 0) {
+                dashText = "冲刺冷却 " + String.format(java.util.Locale.US, "%.1f", mine.cooldownTicks * 0.04f) + " 秒";
+            } else {
+                dashText = "冲刺就绪";
+            }
+            canvas.drawText(dashText, 12f, line, textPaint);
             line += 22;
         }
         if (other != null) {
@@ -294,7 +306,7 @@ public final class OnlineBattleView extends SurfaceView implements SurfaceHolder
         float right = w - DASH_MARGIN;
         float bottom = h - DASH_MARGIN;
         dashButton.set(right - DASH_SIZE, bottom - DASH_SIZE, right, bottom);
-        paint.setColor(mine != null && mine.cooldownTicks == 0 ? 0x66FFC107 : 0x33000000);
+        paint.setColor(dashReady ? 0x66FFC107 : 0x33000000);
         canvas.drawRoundRect(dashButton, 18f, 18f, paint);
         textPaint.setTextAlign(Paint.Align.CENTER);
         canvas.drawText("冲刺", dashButton.centerX(), dashButton.centerY() + 7f, textPaint);

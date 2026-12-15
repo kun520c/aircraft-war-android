@@ -221,7 +221,7 @@ class SharedBattleTest {
         assertEquals(0, totalScore(world));
     }
 
-    @Test void dashKeepsFractionalPositionHasSixStepsAndNeverRestoresOldCenter() {
+    @Test void dashKeepsFractionalPositionHasSixStepsAndRestoresPreDashCenter() {
         SharedWorld world = world(Difficulty.EASY);
         world.movePlayer(A, JoystickDirection.fromAxes(0.6, -0.8));
         double x = world.playerView(A).getX(), y = world.playerView(A).getY();
@@ -238,13 +238,21 @@ class SharedBattleTest {
         assertEquals(x + 150, world.playerView(A).getX(), 1e-9);
         assertEquals(0, world.playerView(A).getDashTicks());
         assertEquals(6, world.playerView(A).getInvincibleTicks());
-        steps(world, 6);
+        world.step(); // 无敌 6 → 5：还在冲刺终点，普通移动朝 UP
         assertEquals(x + 150, world.playerView(A).getX(), 1e-9);
+        assertEquals(5, world.playerView(A).getInvincibleTicks());
+        world.step(); // 无敌 5 → 4：和单机一样弹回冲刺前的位置（小数中心也还原）
+        assertEquals(4, world.playerView(A).getInvincibleTicks());
+        assertEquals(x, world.playerView(A).getX(), 1e-9);
+        assertEquals(y, world.playerView(A).getY(), 1e-9);
+        steps(world, 4); // 无敌 4 → 0，从原位继续朝 UP 普通移动 4 步后开始冷却
+        assertEquals(x, world.playerView(A).getX(), 1e-9);
+        assertEquals(y - 4 * 9.6, world.playerView(A).getY(), 1e-9);
         assertEquals(125, world.playerView(A).getCooldownTicks());
         world.dash(A); // 冷却期间的按键无效，普通移动仍然朝上。
         world.step();
         assertEquals(124, world.playerView(A).getCooldownTicks());
-        assertEquals(y - 7 * 9.6, world.playerView(A).getY(), 1e-9);
+        assertEquals(y - 5 * 9.6, world.playerView(A).getY(), 1e-9);
         assertEquals(0, world.playerView(B).getCooldownTicks());
     }
 
@@ -403,13 +411,17 @@ class SharedBattleTest {
             for (int i = 0; i < 2500 && world.snapshot().getEndReason() == null; i++) {
                 for (UUID id : List.of(A, B)) {
                     PlayerAircraftView player = world.playerView(id);
+                    JoystickDirection dodge = JoystickDirection.fromAxes(0, 0);
                     for (SharedEntityView enemy : world.snapshot().getEnemies()) {
                         if (Math.abs(enemy.getEntity().getLocationX() - player.getX()) < 115
                                 && enemy.getEntity().getLocationY() > player.getY() - 150) {
-                            dashAndCenter(world, id, JoystickDirection.fromAxes(player.getX() < 256 ? 1 : -1, 0));
+                            // 冲刺现在会弹回原位（同单机），躲避改为用摇杆朝远离威胁的方向横移。
+                            dodge = JoystickDirection.fromAxes(
+                                    player.getX() >= enemy.getEntity().getLocationX() ? 1 : -1, 0);
                             break;
                         }
                     }
+                    world.setDirection(id, dodge);
                 }
                 world.step();
             }
