@@ -64,6 +64,14 @@ public final class GuestAccess {
         return new JSONObject(execute(authorized("/api/v2/me").build()));
     }
 
+    /** 名称系统：修改当前游客昵称。返回服务端确认后的 {playerId, nickname}。 */
+    public JSONObject updateNickname(String nickname) throws IOException, JSONException {
+        JSONObject body = new JSONObject().put("nickname", nickname);
+        Request request = authorized("/api/v2/me/nickname")
+                .put(RequestBody.create(body.toString(), JSON)).build();
+        return new JSONObject(execute(request));
+    }
+
     public long upload(PendingSolo row) throws IOException, JSONException {
         if (!playerId.equals(row.owner)) throw new IllegalStateException("成绩尚未绑定或属于另一游客");
         JSONObject body = new JSONObject().put("clientMatchId", row.matchId).put("difficulty", row.difficulty)

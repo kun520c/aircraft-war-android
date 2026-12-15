@@ -51,6 +51,18 @@ public class GuestService {
         return guest;
     }
 
+    /** 改昵称：沿用同一套校验规则；榜单与历史按 guest_player 里的昵称实时展示，改完历史成绩也显示新名字。 */
+    public Guest rename(Guest guest, String rawNickname) {
+        String nickname;
+        try {
+            nickname = Nickname.normalize(rawNickname);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiException(ApiException.Code.INVALID_REQUEST);
+        }
+        mapper.updateNickname(guest.playerId().toString(), nickname);
+        return new Guest(guest.playerId(), nickname);
+    }
+
     private static ApiException unauthorized() {
         return new ApiException(ApiException.Code.UNAUTHENTICATED);
     }

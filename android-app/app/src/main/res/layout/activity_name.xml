@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 名称系统：修改昵称 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:background="#FF101010"
+    android:padding="24dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="修改昵称"
+        android:textColor="#FFFFFFFF"
+        android:textSize="28sp" />
+
+    <TextView
+        android:id="@+id/tv_current_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:textColor="#FFFFD54F"
+        android:textSize="18sp" />
+
+    <EditText
+        android:id="@+id/edit_nickname"
+        android:layout_width="240dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:hint="输入新昵称"
+        android:inputType="text"
+        android:maxLength="20"
+        android:textColor="#FFFFFFFF"
+        android:textColorHint="#FF757575"
+        android:textSize="18sp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:gravity="center"
+        android:lineSpacingExtra="4dp"
+        android:text="1–20 个字符，只能用汉字、英文字母、数字、下划线。\n单机成绩、联机大厅、在线排行榜都使用这个昵称。"
+        android:textColor="#FF9E9E9E"
+        android:textSize="12sp" />
+
+    <Button
+        android:id="@+id/btn_save_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="32dp"
+        android:text="保存" />
+
+    <Button
+        android:id="@+id/btn_name_back"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="返回" />
+
+</LinearLayout>

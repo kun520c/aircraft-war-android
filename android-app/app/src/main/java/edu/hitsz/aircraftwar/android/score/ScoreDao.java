@@ -41,4 +41,7 @@ public interface ScoreDao {
 
     /** 上传成功后回写服务端记录 id，之后不再重复上传。 */
     boolean markUploaded(String clientMatchId, long serverRecordId);
+
+    /** 名称系统：把本地所有历史成绩的显示名改成新昵称，返回被改动的行数。 */
+    int renameAll(String displayName);
 }

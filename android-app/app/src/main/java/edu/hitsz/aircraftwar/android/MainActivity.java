@@ -18,9 +18,11 @@ import edu.hitsz.aircraftwar.android.online.OnlineRankActivity;
  * 主菜单页。
  *
  * <p>实验二直接进游戏；实验三改成先选难度；实验四加本地排行榜；
- * 实验五加「联机对战」和「在线排行榜」两个入口。
+ * 实验五加「联机对战」和「在线排行榜」；之后加「修改昵称」（名称系统）。
  */
 public class MainActivity extends Activity {
+
+    private TextView playerView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -38,19 +40,26 @@ public class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         root.addView(title, wrap(0));
 
-        TextView hint = new TextView(this);
-        hint.setText("软件构造实践 · 飞机大战");
-        hint.setTextColor(Color.GRAY);
-        hint.setTextSize(16f);
-        hint.setGravity(Gravity.CENTER);
-        root.addView(hint, wrap(0));
+        playerView = new TextView(this);
+        playerView.setTextColor(0xFFFFD54F);
+        playerView.setTextSize(16f);
+        playerView.setGravity(Gravity.CENTER);
+        root.addView(playerView, wrap(8));
 
         addButton(root, "单机闯关", DifficultyActivity.class);
         addButton(root, "联机对战", OnlineLobbyActivity.class);
         addButton(root, "本地排行榜", RankingActivity.class);
         addButton(root, "在线排行榜", OnlineRankActivity.class);
+        addButton(root, "修改昵称", NameActivity.class);
 
         setContentView(root);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 从「修改昵称」返回后立刻刷新显示
+        playerView.setText("玩家：" + NameStore.get(this));
     }
 
     private void addButton(LinearLayout root, String label, final Class<?> target) {
@@ -62,7 +71,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(MainActivity.this, target));
             }
         });
-        root.addView(button, wrap(24));
+        root.addView(button, wrap(18));
     }
 
     private static LinearLayout.LayoutParams wrap(int topMargin) {

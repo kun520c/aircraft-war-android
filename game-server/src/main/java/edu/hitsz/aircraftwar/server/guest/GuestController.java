@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v2")
 public class GuestController {
     public record CreateGuest(String nickname) { }
+    public record UpdateNickname(String nickname) { }
 
     private final GuestService guests;
 
@@ -25,5 +26,12 @@ public class GuestController {
     @GetMapping("/me")
     public Guest me(@RequestHeader(value = "Authorization", required = false) List<String> authorization) {
         return guests.require(authorization);
+    }
+
+    /** 改名（名称系统）：只改当前凭据对应的游客昵称，playerId 与历史成绩归属不变。 */
+    @PutMapping("/me/nickname")
+    public Guest rename(@RequestHeader(value = "Authorization", required = false) List<String> authorization,
+                        @RequestBody UpdateNickname request) {
+        return guests.rename(guests.require(authorization), request.nickname());
     }
 }

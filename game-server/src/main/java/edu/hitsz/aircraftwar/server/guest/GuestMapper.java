@@ -7,4 +7,5 @@ import org.apache.ibatis.annotations.Param;
 public interface GuestMapper {
     void insert(@Param("id") String id, @Param("nickname") String nickname, @Param("hash") String hash);
     Guest byHash(@Param("hash") String hash);
+    int updateNickname(@Param("id") String id, @Param("nickname") String nickname);
 }

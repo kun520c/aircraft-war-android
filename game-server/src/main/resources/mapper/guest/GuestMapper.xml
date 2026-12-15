@@ -14,4 +14,7 @@
     <select id="byHash" resultMap="guest">
         SELECT player_id, nickname FROM guest_player WHERE credential_hash = #{hash}
     </select>
+    <update id="updateNickname">
+        UPDATE guest_player SET nickname = #{nickname} WHERE player_id = #{id}
+    </update>
 </mapper>
