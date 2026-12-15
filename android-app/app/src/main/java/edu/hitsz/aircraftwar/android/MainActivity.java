@@ -11,11 +11,14 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import edu.hitsz.aircraftwar.android.online.OnlineLobbyActivity;
+import edu.hitsz.aircraftwar.android.online.OnlineRankActivity;
+
 /**
  * 主菜单页。
  *
- * <p>实验二时这里直接进游戏（默认中等）；实验三改成先选难度；
- * 实验四再加一个「排行榜」入口。
+ * <p>实验二直接进游戏；实验三改成先选难度；实验四加本地排行榜；
+ * 实验五加「联机对战」和「在线排行榜」两个入口。
  */
 public class MainActivity extends Activity {
 
@@ -33,44 +36,39 @@ public class MainActivity extends Activity {
         title.setTextColor(Color.WHITE);
         title.setTextSize(32f);
         title.setGravity(Gravity.CENTER);
-        root.addView(title, wrap());
+        root.addView(title, wrap(0));
 
         TextView hint = new TextView(this);
         hint.setText("软件构造实践 · 飞机大战");
         hint.setTextColor(Color.GRAY);
         hint.setTextSize(16f);
         hint.setGravity(Gravity.CENTER);
-        root.addView(hint, wrap());
+        root.addView(hint, wrap(0));
 
-        Button start = new Button(this);
-        start.setText("开始游戏");
-        start.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                // 实验三：先进入难度选择页，由它带着参数跳转到游戏页
-                startActivity(new Intent(MainActivity.this, DifficultyActivity.class));
-            }
-        });
-        root.addView(start, wrap());
-
-        Button ranking = new Button(this);
-        ranking.setText("排行榜");
-        ranking.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                // 实验四：本地 SQLite 排行榜
-                startActivity(new Intent(MainActivity.this, RankingActivity.class));
-            }
-        });
-        root.addView(ranking, wrap());
+        addButton(root, "单机闯关", DifficultyActivity.class);
+        addButton(root, "联机对战", OnlineLobbyActivity.class);
+        addButton(root, "本地排行榜", RankingActivity.class);
+        addButton(root, "在线排行榜", OnlineRankActivity.class);
 
         setContentView(root);
     }
 
-    private static LinearLayout.LayoutParams wrap() {
+    private void addButton(LinearLayout root, String label, final Class<?> target) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, target));
+            }
+        });
+        root.addView(button, wrap(24));
+    }
+
+    private static LinearLayout.LayoutParams wrap(int topMargin) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = 24;
+        params.topMargin = topMargin;
         params.gravity = Gravity.CENTER_HORIZONTAL;
         return params;
     }
