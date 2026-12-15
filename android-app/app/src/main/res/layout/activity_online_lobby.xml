@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 实验五：联机大厅 -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF101010">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="8dp"
+            android:paddingBottom="12dp"
+            android:text="联机大厅"
+            android:textColor="#FFFFFFFF"
+            android:textSize="26sp" />
+
+        <TextView
+            android:id="@+id/tv_online_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingBottom="6dp"
+            android:textColor="#FF9E9E9E"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tv_upload"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingBottom="14dp"
+            android:textColor="#FF7CFFB2"
+            android:textSize="12sp" />
+
+        <!-- ===== IDLE：创建 / 加入 ===== -->
+        <LinearLayout
+            android:id="@+id/panel_idle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:paddingBottom="4dp"
+                android:text="创建房间（选择难度）"
+                android:textColor="#FFBDBDBD"
+                android:textSize="14sp" />
+
+            <Spinner
+                android:id="@+id/spinner_difficulty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <Button
+                android:id="@+id/btn_create"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="创建房间" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="24dp"
+                android:paddingBottom="4dp"
+                android:text="加入房间（输入 6 位房号）"
+                android:textColor="#FFBDBDBD"
+                android:textSize="14sp" />
+
+            <EditText
+                android:id="@+id/edit_room"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:digits="0123456789"
+                android:hint="例如 278724"
+                android:inputType="number"
+                android:maxLength="6"
+                android:textColor="#FFFFFFFF"
+                android:textColorHint="#FF757575"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/btn_join"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="加入房间" />
+        </LinearLayout>
+
+        <!-- ===== WAITING：房间信息 ===== -->
+        <LinearLayout
+            android:id="@+id/panel_waiting"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tv_room"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
+                android:textColor="#FFFFD54F"
+                android:textSize="30sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_members"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:lineSpacingExtra="6dp"
+                android:paddingBottom="16dp"
+                android:textColor="#FFFFFFFF"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/btn_ready"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="准备" />
+
+            <Button
+                android:id="@+id/btn_start"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="开始游戏" />
+
+            <Button
+                android:id="@+id/btn_leave"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="离开房间" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_reconnect"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="重新连接"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btn_online_back"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:text="返回主菜单" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:gravity="center"
+            android:text="需要两台设备（或两个模拟器）各开一个游客账号；\n模拟器访问宿主机用 http://10.0.2.2:8080"
+            android:textColor="#FF616161"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>

@@ -32,4 +32,13 @@ public interface ScoreDao {
 
     /** 记录总数，用于界面显示"共 N 局"。 */
     int count();
+
+    /** 尚未上传到服务端的本地成绩（server_record_id 为空），按完成时间排序。实验五补传用。 */
+    List<ScoreRecord> queryUnsynced();
+
+    /** 把一条本地成绩绑定到游客 playerId（补传前先落库，失败重试时仍复用同一归属）。 */
+    boolean updateOwner(String clientMatchId, String owner);
+
+    /** 上传成功后回写服务端记录 id，之后不再重复上传。 */
+    boolean markUploaded(String clientMatchId, long serverRecordId);
 }

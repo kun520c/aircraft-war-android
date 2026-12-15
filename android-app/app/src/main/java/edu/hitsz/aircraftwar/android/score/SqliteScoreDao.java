@@ -117,6 +117,44 @@ public final class SqliteScoreDao implements ScoreDao {
         }
     }
 
+    @Override
+    public List<ScoreRecord> queryUnsynced() {
+        SQLiteDatabase db = helper.getReadableDatabase();
+        List<ScoreRecord> result = new ArrayList<>();
+        Cursor cursor = null;
+        try {
+            cursor = db.query(ScoreDbHelper.TABLE, COLUMNS,
+                    ScoreDbHelper.COL_SERVER_ID + " IS NULL", null, null, null,
+                    ScoreDbHelper.COL_FINISHED_AT + " ASC");
+            while (cursor.moveToNext()) {
+                result.add(read(cursor));
+            }
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public boolean updateOwner(String clientMatchId, String owner) {
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put(ScoreDbHelper.COL_OWNER, owner);
+        return db.update(ScoreDbHelper.TABLE, values, ScoreDbHelper.COL_MATCH_ID + "=?",
+                new String[]{clientMatchId}) > 0;
+    }
+
+    @Override
+    public boolean markUploaded(String clientMatchId, long serverRecordId) {
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues values = new ContentValues();
+        values.put(ScoreDbHelper.COL_SERVER_ID, serverRecordId);
+        return db.update(ScoreDbHelper.TABLE, values, ScoreDbHelper.COL_MATCH_ID + "=?",
+                new String[]{clientMatchId}) > 0;
+    }
+
     /** Cursor → 对象。列索引从 0 按 {@link #COLUMNS} 的顺序取值。 */
     private static ScoreRecord read(Cursor cursor) {
         return new ScoreRecord(

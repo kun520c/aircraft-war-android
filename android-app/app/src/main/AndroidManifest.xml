@@ -27,5 +27,17 @@
         <activity
             android:name=".RankingActivity"
             android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".online.OnlineLobbyActivity"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".online.OnlineResultActivity"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".online.OnlineRankActivity"
+            android:screenOrientation="portrait" />
     </application>
 </manifest>
