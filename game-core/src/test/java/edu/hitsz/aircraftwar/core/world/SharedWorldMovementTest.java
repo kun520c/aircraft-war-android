@@ -85,20 +85,41 @@ class SharedWorldMovementTest {
     }
 
     @Test
-    void centeredPlayerFinishesInvincibilityAndStartsCooldownWithoutRestoringPosition() {
+    void centeredPlayerFinishesInvincibilityRestoresPreDashPositionAndStartsCooldown() {
         JoystickDirection center = JoystickDirection.fromAxes(0, 0);
         world.setDirection(A, center);
+        double startY = world.playerView(A).getY();
         world.dash(A);
         world.step();
         for (int i = 1; i < SharedWorld.DASH_DURATION; i++) world.step();
         double y = world.playerView(A).getY();
-        assertTrue(y < 685);
+        assertTrue(y < startY);
         assertEquals(SharedWorld.DASH_INVINCIBLE_TICKS, world.playerView(A).getInvincibleTicks());
-        for (int i = 0; i < SharedWorld.DASH_INVINCIBLE_TICKS; i++) world.step();
+        world.step(); // 无敌 6 → 5：还在冲刺终点
+        assertEquals(SharedWorld.DASH_INVINCIBLE_TICKS - 1, world.playerView(A).getInvincibleTicks());
         assertEquals(y, world.playerView(A).getY(), EPSILON);
+        world.step(); // 无敌 5 → 4：和单机一样弹回冲刺前的位置
+        assertEquals(SharedWorld.DASH_RESTORE_AT_INVINCIBLE, world.playerView(A).getInvincibleTicks());
+        assertEquals(startY, world.playerView(A).getY(), EPSILON);
+        for (int i = 0; i < SharedWorld.DASH_RESTORE_AT_INVINCIBLE; i++) world.step();
+        assertEquals(startY, world.playerView(A).getY(), EPSILON);
         assertEquals(SharedWorld.DASH_COOLDOWN, world.playerView(A).getCooldownTicks());
         world.step();
         assertEquals(SharedWorld.DASH_COOLDOWN - 1, world.playerView(A).getCooldownTicks());
+    }
+
+    @Test
+    void directionalDashAlsoReturnsToPreDashPosition() {
+        world.setDirection(A, JoystickDirection.fromAxes(1, 0));
+        double startX = world.playerView(A).getX();
+        world.dash(A);
+        world.setDirection(A, JoystickDirection.fromAxes(0, 0));
+        for (int i = 0; i < SharedWorld.DASH_DURATION; i++) world.step();
+        assertTrue(world.playerView(A).getX() > startX);
+        world.step();
+        world.step(); // 无敌计数到 4 → 回到冲刺前
+        assertEquals(startX, world.playerView(A).getX(), EPSILON);
+        assertEquals(685, world.playerView(A).getY(), EPSILON);
     }
 
     @Test

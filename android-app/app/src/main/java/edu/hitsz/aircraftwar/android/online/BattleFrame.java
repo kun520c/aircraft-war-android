@@ -22,7 +22,7 @@ public final class BattleFrame {
         public float x, y, width, height;
         public boolean valid = true;
         public int hp = -1, maxHp = -1;
-        public int dashTicks, cooldownTicks;
+        public int dashTicks, invincibleTicks, cooldownTicks;
         public int score;
         public boolean online;
     }
@@ -94,6 +94,7 @@ public final class BattleFrame {
         if (player) {
             a.score = o.optInt("score", 0);
             a.dashTicks = o.optInt("dashTicks", 0);
+            a.invincibleTicks = o.optInt("invincibleTicks", 0);
             a.cooldownTicks = o.optInt("cooldownTicks", 0);
             a.online = o.optBoolean("online", true);
         }

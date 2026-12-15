@@ -30,6 +30,8 @@ public final class SharedWorld {
     public static final int DASH_DURATION = 6;
     public static final int DASH_INVINCIBLE_TICKS = 6;
     public static final int DASH_COOLDOWN = 125; // 125 步 × 40 ms = 5 秒。
+    /** 与单机 HeroAircraft 一致：无敌计数减到这个值时弹回冲刺前的位置。 */
+    public static final int DASH_RESTORE_AT_INVINCIBLE = 4;
     public static final int MAX_BULLETS = 512;
     private static final int DASH_PROTECTION_ONLY_TICKS = 4; // 无敌计数为 4～1 时，碰到小怪只免伤，不再撞毁它。
     private static final double DISTANCE_PER_STEP = BASE_SPEED_PER_SECOND * STEP_MILLIS / 1_000.0;
@@ -107,6 +109,9 @@ public final class SharedWorld {
         PlayerAircraft player = requirePlayer(playerId);
         if (endReason != null || !player.isAlive() || player.isInvincible() || player.cooldownTicks > 0) return;
         player.dashDirection = player.moveDirection.isCentered() ? UP : player.moveDirection;
+        // 记下冲刺前的中心：和单机一样，无敌倒计时剩 4 时弹回这里（冲刺是一次性位移，不会把人留在终点）。
+        player.preDashX = player.x;
+        player.preDashY = player.y;
         player.dashTicks = DASH_DURATION;
     }
 
@@ -325,7 +330,7 @@ public final class SharedWorld {
         }
     }
 
-    /** 一席的飞机和计时。联机沿摇杆方向冲刺，结束后停在新位置，不能调用单机的回位逻辑。 */
+    /** 一席的飞机和计时。沿摇杆方向冲刺，无敌倒计时剩 4 步时回到冲刺前的位置（与单机一致）。 */
     private static final class PlayerAircraft {
         final UUID id;
         final long entityId;
@@ -336,6 +341,8 @@ public final class SharedWorld {
         int dashTicks;
         int invincibleTicks;
         int cooldownTicks;
+        double preDashX;
+        double preDashY;
         JoystickDirection moveDirection = CENTER;
         JoystickDirection dashDirection = UP;
 
@@ -351,7 +358,8 @@ public final class SharedWorld {
         boolean isAlive() { return !hero.notValid(); }
         boolean isInvincible() { return dashTicks > 0 || invincibleTicks > 0; }
 
-        /** 冲刺代替普通移动。冲刺结束后进入无敌期，无敌期结束才开始冷却。 */
+        /** 冲刺代替普通移动。冲刺结束后进入无敌期，无敌期结束才开始冷却。
+         *  无敌倒计时减到 {@link #DASH_RESTORE_AT_INVINCIBLE} 时回到冲刺前的位置（同单机 HeroAircraft）。 */
         void advance() {
             if (dashTicks > 0) {
                 move(dashDirection, DASH_DISTANCE_PER_STEP);
@@ -362,10 +370,23 @@ public final class SharedWorld {
             move(moveDirection, DISTANCE_PER_STEP);
             if (invincibleTicks > 0) {
                 invincibleTicks--;
+                if (invincibleTicks == DASH_RESTORE_AT_INVINCIBLE) {
+                    restoreDashOrigin();
+                }
                 if (invincibleTicks == 0) cooldownTicks = DASH_COOLDOWN;
             } else if (cooldownTicks > 0) {
                 cooldownTicks--;
             }
+        }
+
+        /** 回到按下 DASH 那一刻的位置（小数坐标也要还原），碰撞中心与 move() 用同一套投影取整。 */
+        void restoreDashOrigin() {
+            x = preDashX;
+            y = preDashY;
+            double halfWidth = hero.getWidth() / 2.0;
+            double halfHeight = hero.getHeight() / 2.0;
+            hero.setLocation(projectCenter(x, halfWidth, LogicField.WIDTH),
+                    projectCenter(y, halfHeight, LogicField.HEIGHT));
         }
 
         void move(JoystickDirection direction, double distance) {
